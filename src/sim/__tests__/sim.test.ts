@@ -131,14 +131,53 @@ describe('flight (Copter.ls coefficients)', () => {
     expect(g.copter.damage).toBeGreaterThan(0);
   });
 
-  test('sitting in the sea adds 1% damage per tick', () => {
+  test('touching the sea adds 1% damage per tick, and 1.5 s in the water wrecks the copter', () => {
     const g = new Game(LEVEL1);
     g.start();
     const b = g.island.buoys[0];
     flyTo(g, b.x + 80, b.z, 60);
-    run(g, 200, { ...NO_CONTROLS, lift: -1 });
-    expect(g.copter.contact).toBe('sea');
-    expect(g.copter.damage).toBeGreaterThan(50);
+    const c = g.copter;
+    // Hover just low enough for the skids to dip in the water.
+    let firstWet = -1;
+    let events: GameEvent[] = [];
+    for (let i = 0; i < 200 && g.mission === 'running'; i++) {
+      events = g.step({ ...NO_CONTROLS, lift: (8 - c.y) * 0.1 - c.vy * 0.5 });
+      if (c.contact === 'sea' && firstWet < 0) firstWet = i;
+    }
+    expect(firstWet).toBeGreaterThanOrEqual(0);
+    expect(g.mission).toBe('failed');
+    expect(g.failReason).toBe('water');
+    expect(events).toContainEqual({ type: 'failed', reason: 'water' });
+  });
+
+  test('a brief splash is survivable', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const b = g.island.buoys[0];
+    flyTo(g, b.x + 80, b.z, 40);
+    const c = g.copter;
+    let wet = 0;
+    for (let i = 0; i < 60; i++) {
+      g.step({ ...NO_CONTROLS, lift: i < 25 ? (14 - c.y) * 0.2 - c.vy * 0.5 : 1 });
+      if (c.contact === 'sea') wet++;
+    }
+    expect(wet).toBeGreaterThan(0);
+    expect(wet).toBeLessThan(45);
+    expect(g.mission).toBe('running');
+  });
+
+  test('diving into the sea wrecks the copter at once', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const b = g.island.buoys[0];
+    flyTo(g, b.x + 80, b.z, 120);
+    let ticks = 0;
+    while (g.mission === 'running' && ticks < 200) {
+      g.step({ ...NO_CONTROLS, lift: -1, pitch: 0 });
+      ticks++;
+    }
+    expect(g.failReason).toBe('water');
+    expect(g.copter.waterTicks).toBeLessThan(45);
   });
 });
 

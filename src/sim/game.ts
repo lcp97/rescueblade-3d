@@ -4,7 +4,7 @@ import { Island } from './island';
 import { LevelDef } from './level';
 
 export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
-export type FailReason = 'damage' | 'fuel';
+export type FailReason = 'damage' | 'fuel' | 'water';
 
 export interface BuoyState {
   /** Current position: the mooring plus how far a bump pushed it. */
@@ -149,7 +149,8 @@ export class Game {
       events.push({ type: 'complete', bonus, newBest });
       return;
     }
-    if (c.damage >= 100) this.fail('damage', events);
+    if (c.ditched) this.fail('water', events);
+    else if (c.damage >= 100) this.fail('damage', events);
     else if (c.fuel <= 0) this.fail('fuel', events);
   }
 
