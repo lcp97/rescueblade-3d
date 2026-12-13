@@ -31,6 +31,7 @@ const sound = new Sound(import.meta.env.BASE_URL);
 
 let game = new Game(LEVEL1, loadBest());
 const view = new SceneView(canvas, game);
+view.onGullHit = (x, y, z) => sound.play('hit-gull', 5, { pan: { x, y, z } });
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
 let cur: Snapshot = snapshot(game);

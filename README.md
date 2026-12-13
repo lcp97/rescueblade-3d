@@ -14,6 +14,8 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Flight at a fixed 30 ticks per second with the per-tick coefficients of `Copter.ls` (tilt 1.2° per tick up to 30°, damping 0.95, fuel use, hard landings, sea and shore damage, refuelling on helipads), extended from one horizontal axis to two.
 - Bell buoys rock under the rotor wash and ring past 20°, as in `Bell Buoy.ls`.
 - Cartoon models built in code from smooth shapes (helicopter, buoys, Rescue Control, palms, trees), a lighthouse, a pier with boats, beach umbrellas, flowers and grass, seagulls and sailing boats.
+- Fly into a seagull and it is killed: a burst of feathers, the original hit-gull sound, and it drops out of the sky for the rest of the attempt.
+- Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
 

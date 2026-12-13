@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Game } from '../sim/game';
 import { buildBuoy, buildCopter, CopterModel } from './models';
-import { buildWorld, WorldView } from './world';
+import { buildWorld, Gull, WorldView } from './world';
 
 export type CameraMode = 'chase' | 'high' | 'side';
 const CAMERA_MODES: CameraMode[] = ['chase', 'high', 'side'];
@@ -68,6 +68,9 @@ export class SceneView {
   private rotorAngle = 0;
   private time = 0;
   private sky: THREE.Mesh;
+  private feathers: { mesh: THREE.Mesh; vel: THREE.Vector3; spin: THREE.Vector3; age: number; life: number }[] = [];
+  /** Called when the copter flies into a seagull. */
+  onGullHit: ((x: number, y: number, z: number) => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, private game: Game) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -114,6 +117,17 @@ export class SceneView {
     this.blob.rotation.x = -Math.PI / 2;
     this.scene.add(this.blob);
 
+    const featherGeo = new THREE.SphereGeometry(1, 8, 4).scale(1.2, 0.15, 3.2);
+    for (let i = 0; i < 60; i++) {
+      const m = new THREE.Mesh(
+        featherGeo,
+        new THREE.MeshBasicMaterial({ color: i % 3 ? 0xffffff : 0xc9ced6, transparent: true, depthWrite: false }),
+      );
+      m.visible = false;
+      this.scene.add(m);
+      this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
+    }
+
     const smokeMat = new THREE.MeshLambertMaterial({ color: 0x55535a, transparent: true, opacity: 0.6, flatShading: true });
     for (let i = 0; i < 16; i++) {
       const s = new THREE.Mesh(new THREE.IcosahedronGeometry(7, 0), smokeMat.clone());
@@ -126,6 +140,7 @@ export class SceneView {
   setGame(game: Game): void {
     this.game = game;
     this.camInit = false;
+    this.resetGulls();
   }
 
   resize(w: number, h: number): void {
@@ -210,7 +225,7 @@ export class SceneView {
     });
 
     this.world.clouds.position.x = Math.sin(this.time * 0.02) * 200;
-    this.animateAmbient();
+    this.animateAmbient(dt, x, y, z, prev, cur);
     this.world.sea.update(this.time);
 
     this.updateCamera(x, y, z, heading, dt);
@@ -224,7 +239,7 @@ export class SceneView {
   }
 
   /** Lighthouse beams, moored boats, sailing boats and seagulls. */
-  private animateAmbient(): void {
+  private animateAmbient(dt: number, cx: number, cy: number, cz: number, prev: Snapshot, cur: Snapshot): void {
     const t = this.time;
     for (const b of this.world.beams) b.rotation.y = t * 0.8;
     for (const f of this.world.floaters) {
@@ -237,15 +252,116 @@ export class SceneView {
       s.obj.rotation.y = -(a + Math.PI / 2);
       s.obj.rotation.x = 0.06 + Math.sin(t * 0.9 + s.phase) * 0.03;
     }
+    this.animateGulls(dt, cx, cy, cz, new THREE.Vector3(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z));
+    this.animateFeathers(dt);
+  }
+
+  /**
+   * Seagulls circle until the copter flies into one: then it is killed. It
+   * bursts into feathers, drops limp to the sea or the ground and disappears
+   * for good (until the level restarts).
+   */
+  private animateGulls(dt: number, cx: number, cy: number, cz: number, copterVel: THREE.Vector3): void {
+    const t = this.time;
     for (const g of this.world.gulls) {
-      const a = g.phase + t * g.speed;
-      g.root.position.set(g.cx + Math.cos(a) * g.radius, g.y + Math.sin(t * 0.7 + g.phase) * 12, g.cz + Math.sin(a) * g.radius);
-      // Fly tangent to the circle, banking into the turn.
-      g.root.rotation.set(0, -(a + Math.sign(g.speed) * (Math.PI / 2)), 0);
-      g.root.rotateX(-Math.sign(g.speed) * 0.35);
-      const flap = Math.sin(t * 9 + g.phase * 3) * 0.6 * (Math.sin(t * 0.5 + g.phase) > -0.2 ? 1 : 0.15);
-      g.wings[0].rotation.x = flap;
-      g.wings[1].rotation.x = -flap;
+      if (g.state === 'fly') {
+        const a = g.phase + t * g.speed;
+        g.root.position.set(g.cx + Math.cos(a) * g.radius, g.y + Math.sin(t * 0.7 + g.phase) * 12, g.cz + Math.sin(a) * g.radius);
+        // Fly tangent to the circle, banking into the turn.
+        g.root.rotation.set(0, -(a + Math.sign(g.speed) * (Math.PI / 2)), 0);
+        g.root.rotateX(-Math.sign(g.speed) * 0.35);
+        const flap = Math.sin(t * 9 + g.phase * 3) * 0.6 * (Math.sin(t * 0.5 + g.phase) > -0.2 ? 1 : 0.15);
+        g.wings[0].rotation.x = flap;
+        g.wings[1].rotation.x = -flap;
+        const p = g.root.position;
+        const dh = Math.hypot(p.x - cx, p.z - cz);
+        if (dh < 40 && p.y > cy - 20 && p.y < cy + 28) this.hitGull(g, cx, cz, copterVel);
+      } else if (g.state === 'hit') {
+        g.timer += dt;
+        g.vel.y -= 260 * dt;
+        g.vel.multiplyScalar(Math.pow(0.6, dt));
+        g.root.position.addScaledVector(g.vel, dt);
+        g.root.rotation.x += g.spin.x * dt;
+        g.root.rotation.z += g.spin.z * dt;
+        // Dead: wings hang limp, the body shrinks away as it falls.
+        g.wings[0].rotation.x = 1.1;
+        g.wings[1].rotation.x = -1.1;
+        g.root.scale.setScalar(1.4 * Math.max(0.35, 1 - g.timer * 0.35));
+        const ground = Math.max(0, this.game.island.terrainHeight(g.root.position.x, g.root.position.z));
+        if (g.root.position.y < ground + 2 || g.timer > 6) {
+          if (ground <= 0.5) this.spawnSplash(g.root.position);
+          g.state = 'gone';
+          g.timer = 0;
+          g.root.visible = false;
+        }
+      }
+    }
+  }
+
+  /** Bring every seagull back to life (new attempt at the level). */
+  private resetGulls(): void {
+    for (const g of this.world.gulls) {
+      g.state = 'fly';
+      g.timer = 0;
+      g.root.visible = true;
+      g.root.scale.setScalar(1.4);
+    }
+  }
+
+  private hitGull(g: Gull, cx: number, cz: number, copterVel: THREE.Vector3): void {
+    g.state = 'hit';
+    g.timer = 0;
+    const p = g.root.position;
+    const away = new THREE.Vector3(p.x - cx, 0, p.z - cz);
+    if (away.lengthSq() < 1) away.set(Math.cos(this.time), 0, Math.sin(this.time));
+    away.normalize();
+    // Thrown out by the rotor, plus the copter's own speed (px/tick to px/s).
+    g.vel.copy(away).multiplyScalar(90).addScaledVector(copterVel, 30 * 0.8);
+    g.vel.y = 40;
+    g.spin.set((Math.random() - 0.5) * 18, 0, (Math.random() - 0.5) * 18);
+    for (let i = 0; i < 16; i++) this.spawnFeather(p);
+    this.onGullHit?.(p.x, p.y, p.z);
+  }
+
+  private spawnFeather(at: THREE.Vector3): void {
+    const f = this.feathers.find((x) => !x.mesh.visible);
+    if (!f) return;
+    f.mesh.visible = true;
+    f.mesh.position.copy(at);
+    f.vel.set((Math.random() - 0.5) * 140, 40 + Math.random() * 90, (Math.random() - 0.5) * 140);
+    f.spin.set(Math.random() * 8, Math.random() * 8, Math.random() * 8);
+    f.age = 0;
+    f.life = 2 + Math.random() * 1.5;
+    (f.mesh.material as THREE.MeshBasicMaterial).opacity = 1;
+  }
+
+  private spawnSplash(at: THREE.Vector3): void {
+    for (let i = 0; i < 6; i++) {
+      const f = this.feathers.find((x) => !x.mesh.visible);
+      if (!f) return;
+      f.mesh.visible = true;
+      f.mesh.position.set(at.x, 1, at.z);
+      f.vel.set((Math.random() - 0.5) * 60, 50 + Math.random() * 40, (Math.random() - 0.5) * 60);
+      f.spin.set(0, Math.random() * 4, 0);
+      f.age = 0;
+      f.life = 1.2;
+    }
+  }
+
+  /** Feathers flutter down: drag, gentle gravity and a side-to-side sway. */
+  private animateFeathers(dt: number): void {
+    for (const f of this.feathers) {
+      if (!f.mesh.visible) continue;
+      f.age += dt;
+      f.vel.multiplyScalar(Math.pow(0.15, dt));
+      f.vel.y -= 40 * dt;
+      f.mesh.position.addScaledVector(f.vel, dt);
+      f.mesh.position.x += Math.sin(f.age * 5 + f.spin.x) * 12 * dt;
+      f.mesh.rotation.x += f.spin.x * dt;
+      f.mesh.rotation.y += f.spin.y * dt;
+      f.mesh.rotation.z += f.spin.z * dt;
+      (f.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - Math.max(0, f.age - f.life * 0.6) / (f.life * 0.4));
+      if (f.age > f.life) f.mesh.visible = false;
     }
   }
 

@@ -46,6 +46,21 @@ export interface SceneryItem {
   angle: number;
 }
 
+/**
+ * Footprint radius of each scenery kind at scale 1 (render scale included),
+ * used to keep models from intersecting each other.
+ */
+export const SCENERY_FOOTPRINT: Record<SceneryItem['kind'], number> = {
+  palm: 16,
+  tree: 20,
+  bush: 14,
+  rock: 13,
+  shoreRock: 18,
+  umbrella: 15,
+  grass: 2,
+  flower: 3,
+};
+
 export interface BuoySpot {
   x: number;
   z: number;
@@ -343,17 +358,27 @@ export class Island {
       this.helipads.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius + margin) ||
       this.obstacles.some((o) => Math.hypot(x - o.x, z - o.z) < Math.max(o.halfWidth, o.halfDepth) + margin);
 
+    // Everything big placed so far, so new items never intersect old ones.
+    const placed: { x: number; z: number; r: number }[] = [];
+    const fits = (x: number, z: number, r: number): boolean => placed.every((p) => Math.hypot(x - p.x, z - p.z) >= r + p.r);
+    const small = new Set<SceneryItem['kind']>(['grass', 'flower']);
+    const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number): boolean => {
+      const r = SCENERY_FOOTPRINT[kind] * scale;
+      if (!fits(x, z, r)) return false;
+      if (!small.has(kind)) placed.push({ x, z, r });
+      this.scenery.push({ kind, variant: Math.floor(rand() * 4), x, z, y, scale, angle: rand() * Math.PI * 2 });
+      return true;
+    };
+
     // Palm groves where the original map has a palm tree.
     scenery.forEach((s, i) => {
       if (s !== Scenery.Palm) return;
-      for (let k = 0; k < 4; k++) {
-        const t = i + 0.2 + rand() * 0.6;
+      for (let k = 0; k < 6; k++) {
+        const t = i + 0.1 + rand() * 0.8;
         const r = this.coastRadius(t) * (0.8 + rand() * 0.12);
         const [x, z] = this.polar(t, r);
         const y = this.terrainHeight(x, z);
-        if (y > 1 && !blocked(x, z, 20)) {
-          this.scenery.push({ kind: 'palm', variant: k, x, z, y, scale: 0.8 + rand() * 0.5, angle: rand() * Math.PI * 2 });
-        }
+        if (y > 1 && !blocked(x, z, 20)) add('palm', x, z, y, 0.8 + rand() * 0.5);
       }
     });
 
@@ -370,8 +395,6 @@ export class Island {
       const lz = -(x - p.x) * Math.sin(p.angle) + (z - p.z) * Math.cos(p.angle);
       return lx > -40 && lx < p.length + 20 && Math.abs(lz) < 40;
     };
-    const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number) =>
-      this.scenery.push({ kind, variant: Math.floor(rand() * 4), x, z, y, scale, angle: rand() * Math.PI * 2 });
 
     // Palms along the beaches, broadleaf trees, bushes and rocks inland.
     let big = 0;
@@ -391,19 +414,17 @@ export class Island {
         const roll = rand();
         kind = roll < 0.45 ? 'tree' : roll < 0.8 ? 'bush' : 'rock';
       }
-      add(kind, x, z, y, 0.75 + rand() * 0.6);
-      big++;
+      if (add(kind, x, z, y, 0.75 + rand() * 0.6)) big++;
     }
 
     // Grass tufts and flowers on gentle grassy slopes.
-    for (let k = 0, placed = 0; k < 6000 && placed < 2600; k++) {
+    for (let k = 0, tufts = 0; k < 6000 && tufts < 2600; k++) {
       const t = rand() * this.count;
       const r = this.coastRadius(t) * Math.sqrt(rand()) * 0.9;
       const [x, z] = this.polar(t, r);
       const y = this.terrainHeight(x, z);
       if (y < 8 || y > 125 || blocked(x, z, 6) || slope(x, z) > 0.6) continue;
-      add(rand() < 0.2 ? 'flower' : 'grass', x, z, y, 0.8 + rand() * 0.6);
-      placed++;
+      if (add(rand() < 0.2 ? 'flower' : 'grass', x, z, y, 0.8 + rand() * 0.6)) tufts++;
     }
 
     // Beach umbrellas in small groups on the sand.
@@ -417,14 +438,15 @@ export class Island {
       const [x, z] = [dx * r, dz * r];
       const y = this.terrainHeight(x, z);
       if (y < 1.5 || y > 6 || blocked(x, z, 60) || pierBlocked(x, z)) continue;
-      groups++;
+      let n = 0;
       for (let j = 0; j < 3; j++) {
         const a = this.tangentAngle(t);
-        const ux = x + Math.cos(a) * (j - 1) * 30;
-        const uz = z + Math.sin(a) * (j - 1) * 30;
+        const ux = x + Math.cos(a) * (j - 1) * 36;
+        const uz = z + Math.sin(a) * (j - 1) * 36;
         const uy = this.terrainHeight(ux, uz);
-        if (uy > 0.5) add('umbrella', ux, uz, uy, 1);
+        if (uy > 0.5 && uy < 8 && add('umbrella', ux, uz, uy, 1)) n++;
       }
+      if (n > 0) groups++;
     }
 
     // Rocks breaking the surface in the shallows.
