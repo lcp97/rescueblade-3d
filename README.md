@@ -15,6 +15,7 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Bell buoys rock under the rotor wash and ring past 20°, as in `Bell Buoy.ls`.
 - Cartoon models built in code from smooth shapes (helicopter, buoys, Rescue Control, palms, trees), a lighthouse, a pier with boats, beach umbrellas, flowers and grass, seagulls and sailing boats.
 - Fly into a seagull and it is killed: a burst of feathers, the original hit-gull sound, and it drops out of the sky for the rest of the attempt.
+- The rescue winch from the original (CableGuy.ls and Pickups.ls): tap F to lower the winch man on a 100 px cable, tap again to wind him in. He swings like a pendulum, lands on the ground, floats on the sea and hooks what he touches with at least half the cable out. Level 1 has no survivors, so a few test props wait around the base: two treasure chests (1234 points each), a fuel can (refills the tank), a toolbox (repairs the copter) and a chest floating off the pier. They are not part of the mission.
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
@@ -28,11 +29,12 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 | ← → or Q / E | turn |
 | ↑ ↓ or Space / Shift | climb / descend |
 | B | brake |
+| F | winch: tap to lower the cable, tap again to wind it in |
 | C | change camera (chase, high, classic side view) |
 | P or Esc | pause (R to restart from the pause menu) |
 | M | sound on / off |
 
-Gamepad (standard mapping): left stick flies, right stick turns and climbs, triggers climb and descend, B brakes, A starts.
+Gamepad (standard mapping): left stick flies, right stick turns and climbs, triggers climb and descend, B brakes, X works the winch, A starts.
 
 ## Development
 

@@ -2,6 +2,7 @@ import { BUOY, BUOY_BODY, MISSION, REMAKE } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
+import { applyPickup, createWinch, PickupState, stepWinch, WinchEvent, WinchState } from './winch';
 
 export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
 export type FailReason = 'damage' | 'fuel' | 'water';
@@ -34,7 +35,8 @@ export type GameEvent =
   | { type: 'warning' }
   | { type: 'start' }
   | { type: 'complete'; bonus: number; newBest: boolean }
-  | { type: 'failed'; reason: FailReason };
+  | { type: 'failed'; reason: FailReason }
+  | WinchEvent;
 
 /**
  * Whole game state for one level, advanced at a fixed 30 Hz. No rendering, no
@@ -44,6 +46,8 @@ export class Game {
   readonly island: Island;
   copter: CopterState;
   buoys: BuoyState[];
+  winch: WinchState;
+  pickups: PickupState[];
   mission: MissionState = 'briefing';
   failReason: FailReason | null = null;
   score = 0;
@@ -73,6 +77,8 @@ export class Game {
       bob: i * 30,
       rung: false,
     }));
+    this.winch = createWinch(this.copter);
+    this.pickups = this.island.pickups.map((p) => ({ ...p, state: 'waiting' }));
     this.timeBonus = level.timeBonus;
     this.padsToVisit = this.island.helipads.map((p) => p.tile);
     this.bestScore = bestScore;
@@ -101,6 +107,7 @@ export class Game {
     if (ev.hit) events.push({ type: 'hit' });
     if (ev.refuel) events.push({ type: 'refuel' });
     this.collideBuoys(events);
+    this.stepWinch(input, events);
 
     if (this.mission === 'running') {
       this.stepMission(events);
@@ -115,6 +122,18 @@ export class Game {
       this.endTicks++;
     }
     return events;
+  }
+
+  private stepWinch(input: Controls, events: GameEvent[]): void {
+    const c = this.copter;
+    const alive = this.mission === 'running' || this.mission === 'complete';
+    for (const e of stepWinch(this.winch, c, alive && !!input.winch, this.island, this.pickups)) {
+      events.push(e);
+      if (e.type === 'deliver') {
+        const pts = applyPickup(e.kind, c);
+        if (pts > 0 && this.mission === 'running') this.addPoints(pts, c.x, c.y, c.z, events);
+      }
+    }
   }
 
   /** Mission.ls, level 1 branch, plus the common failure checks. */

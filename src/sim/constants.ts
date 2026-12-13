@@ -129,3 +129,33 @@ export const MISSION = {
   highDamagePercent: 80,
   maxScore: 9_999_999,
 } as const;
+
+/** CableGuy.ls: the winch man on the end of the cable. */
+export const WINCH = {
+  /** Cable length limits and winch speed, px and px/tick. */
+  maxLength: 100,
+  speed: 1.5,
+  /** A tap shorter than this (ticks) toggles the winch; a longer hold does not lower it. */
+  tapTicks: 15,
+  gravity: 0.5,
+  dampY: 0.95,
+  dampXZ: 0.98,
+  /** Below the copter's centre, where the cable leaves the winch. */
+  hookBelow: 8,
+  /** From the man's centre to his feet. */
+  feet: 5,
+  /** Remake: the original sinks him slowly (0.01); in 3D he floats at the surface. */
+  waterLift: 0.06,
+  waterDamp: 0.8,
+  /** Pickups.ls: grab when within this box and with at least 50 px of cable out. */
+  grabRadius: 16,
+  grabHeight: 22,
+  grabMinLength: 50,
+} as const;
+
+/** Pickups.ls rewards, given when the item is winched into the copter. */
+export const PICKUP = {
+  treasurePoints: 1234,
+  fuelPoints: 10,
+  toolsPoints: 10,
+} as const;

@@ -17,7 +17,17 @@ export type SoundName =
   | 'bell'
   | 'hit'
   | 'hit-gull'
-  | 'crash';
+  | 'crash'
+  | 'winch-down'
+  | 'winch-up'
+  | `guy-down-${1 | 2 | 3 | 4 | 5 | 6 | 7}`
+  | 'guy-splash'
+  | `oof-${1 | 2 | 3 | 4}`
+  | 'grab-treasure'
+  | 'get-treasure'
+  | 'grab-fuel'
+  | 'get-fuel'
+  | 'get-tools';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -31,6 +41,25 @@ const NAMES: SoundName[] = [
   'hit',
   'hit-gull',
   'crash',
+  'winch-down',
+  'winch-up',
+  'guy-down-1',
+  'guy-down-2',
+  'guy-down-3',
+  'guy-down-4',
+  'guy-down-5',
+  'guy-down-6',
+  'guy-down-7',
+  'guy-splash',
+  'oof-1',
+  'oof-2',
+  'oof-3',
+  'oof-4',
+  'grab-treasure',
+  'get-treasure',
+  'grab-fuel',
+  'get-fuel',
+  'get-tools',
 ];
 
 export class Sound {

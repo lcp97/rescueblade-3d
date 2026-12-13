@@ -311,3 +311,107 @@ describe('buoy collisions', () => {
     expect(c.y).toBeGreaterThan(40);
   });
 });
+
+describe('winch (CableGuy.ls)', () => {
+  const tap = (g: Game) => {
+    run(g, 3, { ...NO_CONTROLS, winch: true });
+    return run(g, 1, NO_CONTROLS);
+  };
+
+  test('places test pickups near the base, clear of scenery', () => {
+    const g = new Game(LEVEL1);
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    const land = g.pickups.filter((p) => !p.floating);
+    expect(land.length).toBe(4);
+    expect(g.pickups.some((p) => p.floating)).toBe(true);
+    for (const p of land) {
+      expect(Math.hypot(p.x - base.x, p.z - base.z)).toBeLessThan(180);
+      expect(g.island.terrainHeight(p.x, p.z)).toBeGreaterThan(0.5);
+    }
+    for (const p of g.pickups) {
+      for (const s of g.island.scenery) {
+        if (s.kind === 'grass' || s.kind === 'flower') continue;
+        expect(Math.hypot(p.x - s.x, p.z - s.z)).toBeGreaterThan(SCENERY_FOOTPRINT[s.kind] * s.scale);
+      }
+    }
+  });
+
+  test('a tap lowers the cable to 100 px and another winds it back in', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const hover = (gg: Game) => ({ ...autopilot(gg, gg.copter.x, gg.copter.z, 260) });
+    run(g, 90, hover);
+    const ev = tap(g);
+    expect(g.winch.lowering).toBe(true);
+    expect(ev.concat(run(g, 1, hover)).length).toBeGreaterThanOrEqual(0);
+    run(g, 80, hover);
+    expect(g.winch.length).toBe(100);
+    const c = g.copter;
+    const hang = Math.hypot(g.winch.x - c.x, g.winch.y - (c.y - 8), g.winch.z - c.z);
+    expect(hang).toBeGreaterThan(90);
+    expect(hang).toBeLessThan(104);
+    expect(g.winch.y).toBeLessThan(c.y - 80);
+    run(g, 3, (gg) => ({ ...hover(gg), winch: true }));
+    run(g, 80, hover);
+    expect(g.winch.lowering).toBe(false);
+    expect(g.winch.length).toBe(0);
+  });
+
+  test('hooks a chest, winds it in and scores 1234', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const chest = g.pickups.find((p) => p.kind === 'treasure' && !p.floating)!;
+    const target = { x: chest.x, z: chest.z, y: chest.y + 90 };
+    run(g, 400, (gg) => autopilot(gg, target.x, target.z, target.y, 4));
+    tap(g);
+    let events: GameEvent[] = [];
+    for (let i = 0; i < 200 && chest.state === 'waiting'; i++) events.push(...run(g, 1, (gg) => autopilot(gg, target.x, target.z, target.y, 2)));
+    expect(events.some((e) => e.type === 'grab')).toBe(true);
+    expect(chest.state).toBe('cable');
+    const before = g.score;
+    tap(g);
+    events = run(g, 120, (gg) => autopilot(gg, target.x, target.z, target.y + 60, 2));
+    expect(chest.state).toBe('delivered');
+    expect(events.some((e) => e.type === 'deliver' && e.kind === 'treasure')).toBe(true);
+    expect(g.score - before).toBe(1234);
+  });
+
+  test('the toolbox repairs and the fuel can refuels', () => {
+    for (const kind of ['tools', 'fuel'] as const) {
+      const g = new Game(LEVEL1);
+      g.start();
+      g.copter.damage = 60;
+      g.copter.fuel = 40;
+      const item = g.pickups.find((p) => p.kind === kind)!;
+      // Put the man right on the item with the cable out.
+      g.winch.lowering = true;
+      g.winch.length = 100;
+      g.copter.x = item.x;
+      g.copter.z = item.z;
+      g.copter.y = item.y + 100;
+      g.winch.x = item.x;
+      g.winch.z = item.z;
+      g.winch.y = item.y + 12;
+      run(g, 2, (gg) => autopilot(gg, item.x, item.z, item.y + 100, 1));
+      expect(item.state).toBe('cable');
+      tap(g);
+      run(g, 120, (gg) => autopilot(gg, item.x, item.z, item.y + 140, 1));
+      expect(item.state).toBe('delivered');
+      if (kind === 'tools') expect(g.copter.damage).toBe(0);
+      else expect(g.copter.fuel).toBeGreaterThan(95);
+    }
+  });
+
+  test('the man floats on the sea instead of sinking', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const f = g.pickups.find((p) => p.floating)!;
+    const spot = { x: f.x + 120, z: f.z };
+    run(g, 500, (gg) => autopilot(gg, spot.x, spot.z, 70, 5));
+    tap(g);
+    run(g, 150, (gg) => autopilot(gg, spot.x, spot.z, 70, 1));
+    expect(g.winch.touching).toBe('water');
+    expect(g.winch.y).toBeGreaterThan(-20);
+    expect(g.copter.ditched).toBe(false);
+  });
+});
