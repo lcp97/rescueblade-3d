@@ -1,4 +1,4 @@
-import { BUOY, MISSION, REMAKE } from './constants';
+import { BUOY, BUOY_BODY, MISSION, REMAKE } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -7,8 +7,13 @@ export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
 export type FailReason = 'damage' | 'fuel';
 
 export interface BuoyState {
+  /** Current position: the mooring plus how far a bump pushed it. */
   x: number;
   z: number;
+  anchorX: number;
+  anchorZ: number;
+  vx: number;
+  vz: number;
   /** Rotation of the buoy in degrees (Bell Buoy.ls "rotation"). */
   sway: number;
   swayVel: number;
@@ -20,7 +25,8 @@ export interface BuoyState {
 
 export type GameEvent =
   | { type: 'points'; amount: number; x: number; y: number; z: number }
-  | { type: 'bell'; x: number; z: number }
+  | { type: 'bell'; x: number; z: number; first: boolean }
+  | { type: 'buoyBump'; x: number; z: number; speed: number }
   | { type: 'padVisited'; pad: number }
   | { type: 'splash' }
   | { type: 'hit' }
@@ -57,6 +63,10 @@ export class Game {
     this.buoys = this.island.buoys.map((b, i) => ({
       x: b.x,
       z: b.z,
+      anchorX: b.x,
+      anchorZ: b.z,
+      vx: 0,
+      vz: 0,
       sway: 0,
       swayVel: 0,
       swayAxis: 0,
@@ -90,6 +100,7 @@ export class Game {
     if (ev.splash) events.push({ type: 'splash' });
     if (ev.hit) events.push({ type: 'hit' });
     if (ev.refuel) events.push({ type: 'refuel' });
+    this.collideBuoys(events);
 
     if (this.mission === 'running') {
       this.stepMission(events);
@@ -159,6 +170,24 @@ export class Game {
     const c = this.copter;
     for (const b of this.buoys) {
       b.bob = (b.bob + 1) % BUOY.bobPeriodTicks;
+      // Drift back to the mooring after a bump.
+      b.vx = (b.vx + (b.anchorX - b.x) * BUOY_BODY.mooringSpring) * BUOY_BODY.drag;
+      b.vz = (b.vz + (b.anchorZ - b.z) * BUOY_BODY.mooringSpring) * BUOY_BODY.drag;
+      b.x += b.vx;
+      b.z += b.vz;
+      const ox = b.x - b.anchorX;
+      const oz = b.z - b.anchorZ;
+      const off = Math.hypot(ox, oz);
+      if (off > BUOY_BODY.maxDrift) {
+        // The mooring chain is taut.
+        b.x = b.anchorX + (ox / off) * BUOY_BODY.maxDrift;
+        b.z = b.anchorZ + (oz / off) * BUOY_BODY.maxDrift;
+        const out = (b.vx * ox + b.vz * oz) / off;
+        if (out > 0) {
+          b.vx -= (ox / off) * out;
+          b.vz -= (oz / off) * out;
+        }
+      }
       if (this.mission !== 'briefing') {
         const dx = c.x - b.x;
         const dz = c.z - b.z;
@@ -172,10 +201,74 @@ export class Game {
       b.swayVel -= b.sway * BUOY.swaySpring;
       b.swayVel *= BUOY.swayDamping;
       b.sway += b.swayVel;
+      // A buoy is bottom-heavy: it can heel over but never capsizes.
+      if (Math.abs(b.sway) > BUOY_BODY.maxSway) {
+        b.sway = Math.sign(b.sway) * BUOY_BODY.maxSway;
+        b.swayVel *= -0.3;
+      }
       if (Math.abs(b.sway) > BUOY.ringAngle && !b.rung) {
         b.rung = true;
-        events.push({ type: 'bell', x: b.x, z: b.z });
+        events.push({ type: 'bell', x: b.x, z: b.z, first: true });
         if (this.mission === 'running') this.addPoints(BUOY.points, b.x, 40, b.z, events);
+      }
+    }
+  }
+
+  /**
+   * Solid buoys: the copter bounces off the float and tower, can sit on top,
+   * and pushes the buoy, which rocks, drifts and swings back on its mooring.
+   * A hard bump damages the copter with the same rule as a hard landing.
+   */
+  private collideBuoys(events: GameEvent[]): void {
+    const c = this.copter;
+    const B = BUOY_BODY;
+    for (const b of this.buoys) {
+      const wl = this.buoyY(b);
+      const top = wl + B.top;
+      const cBottom = c.y - B.copterBelow;
+      if (cBottom > top || c.y + B.copterAbove < wl + B.bottom) continue;
+      const dx = c.x - b.x;
+      const dz = c.z - b.z;
+      const dist = Math.hypot(dx, dz);
+      const reach = B.radius + B.copterRadius;
+      if (dist >= reach) continue;
+
+      let speed: number;
+      let nx: number;
+      let nz: number;
+      if (cBottom > top - 10 && c.vy <= 0.5) {
+        // From above: the skids land on the lamp cage and tip the buoy over.
+        speed = Math.max(0, -c.vy);
+        c.y = top + B.copterBelow;
+        c.vy = speed * B.restitution;
+        nx = dist > 0.01 ? dx / dist : Math.cos(c.heading);
+        nz = dist > 0.01 ? dz / dist : Math.sin(c.heading);
+        b.swayVel += (speed > 0.3 ? speed * B.swayPerSpeed : 0.05) * (0.3 + dist / reach);
+      } else {
+        nx = dist > 0.01 ? dx / dist : -Math.cos(c.heading);
+        nz = dist > 0.01 ? dz / dist : -Math.sin(c.heading);
+        // Push the copter out, then bounce along the contact normal.
+        c.x = b.x + nx * reach;
+        c.z = b.z + nz * reach;
+        const vn = (c.vx - b.vx) * nx + (c.vz - b.vz) * nz;
+        if (vn >= 0) continue;
+        speed = -vn;
+        const j = (1 + B.restitution) * speed;
+        c.vx += nx * j * (1 - B.buoyShare);
+        c.vz += nz * j * (1 - B.buoyShare);
+        b.vx -= nx * j * B.buoyShare;
+        b.vz -= nz * j * B.buoyShare;
+        b.swayVel += speed * B.swayPerSpeed;
+      }
+      // The top of the buoy tips away from the copter.
+      b.swayAxis = Math.atan2(nz, nx) + Math.PI / 2;
+      if (speed > 0.3) events.push({ type: 'buoyBump', x: b.x, z: b.z, speed });
+      if (speed > B.safeSpeed) {
+        c.damage = Math.min(100, c.damage + (speed - B.safeSpeed) * B.damagePerSpeed);
+        events.push({ type: 'hit' });
+      }
+      if (b.rung && Math.abs(b.sway) > BUOY.ringAngle && speed > 1) {
+        events.push({ type: 'bell', x: b.x, z: b.z, first: false });
       }
     }
   }
