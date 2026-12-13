@@ -24,7 +24,7 @@ export interface Helipad {
 }
 
 export interface Obstacle {
-  kind: 'hq';
+  kind: 'hq' | 'lighthouse';
   x: number;
   z: number;
   halfWidth: number;
@@ -36,7 +36,9 @@ export interface Obstacle {
 }
 
 export interface SceneryItem {
-  kind: 'palm' | 'rock' | 'bush';
+  kind: 'palm' | 'tree' | 'rock' | 'bush' | 'grass' | 'flower' | 'umbrella' | 'shoreRock';
+  /** Picks one of a few model variants. */
+  variant: number;
   x: number;
   z: number;
   y: number;
@@ -142,6 +144,8 @@ export class Island {
   readonly obstacles: Obstacle[] = [];
   readonly buoys: BuoySpot[] = [];
   readonly scenery: SceneryItem[] = [];
+  /** Wooden pier next to the base: start on the shore, direction out to sea. */
+  pier: { x: number; z: number; angle: number; length: number } | null = null;
   readonly baseTile: number;
   /** Start position and heading (radians, see Copter) of the copter. */
   readonly start: { x: number; z: number; y: number; heading: number };
@@ -185,6 +189,33 @@ export class Island {
         base,
         top: base + 120,
       });
+    }
+
+    // Lighthouse on the highest stretch of coast (not in the original map).
+    {
+      let best = -1;
+      for (let i = 0; i < this.count; i++) {
+        const near = this.helipads.some((p) => Math.abs(((p.tile - i + this.count + this.count / 2) % this.count) - this.count / 2) < 3);
+        if (types[i] === TileType.Ground && !near && (best < 0 || heights[i] > heights[best])) best = i;
+      }
+      if (best >= 0) {
+        const t = best + 0.5;
+        const [x, z] = this.polar(t, this.coastRadius(t) * 0.84);
+        const base = this.terrainHeight(x, z);
+        this.obstacles.push({ kind: 'lighthouse', x, z, halfWidth: 14, halfDepth: 14, angle: 0, base, top: base + 130 });
+      }
+    }
+
+    // Pier: first ground tile after the base whose coast is open sea.
+    for (let k = 2; k < 8; k++) {
+      const i = (this.baseTile + k) % this.count;
+      if (types[i] !== TileType.Ground) continue;
+      const t = i + 0.5;
+      const [dx, dz] = this.polar(t, 1);
+      let r = this.coastRadius(t) * 0.8;
+      while (r < this.radius * 1.4 && this.terrainHeight(dx * r, dz * r) > 1) r += 2;
+      this.pier = { x: dx * (r - 30), z: dz * (r - 30), angle: Math.atan2(dz, dx), length: 170 };
+      break;
     }
 
     // Bell buoys: original strip position, pushed out to sea.
@@ -321,22 +352,90 @@ export class Island {
         const [x, z] = this.polar(t, r);
         const y = this.terrainHeight(x, z);
         if (y > 1 && !blocked(x, z, 20)) {
-          this.scenery.push({ kind: 'palm', x, z, y, scale: 0.8 + rand() * 0.5, angle: rand() * Math.PI * 2 });
+          this.scenery.push({ kind: 'palm', variant: k, x, z, y, scale: 0.8 + rand() * 0.5, angle: rand() * Math.PI * 2 });
         }
       }
     });
 
-    // Extra palms near the beaches and bushes and rocks inland.
-    for (let k = 0; k < 900 && this.scenery.length < 170; k++) {
+    const slope = (x: number, z: number): number => {
+      const e = 6;
+      const hx = this.terrainHeight(x + e, z) - this.terrainHeight(x - e, z);
+      const hz = this.terrainHeight(x, z + e) - this.terrainHeight(x, z - e);
+      return Math.hypot(hx, hz) / (2 * e);
+    };
+    const pierBlocked = (x: number, z: number): boolean => {
+      const p = this.pier;
+      if (!p) return false;
+      const lx = (x - p.x) * Math.cos(p.angle) + (z - p.z) * Math.sin(p.angle);
+      const lz = -(x - p.x) * Math.sin(p.angle) + (z - p.z) * Math.cos(p.angle);
+      return lx > -40 && lx < p.length + 20 && Math.abs(lz) < 40;
+    };
+    const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number) =>
+      this.scenery.push({ kind, variant: Math.floor(rand() * 4), x, z, y, scale, angle: rand() * Math.PI * 2 });
+
+    // Palms along the beaches, broadleaf trees, bushes and rocks inland.
+    let big = 0;
+    for (let k = 0; k < 1600 && big < 210; k++) {
       const t = rand() * this.count;
       const u = Math.sqrt(rand()) * 0.97;
       const r = this.coastRadius(t) * u;
       const [x, z] = this.polar(t, r);
       const y = this.terrainHeight(x, z);
-      if (y < 3 || blocked(x, z, 30)) continue;
-      const kind: SceneryItem['kind'] = u > 0.72 ? 'palm' : rand() < 0.6 ? 'bush' : 'rock';
-      if (kind === 'palm' && rand() < 0.45) continue;
-      this.scenery.push({ kind, x, z, y, scale: 0.7 + rand() * 0.7, angle: rand() * Math.PI * 2 });
+      if (y < 3 || blocked(x, z, 30) || pierBlocked(x, z)) continue;
+      if (slope(x, z) > 0.9) continue;
+      let kind: SceneryItem['kind'];
+      if (u > 0.74) {
+        if (rand() < 0.45) continue;
+        kind = 'palm';
+      } else {
+        const roll = rand();
+        kind = roll < 0.45 ? 'tree' : roll < 0.8 ? 'bush' : 'rock';
+      }
+      add(kind, x, z, y, 0.75 + rand() * 0.6);
+      big++;
+    }
+
+    // Grass tufts and flowers on gentle grassy slopes.
+    for (let k = 0, placed = 0; k < 6000 && placed < 2600; k++) {
+      const t = rand() * this.count;
+      const r = this.coastRadius(t) * Math.sqrt(rand()) * 0.9;
+      const [x, z] = this.polar(t, r);
+      const y = this.terrainHeight(x, z);
+      if (y < 8 || y > 125 || blocked(x, z, 6) || slope(x, z) > 0.6) continue;
+      add(rand() < 0.2 ? 'flower' : 'grass', x, z, y, 0.8 + rand() * 0.6);
+      placed++;
+    }
+
+    // Beach umbrellas in small groups on the sand.
+    let groups = 0;
+    for (let k = 0; k < 400 && groups < 4; k++) {
+      const t = rand() * this.count;
+      const [dx, dz] = this.polar(t, 1);
+      let r = this.coastRadius(t) * 0.75;
+      while (r < this.radius * 1.3 && this.terrainHeight(dx * r, dz * r) > 6) r += 3;
+      r -= 14;
+      const [x, z] = [dx * r, dz * r];
+      const y = this.terrainHeight(x, z);
+      if (y < 1.5 || y > 6 || blocked(x, z, 60) || pierBlocked(x, z)) continue;
+      groups++;
+      for (let j = 0; j < 3; j++) {
+        const a = this.tangentAngle(t);
+        const ux = x + Math.cos(a) * (j - 1) * 30;
+        const uz = z + Math.sin(a) * (j - 1) * 30;
+        const uy = this.terrainHeight(ux, uz);
+        if (uy > 0.5) add('umbrella', ux, uz, uy, 1);
+      }
+    }
+
+    // Rocks breaking the surface in the shallows.
+    for (let k = 0; k < 800 && this.scenery.filter((s) => s.kind === 'shoreRock').length < 26; k++) {
+      const t = rand() * this.count;
+      const r = this.coastRadius(t) * (1 + rand() * 0.12);
+      const [x, z] = this.polar(t, r);
+      const y = this.terrainHeight(x, z);
+      if (y > -3 || y < -12 || pierBlocked(x, z)) continue;
+      if (this.buoys.some((b) => Math.hypot(b.x - x, b.z - z) < 80)) continue;
+      add('shoreRock', x, z, y, 1 + rand() * 0.8);
     }
   }
 }

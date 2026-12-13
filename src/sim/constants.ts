@@ -68,6 +68,10 @@ export const REMAKE = {
   autoLevel: 0.93,
   /** Horizontal and vertical radius used to ring a buoy (original: 20 px wide). */
   buoyRadius: 34,
+  /** Ticks of continuous water contact before the copter is wrecked (1.5 s). */
+  ditchTicks: 45,
+  /** Skids this far under the water surface wreck the copter at once. */
+  ditchDepth: 12,
 } as const;
 
 /**

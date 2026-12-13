@@ -90,10 +90,11 @@ export class Hud {
       <p class="go">Press <kbd>Enter</kbd> to fly Level 1 again</p>`;
   }
 
-  showFailed(reason: 'damage' | 'fuel'): void {
+  showFailed(reason: 'damage' | 'fuel' | 'water'): void {
+    const text = { damage: 'EXTREME DAMAGE!', fuel: 'OUT OF FUEL!', water: 'DITCHED IN THE SEA!' }[reason];
     const panel = $('panel');
     panel.className = 'panel failed';
-    panel.innerHTML = `<h1>MISSION FAILED</h1><p class="mission">${reason === 'damage' ? 'EXTREME DAMAGE!' : 'OUT OF FUEL!'}</p>
+    panel.innerHTML = `<h1>MISSION FAILED</h1><p class="mission">${text}</p>
       <p class="go">Press <kbd>Enter</kbd> to try again</p>`;
     panel.hidden = false;
   }

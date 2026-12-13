@@ -96,7 +96,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'failed':
         sound.play('mission-failed', 1);
-        if (e.reason === 'damage') sound.play('crash', 4);
+        if (e.reason !== 'fuel') sound.play('crash', 4);
         hud.showFailed(e.reason);
         break;
     }

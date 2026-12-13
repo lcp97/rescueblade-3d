@@ -39,6 +39,10 @@ export interface CopterState {
   pad: number;
   /** Ground height under the copter, for the shadow. */
   groundY: number;
+  /** Consecutive ticks touching the sea or the shallows. */
+  waterTicks: number;
+  /** Wrecked in the water (remake rule, see REMAKE.ditchTicks). */
+  ditched: boolean;
 }
 
 export interface CopterEvents {
@@ -66,6 +70,8 @@ export function createCopter(island: Island): CopterState {
     contact: 'pad',
     pad: -1,
     groundY: s.y,
+    waterTicks: 0,
+    ditched: false,
   };
 }
 
@@ -182,6 +188,17 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
     }
   } else {
     c.contact = 'none';
+  }
+  // Remake rule: a copter that stays in the water, or sinks into it, is wrecked.
+  if (c.contact === 'sea' || c.contact === 'shore') {
+    c.waterTicks++;
+    const depth = surf.height - (c.y - COPTER.skidOffset);
+    if (c.waterTicks >= REMAKE.ditchTicks || depth > REMAKE.ditchDepth) {
+      c.ditched = true;
+      c.damage = 100;
+    }
+  } else {
+    c.waterTicks = 0;
   }
   c.damage = Math.min(100, c.damage);
 

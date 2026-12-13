@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
-/** Three-step gradient used by every toon material: shadow, mid, light. */
+/**
+ * Soft toon ramp: four bands blended with linear filtering, so smooth models
+ * keep a cartoon look without hard, faceted steps.
+ */
 let gradient: THREE.DataTexture | null = null;
 function gradientMap(): THREE.DataTexture {
   if (!gradient) {
-    const data = new Uint8Array([90, 90, 90, 255, 175, 175, 175, 255, 255, 255, 255, 255]);
-    gradient = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
-    gradient.minFilter = THREE.NearestFilter;
-    gradient.magFilter = THREE.NearestFilter;
+    const steps = [105, 150, 205, 245, 255];
+    const data = new Uint8Array(steps.flatMap((v) => [v, v, v, 255]));
+    gradient = new THREE.DataTexture(data, steps.length, 1, THREE.RGBAFormat);
+    gradient.minFilter = THREE.LinearFilter;
+    gradient.magFilter = THREE.LinearFilter;
     gradient.needsUpdate = true;
   }
   return gradient;
@@ -16,7 +20,7 @@ function gradientMap(): THREE.DataTexture {
 
 const cache = new Map<string, THREE.MeshToonMaterial>();
 
-/** Shared flat-shaded toon material for a colour. */
+/** Shared toon material for a colour. */
 export function toon(color: THREE.ColorRepresentation, opts: { flat?: boolean; emissive?: number } = {}): THREE.MeshToonMaterial {
   const c = new THREE.Color(color);
   const key = `${c.getHexString()}|${opts.flat ?? true}|${opts.emissive ?? 0}`;
@@ -35,6 +39,17 @@ export function toon(color: THREE.ColorRepresentation, opts: { flat?: boolean; e
 /** A fresh (not shared) toon material, for things whose colour changes at runtime. */
 export function toonUnique(color: THREE.ColorRepresentation): THREE.MeshToonMaterial {
   return new THREE.MeshToonMaterial({ color: new THREE.Color(color), gradientMap: gradientMap() });
+}
+
+/** Toon material drawn on both faces, for thin leaves and sails. */
+export function toonDouble(color: THREE.ColorRepresentation): THREE.MeshToonMaterial {
+  const key = `double|${new THREE.Color(color).getHexString()}`;
+  let m = cache.get(key);
+  if (!m) {
+    m = new THREE.MeshToonMaterial({ color: new THREE.Color(color), gradientMap: gradientMap(), side: THREE.DoubleSide });
+    cache.set(key, m);
+  }
+  return m;
 }
 
 export function vertexToon(): THREE.MeshToonMaterial {
