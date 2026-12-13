@@ -1,4 +1,4 @@
 # rescueblade-3d
-Remake sperimentale in 3D di RescueBlade
+Experimental 3D remake of RescueBlade.
 
-Questo progetto è interamente vibecoded da [@lcp97](https://github.com/lcp97).
+This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
