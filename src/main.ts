@@ -71,8 +71,11 @@ function handle(events: GameEvent[]): void {
         hud.toast(game.island.helipads[e.pad].isBase ? 'Back at base!' : 'Helipad reached!');
         break;
       case 'bell':
-        sound.play('bell', 4, { pan: { x: e.x, y: 30, z: e.z } });
-        if (game.mission === 'running') hud.toast('Ding! Bell buoy rung');
+        sound.play('bell', 4, { pan: { x: e.x, y: 30, z: e.z }, ifFree: !e.first });
+        if (e.first && game.mission === 'running') hud.toast('Ding! Bell buoy rung');
+        break;
+      case 'buoyBump':
+        sound.play('hit', 3, { ifFree: true, volume: Math.min(1, 0.3 + e.speed / 6) });
         break;
       case 'splash':
         sound.play('splash', 3, { ifFree: true });

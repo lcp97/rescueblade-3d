@@ -192,3 +192,67 @@ describe('mission 1', () => {
     expect(events).toContainEqual({ type: 'failed', reason: 'fuel' });
   });
 });
+
+describe('buoy collisions', () => {
+  /** Puts the copter level with a buoy's float, `gap` px away, moving at it at `speed`. */
+  function setup(speed: number, gap = 45) {
+    const g = new Game(LEVEL1);
+    g.start();
+    const b = g.buoys[1];
+    const c = g.copter;
+    c.x = b.x - gap;
+    c.z = b.z;
+    c.y = 40;
+    c.vx = speed;
+    c.vy = c.vz = 0;
+    c.heading = 0;
+    return { g, b, c };
+  }
+
+  test('the copter cannot fly through a buoy', () => {
+    const { g, b, c } = setup(6);
+    run(g, 40, { ...NO_CONTROLS, lift: 0.05 });
+    expect(c.x).toBeLessThan(b.x);
+    expect(c.vx).toBeLessThan(0.5);
+  });
+
+  test('a bump pushes the buoy, rocks it, and it swings back to its mooring', () => {
+    const { g, b } = setup(5);
+    const events: GameEvent[] = [];
+    let maxSway = 0;
+    for (let i = 0; i < 20; i++) {
+      events.push(...g.step({ ...NO_CONTROLS, lift: 0.05 }));
+      maxSway = Math.max(maxSway, Math.abs(b.sway));
+    }
+    expect(events.some((e) => e.type === 'buoyBump')).toBe(true);
+    expect(b.x).toBeGreaterThan(b.anchorX + 2);
+    expect(maxSway).toBeGreaterThan(5);
+    expect(maxSway).toBeLessThanOrEqual(40);
+    g.copter.x -= 300;
+    run(g, 900, NO_CONTROLS);
+    expect(Math.hypot(b.x - b.anchorX, b.z - b.anchorZ)).toBeLessThan(1);
+  });
+
+  test('a hard bump damages the copter, a gentle one does not', () => {
+    const soft = setup(1.5);
+    run(soft.g, 40, { ...NO_CONTROLS, lift: 0.05 });
+    const hard = setup(8);
+    const events = run(hard.g, 40, { ...NO_CONTROLS, lift: 0.05 });
+    expect(hard.c.damage).toBeGreaterThan(soft.c.damage + 5);
+    expect(events.some((e) => e.type === 'hit')).toBe(true);
+  });
+
+  test('the copter can sit on top of a buoy', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const b = g.buoys[0];
+    const c = g.copter;
+    c.x = b.x;
+    c.z = b.z;
+    c.y = 90;
+    c.vx = c.vy = c.vz = 0;
+    run(g, 60, { ...NO_CONTROLS, lift: -0.2 });
+    expect(c.contact).not.toBe('sea');
+    expect(c.y).toBeGreaterThan(40);
+  });
+});

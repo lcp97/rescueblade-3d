@@ -70,6 +70,37 @@ export const REMAKE = {
   buoyRadius: 34,
 } as const;
 
+/**
+ * Collisions with bell buoys (not in the original, where the copter could
+ * not reach the buoys). Sizes match the buoy model: float radius 14, about
+ * 46 px from the waterline to the lamp.
+ */
+export const BUOY_BODY = {
+  radius: 14,
+  bottom: -6,
+  top: 46,
+  /** Copter collision cylinder: radius, and span below/above its centre. */
+  copterRadius: 24,
+  copterBelow: 16,
+  copterAbove: 12,
+  /** Share of the closing speed kept after a bump. */
+  restitution: 0.45,
+  /** How much of the impulse goes into the buoy (it is lighter than the copter). */
+  buoyShare: 0.7,
+  /** Spring pulling a pushed buoy back to its mooring, and its water drag. */
+  mooringSpring: 0.012,
+  drag: 0.94,
+  /** Mooring chain length and the most a buoy can heel over, in degrees. */
+  maxDrift: 60,
+  maxSway: 40,
+  /** Degrees of sway per px/tick of impact speed. */
+  swayPerSpeed: 2.2,
+  /** Impacts below this speed (px/tick) do no damage, like a soft landing. */
+  safeSpeed: 2,
+  /** Damage per px/tick above the safe speed. */
+  damagePerSpeed: 2,
+} as const;
+
 /** Bell Buoy.ls */
 export const BUOY = {
   minHeightAbove: 60,
