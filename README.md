@@ -7,12 +7,13 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 
 ## What is in this first build
 
-Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a low-poly cartoon style:
+Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 
 - The original 34-tile level strip is wrapped into an island: every tile becomes a stretch of coastline, sea tiles become bays, and the base helipad sits on the strip's middle tile as in the original.
 - Mission as in `Mission.ls`: touch down on every helipad and ring each bell buoy, 500 points needed, time bonus from 2200, fail on 100% damage or empty fuel tank.
 - Flight at a fixed 30 ticks per second with the per-tick coefficients of `Copter.ls` (tilt 1.2° per tick up to 30°, damping 0.95, fuel use, hard landings, sea and shore damage, refuelling on helipads), extended from one horizontal axis to two.
 - Bell buoys rock under the rotor wash and ring past 20°, as in `Bell Buoy.ls`.
+- Cartoon models built in code from smooth shapes (helicopter, buoys, Rescue Control, palms, trees), a lighthouse, a pier with boats, beach umbrellas, flowers and grass, seagulls and sailing boats.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
 
@@ -57,6 +58,8 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 - Free flight on two horizontal axes plus turning, so the tilt returns to level when no direction is held (the original kept its tilt).
 - The world is an island, not an endless loop: a soft wind pushes you back past the edge of the play area.
 - Only the Simplified controls of the original are implemented.
+- Bell buoys are solid: the copter bounces off them and can ring them by bumping.
+- Staying in the water for 1.5 s, or diving more than 12 px under the surface, wrecks the copter ("DITCHED IN THE SEA!"), on top of the original 1% damage per tick.
 
 ## Credits
 

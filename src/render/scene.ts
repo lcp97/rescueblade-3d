@@ -210,6 +210,7 @@ export class SceneView {
     });
 
     this.world.clouds.position.x = Math.sin(this.time * 0.02) * 200;
+    this.animateAmbient();
     this.world.sea.update(this.time);
 
     this.updateCamera(x, y, z, heading, dt);
@@ -220,6 +221,32 @@ export class SceneView {
     this.sky.position.copy(this.camera.position);
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Lighthouse beams, moored boats, sailing boats and seagulls. */
+  private animateAmbient(): void {
+    const t = this.time;
+    for (const b of this.world.beams) b.rotation.y = t * 0.8;
+    for (const f of this.world.floaters) {
+      f.obj.position.y = f.baseY + Math.sin(t * 1.4 + f.phase) * 1.5;
+      f.obj.rotation.z = Math.sin(t * 1.1 + f.phase) * 0.04;
+    }
+    for (const s of this.world.sailboats) {
+      const a = s.phase + t * s.speed;
+      s.obj.position.set(Math.cos(a) * s.radius, Math.sin(t * 1.2 + s.phase) * 1.2, Math.sin(a) * s.radius);
+      s.obj.rotation.y = -(a + Math.PI / 2);
+      s.obj.rotation.x = 0.06 + Math.sin(t * 0.9 + s.phase) * 0.03;
+    }
+    for (const g of this.world.gulls) {
+      const a = g.phase + t * g.speed;
+      g.root.position.set(g.cx + Math.cos(a) * g.radius, g.y + Math.sin(t * 0.7 + g.phase) * 12, g.cz + Math.sin(a) * g.radius);
+      // Fly tangent to the circle, banking into the turn.
+      g.root.rotation.set(0, -(a + Math.sign(g.speed) * (Math.PI / 2)), 0);
+      g.root.rotateX(-Math.sign(g.speed) * 0.35);
+      const flap = Math.sin(t * 9 + g.phase * 3) * 0.6 * (Math.sin(t * 0.5 + g.phase) > -0.2 ? 1 : 0.15);
+      g.wings[0].rotation.x = flap;
+      g.wings[1].rotation.x = -flap;
+    }
   }
 
   private updateCamera(x: number, y: number, z: number, heading: number, dt: number): void {
