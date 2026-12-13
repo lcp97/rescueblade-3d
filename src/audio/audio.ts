@@ -16,6 +16,7 @@ export type SoundName =
   | 'mission-failed'
   | 'bell'
   | 'hit'
+  | 'hit-gull'
   | 'crash';
 
 const NAMES: SoundName[] = [
@@ -28,6 +29,7 @@ const NAMES: SoundName[] = [
   'mission-failed',
   'bell',
   'hit',
+  'hit-gull',
   'crash',
 ];
 

@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { COPTER } from '../constants';
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
+import { SCENERY_FOOTPRINT } from '../island';
 import { LEVEL1, LEVEL1_MAP_TEXT, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
@@ -76,6 +77,21 @@ describe('island', () => {
   test('pads are dry land and buoys float in deep water', () => {
     for (const p of island.helipads) expect(island.surfaceAt(p.x, p.z).type).toBe(4);
     for (const b of island.buoys) expect(island.surfaceAt(b.x, b.z).type).toBe(0);
+  });
+
+  test('scenery models never intersect each other, pads, buildings or the pier', () => {
+    const items = island.scenery;
+    const big = items.filter((s) => s.kind !== 'grass' && s.kind !== 'flower');
+    expect(big.filter((s) => s.kind === 'umbrella').length).toBeGreaterThan(2);
+    const r = (s: (typeof items)[number]) => SCENERY_FOOTPRINT[s.kind] * s.scale;
+    for (const s of items) {
+      for (const b of big) {
+        if (b === s) continue;
+        expect(Math.hypot(s.x - b.x, s.z - b.z)).toBeGreaterThanOrEqual(r(s) + r(b) - 1e-6);
+      }
+      for (const p of island.helipads) expect(Math.hypot(s.x - p.x, s.z - p.z)).toBeGreaterThan(p.radius);
+      for (const o of island.obstacles) expect(Math.hypot(s.x - o.x, s.z - o.z)).toBeGreaterThan(Math.max(o.halfWidth, o.halfDepth));
+    }
   });
 
   test('the copter starts parked on the base pad', () => {

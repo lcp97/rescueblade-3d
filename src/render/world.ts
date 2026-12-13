@@ -150,6 +150,11 @@ export interface Gull {
   y: number;
   speed: number;
   phase: number;
+  /** 'fly' circles; 'hit' falls dead after a rotor strike; 'gone' is hidden until the level restarts. */
+  state: 'fly' | 'hit' | 'gone';
+  vel: THREE.Vector3;
+  spin: THREE.Vector3;
+  timer: number;
 }
 
 export interface Sailboat {
@@ -252,6 +257,10 @@ export function buildWorld(island: Island): WorldView {
       y: 150 + rand() * 120,
       speed: (0.35 + rand() * 0.25) * (rand() < 0.5 ? 1 : -1),
       phase: rand() * Math.PI * 2,
+      state: 'fly',
+      vel: new THREE.Vector3(),
+      spin: new THREE.Vector3(),
+      timer: 0,
     });
   }
 
