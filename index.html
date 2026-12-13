@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="RescueBlade 3D: an experimental low-poly 3D remake of the Shockwave game RescueBlade." />
+    <meta name="theme-color" content="#58b6f0" />
+    <title>RescueBlade 3D</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%2358b6f0'/%3E%3Ctext x='32' y='45' font-size='36' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23f0642d'%3EH%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="loading">Loading…</div>
+    <div id="hud">
+      <div class="top-left box">
+        <div class="label">SCORE</div>
+        <div id="score">0000000</div>
+        <div class="label small">TIME BONUS <span id="timebonus">0</span></div>
+      </div>
+      <div class="top-right box">
+        <div class="bar"><span class="label">FUEL</span><div class="track"><div id="fuel" class="fill fuel"></div></div></div>
+        <div class="bar"><span class="label">DAMAGE</span><div class="track"><div id="damage" class="fill damage"></div></div></div>
+        <div id="alt">ALT 0</div>
+      </div>
+      <div class="objectives box">
+        <div><span class="tick"></span>Bell buoys <b id="obj-buoys">0/3</b></div>
+        <div><span class="tick"></span>Helipads <b id="obj-pads">0/2</b></div>
+        <div id="obj-base"><span class="tick"></span>Land back at base</div>
+      </div>
+      <div id="compass" hidden>
+        <div id="compass-arrow">▲</div>
+        <div id="compass-label"></div>
+      </div>
+      <canvas id="minimap"></canvas>
+      <div id="border-warning" hidden>Strong winds: turn back to the island!</div>
+      <div id="toast"></div>
+      <div id="panel" class="panel" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
