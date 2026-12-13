@@ -1,0 +1,272 @@
+import { MISSION } from '../sim/constants';
+import { Game } from '../sim/game';
+import { Island } from '../sim/island';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** Renders the island top-down once, for the mini-map background. */
+function islandImage(island: Island, size: number, range: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(size, size);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const x = ((i + 0.5) / size - 0.5) * 2 * range;
+      const z = ((j + 0.5) / size - 0.5) * 2 * range;
+      const h = island.terrainHeight(x, z);
+      let r = 31, gg = 128, b = 166, a = 200;
+      if (h > 7) [r, gg, b] = h > 120 ? [168, 156, 134] : [96, 172, 70];
+      else if (h > 0) [r, gg, b] = [240, 214, 140];
+      else if (h > -16) [r, gg, b] = [74, 190, 200];
+      if (Math.hypot(x, z) > island.playRadius) a = 120;
+      const k = (j * size + i) * 4;
+      img.data.set([r, gg, b, a], k);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+export interface FloatingText {
+  el: HTMLElement;
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+}
+
+/**
+ * HTML overlay HUD: score that rolls towards the real value (Score&Bars.ls),
+ * fuel and damage bars that flash, mission panels, compass arrow and mini-map.
+ */
+export class Hud {
+  private displayScore = 0;
+  private displayFuel = 100;
+  private displayDamage = 0;
+  private flashTick = 0;
+  private readonly mapBg: HTMLCanvasElement;
+  private readonly mapCtx: CanvasRenderingContext2D;
+  private readonly mapSize = 168;
+  private readonly mapRange: number;
+  readonly floating: FloatingText[] = [];
+
+  constructor(private readonly game: Game) {
+    this.mapRange = game.island.playRadius * 1.05;
+    this.mapBg = islandImage(game.island, this.mapSize, this.mapRange);
+    const canvas = $<HTMLCanvasElement>('minimap');
+    canvas.width = canvas.height = this.mapSize;
+    this.mapCtx = canvas.getContext('2d')!;
+    this.displayScore = game.score;
+  }
+
+  showBriefing(text: string, best: number): void {
+    const panel = $('panel');
+    panel.className = 'panel briefing';
+    panel.innerHTML = `
+      <h1>RescueBlade <span>3D</span></h1>
+      <h2>Level 1</h2>
+      <p class="mission">${text.replace(/\n/g, '<br>')}</p>
+      <p class="hint">Rescue Control asks for <b>500 points</b>: each bell buoy and each helipad is worth 100.
+      Follow the arrow, then land back on the orange base pad.</p>
+      ${best > 0 ? `<p class="best">Best score: ${best}</p>` : ''}
+      <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
+      ${controlsHelp()}`;
+    panel.hidden = false;
+  }
+
+  showComplete(bonus: number, newBest: boolean): void {
+    const panel = $('panel');
+    panel.className = 'panel complete';
+    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">Superb piloting skills!<br>TimeBonus = ${bonus}</p>
+      ${newBest ? '<p class="best">NEW HI-SCORE!</p>' : ''}`;
+    panel.hidden = false;
+  }
+
+  showCompleteNext(score: number): void {
+    const panel = $('panel');
+    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">Score ${score}</p>
+      <p class="hint">More levels are on the way: this is the first playable build of the 3D remake.</p>
+      <p class="go">Press <kbd>Enter</kbd> to fly Level 1 again</p>`;
+  }
+
+  showFailed(reason: 'damage' | 'fuel'): void {
+    const panel = $('panel');
+    panel.className = 'panel failed';
+    panel.innerHTML = `<h1>MISSION FAILED</h1><p class="mission">${reason === 'damage' ? 'EXTREME DAMAGE!' : 'OUT OF FUEL!'}</p>
+      <p class="go">Press <kbd>Enter</kbd> to try again</p>`;
+    panel.hidden = false;
+  }
+
+  showPause(paused: boolean): void {
+    const panel = $('panel');
+    if (!paused) {
+      panel.hidden = true;
+      return;
+    }
+    panel.className = 'panel pause';
+    panel.innerHTML = `<h1>PAUSED</h1><p class="go"><kbd>P</kbd> resume · <kbd>R</kbd> restart</p>${controlsHelp()}`;
+    panel.hidden = false;
+  }
+
+  hidePanel(): void {
+    $('panel').hidden = true;
+  }
+
+  toast(text: string): void {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.remove('show');
+    void t.offsetWidth;
+    t.classList.add('show');
+  }
+
+  addFloating(text: string, x: number, y: number, z: number): void {
+    const el = document.createElement('div');
+    el.className = 'floating';
+    el.textContent = text;
+    $('hud').appendChild(el);
+    this.floating.push({ el, x, y, z, age: 0 });
+  }
+
+  /** Called every frame. `cameraYaw` is the camera's heading on the map, radians. */
+  update(cameraYaw: number, project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean }): void {
+    const g = this.game;
+    const c = g.copter;
+    this.flashTick++;
+
+    this.displayScore += (g.score - this.displayScore) * 0.2;
+    if (Math.abs(g.score - this.displayScore) < 0.5) this.displayScore = g.score;
+    $('score').textContent = String(Math.round(this.displayScore)).padStart(7, '0');
+    $('timebonus').textContent = String(g.timeBonus);
+
+    this.displayFuel += (c.fuel - this.displayFuel) * 0.05;
+    this.displayDamage += (c.damage - this.displayDamage) * 0.05;
+    const flash = Math.floor(this.flashTick / 8) % 2 === 0;
+    const fuel = $('fuel');
+    fuel.style.width = `${Math.max(0, this.displayFuel)}%`;
+    fuel.classList.toggle('flash', this.displayFuel < MISSION.lowFuelPercent && flash);
+    const dmg = $('damage');
+    dmg.style.width = `${Math.min(100, this.displayDamage)}%`;
+    dmg.classList.toggle('flash', c.damage > MISSION.highDamagePercent && flash);
+
+    // Objectives.
+    const rung = g.buoys.filter((b) => b.rung).length;
+    const outer = g.island.helipads.filter((p) => !p.isBase);
+    const padsDone = outer.filter((p) => !g.padsToVisit.includes(p.tile)).length;
+    $('obj-buoys').textContent = `${rung}/${g.buoys.length}`;
+    $('obj-pads').textContent = `${padsDone}/${outer.length}`;
+    $('obj-buoys').parentElement!.classList.toggle('done', rung === g.buoys.length);
+    $('obj-pads').parentElement!.classList.toggle('done', padsDone === outer.length);
+    const baseRow = $('obj-base');
+    baseRow.classList.toggle('done', g.mission === 'complete');
+
+    // Altitude and vertical speed, coloured when a touchdown would be hard.
+    const agl = Math.max(0, c.y - 16 - c.groundY);
+    const alt = $('alt');
+    alt.textContent = `ALT ${Math.round(agl)}  ▼${Math.max(0, -c.vy).toFixed(1)}`;
+    alt.classList.toggle('danger', agl < 40 && (-c.vy > 2 || Math.hypot(c.vx, c.vz) > 2.5));
+
+    // Compass arrow towards the next target, relative to the camera.
+    const target = g.nextTarget();
+    const compass = $('compass');
+    if (target && g.mission === 'running') {
+      const bearing = Math.atan2(target.z - c.z, target.x - c.x);
+      const rel = bearing - cameraYaw;
+      $('compass-arrow').style.transform = `rotate(${(rel * 180) / Math.PI}deg)`;
+      const dist = Math.hypot(target.x - c.x, target.z - c.z);
+      const label = target.kind === 'buoy' ? 'Bell buoy' : target.kind === 'pad' ? 'Helipad' : 'Back to base';
+      $('compass-label').textContent = `${label} · ${Math.round(dist / 5)} m`;
+      compass.hidden = false;
+    } else {
+      compass.hidden = true;
+    }
+
+    $('border-warning').hidden = Math.hypot(c.x, c.z) < g.island.playRadius;
+
+    this.drawMap(cameraYaw);
+    this.updateFloating(project);
+  }
+
+  private drawMap(cameraYaw: number): void {
+    const g = this.game;
+    const ctx = this.mapCtx;
+    const s = this.mapSize;
+    const toMap = (x: number, z: number): [number, number] => [
+      (x / this.mapRange / 2 + 0.5) * s,
+      (z / this.mapRange / 2 + 0.5) * s,
+    ];
+    ctx.clearRect(0, 0, s, s);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(s / 2, s / 2, s / 2 - 1, 0, Math.PI * 2);
+    ctx.clip();
+    // Rotate so the camera's forward direction points up.
+    ctx.translate(s / 2, s / 2);
+    ctx.rotate(-cameraYaw - Math.PI / 2);
+    ctx.translate(-s / 2, -s / 2);
+    ctx.drawImage(this.mapBg, 0, 0);
+    for (const p of g.island.helipads) {
+      const [x, y] = toMap(p.x, p.z);
+      const todo = g.padsToVisit.includes(p.tile);
+      ctx.fillStyle = p.isBase ? '#f0642d' : todo ? '#ffd23f' : '#5ee27a';
+      ctx.fillRect(x - 4, y - 4, 8, 8);
+      ctx.strokeStyle = '#1d1a2b';
+      ctx.strokeRect(x - 4, y - 4, 8, 8);
+    }
+    for (const b of g.buoys) {
+      const [x, y] = toMap(b.x, b.z);
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = b.rung ? '#5ee27a' : '#e8262b';
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+    }
+    const c = g.copter;
+    const [cx, cy] = toMap(c.x, c.z);
+    ctx.translate(cx, cy);
+    ctx.rotate(c.heading);
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-5, -5);
+    ctx.lineTo(-2, 0);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.strokeStyle = '#1d1a2b';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private updateFloating(project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean }): void {
+    for (let i = this.floating.length - 1; i >= 0; i--) {
+      const f = this.floating[i];
+      f.age++;
+      const p = project(f.x, f.y + 30 + f.age * 0.8, f.z);
+      f.el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+      f.el.style.opacity = String(Math.max(0, 1 - f.age / 90));
+      f.el.style.display = p.visible ? '' : 'none';
+      if (f.age > 90) {
+        f.el.remove();
+        this.floating.splice(i, 1);
+      }
+    }
+  }
+
+  dispose(): void {
+    for (const f of this.floating) f.el.remove();
+    this.floating.length = 0;
+  }
+}
+
+function controlsHelp(): string {
+  return `<table class="controls">
+    <tr><td><kbd>W</kbd><kbd>S</kbd></td><td>fly forward / back</td><td><kbd>↑</kbd><kbd>↓</kbd> or <kbd>Space</kbd><kbd>Shift</kbd></td><td>climb / descend</td></tr>
+    <tr><td><kbd>A</kbd><kbd>D</kbd></td><td>slide left / right</td><td><kbd>←</kbd><kbd>→</kbd> or <kbd>Q</kbd><kbd>E</kbd></td><td>turn</td></tr>
+    <tr><td><kbd>B</kbd></td><td>brake</td><td><kbd>C</kbd></td><td>change camera</td></tr>
+    <tr><td><kbd>P</kbd></td><td>pause</td><td><kbd>M</kbd></td><td>sound on / off</td></tr>
+  </table>
+  <p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend, B brakes.</p>`;
+}

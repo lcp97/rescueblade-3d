@@ -1,0 +1,166 @@
+/**
+ * Original RescueBlade sounds through Web Audio.
+ *
+ * The original plays effects on numbered "puppetSound" channels and skips a
+ * sound when its channel is busy (soundBusy). The same rule is kept here, so
+ * splashes and warning beeps do not pile up. The bell is positional.
+ */
+
+export type SoundName =
+  | 'engine'
+  | 'points'
+  | 'splash'
+  | 'refuel'
+  | 'fuel-low'
+  | 'mission-complete'
+  | 'mission-failed'
+  | 'bell'
+  | 'hit'
+  | 'crash';
+
+const NAMES: SoundName[] = [
+  'engine',
+  'points',
+  'splash',
+  'refuel',
+  'fuel-low',
+  'mission-complete',
+  'mission-failed',
+  'bell',
+  'hit',
+  'crash',
+];
+
+export class Sound {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private buffers = new Map<SoundName, AudioBuffer>();
+  private channels = new Map<number, AudioBufferSourceNode>();
+  private engine: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private loading: Promise<void> | null = null;
+  muted = false;
+
+  constructor(private readonly baseUrl: string) {}
+
+  /** Must be called from a user gesture (browsers block audio before one). */
+  unlock(): void {
+    if (!this.ctx) {
+      this.ctx = new AudioContext();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.8;
+      this.master.connect(this.ctx.destination);
+      this.loading = this.load();
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  private async load(): Promise<void> {
+    const ctx = this.ctx!;
+    await Promise.all(
+      NAMES.map(async (name) => {
+        try {
+          const res = await fetch(`${this.baseUrl}sounds/${name}.wav`);
+          const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+          this.buffers.set(name, buf);
+        } catch (err) {
+          console.warn(`Sound ${name} failed to load`, err);
+        }
+      }),
+    );
+  }
+
+  get ready(): Promise<void> {
+    return this.loading ?? Promise.resolve();
+  }
+
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    if (this.master) this.master.gain.value = this.muted ? 0 : 0.8;
+    return this.muted;
+  }
+
+  isBusy(channel: number): boolean {
+    return this.channels.has(channel);
+  }
+
+  /**
+   * Plays a sound on a channel. With `ifFree` the sound is skipped when the
+   * channel is still playing (Lingo: if soundBusy(n) = 0 then puppetSound).
+   */
+  play(name: SoundName, channel: number, opts: { ifFree?: boolean; volume?: number; pan?: { x: number; y: number; z: number } } = {}): void {
+    const ctx = this.ctx;
+    const buf = this.buffers.get(name);
+    if (!ctx || !buf || !this.master) return;
+    if (opts.ifFree && this.channels.has(channel)) return;
+    this.channels.get(channel)?.stop();
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = ctx.createGain();
+    gain.gain.value = opts.volume ?? 1;
+    let node: AudioNode = gain;
+    if (opts.pan) {
+      const p = ctx.createPanner();
+      p.panningModel = 'HRTF';
+      p.distanceModel = 'inverse';
+      p.refDistance = 120;
+      p.rolloffFactor = 1;
+      p.positionX.value = opts.pan.x;
+      p.positionY.value = opts.pan.y;
+      p.positionZ.value = opts.pan.z;
+      gain.connect(p);
+      node = p;
+    }
+    src.connect(gain);
+    node.connect(this.master);
+    src.onended = () => {
+      if (this.channels.get(channel) === src) this.channels.delete(channel);
+    };
+    this.channels.set(channel, src);
+    src.start();
+  }
+
+  /** Stops every channel (Mission.ls does this when leaving a level). */
+  stopAll(): void {
+    for (const s of this.channels.values()) s.stop();
+    this.channels.clear();
+  }
+
+  /** Looping engine whose pitch and volume follow the rotor load. */
+  setEngine(on: boolean, load = 0): void {
+    const ctx = this.ctx;
+    const buf = this.buffers.get('engine');
+    if (!ctx || !buf || !this.master) return;
+    if (on && !this.engine) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(gain).connect(this.master);
+      src.start();
+      this.engine = { src, gain };
+    }
+    if (!this.engine) return;
+    const t = ctx.currentTime;
+    if (!on) {
+      this.engine.gain.gain.setTargetAtTime(0, t, 0.3);
+      return;
+    }
+    this.engine.gain.gain.setTargetAtTime(0.35 + load * 0.2, t, 0.1);
+    this.engine.src.playbackRate.setTargetAtTime(0.9 + load * 0.25, t, 0.1);
+  }
+
+  setListener(pos: { x: number; y: number; z: number }, forward: { x: number; y: number; z: number }): void {
+    const l = this.ctx?.listener;
+    if (!l || !l.positionX) return;
+    l.positionX.value = pos.x;
+    l.positionY.value = pos.y;
+    l.positionZ.value = pos.z;
+    l.forwardX.value = forward.x;
+    l.forwardY.value = forward.y;
+    l.forwardZ.value = forward.z;
+    l.upX.value = 0;
+    l.upY.value = 1;
+    l.upZ.value = 0;
+  }
+}
