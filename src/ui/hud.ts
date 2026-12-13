@@ -267,7 +267,8 @@ function controlsHelp(): string {
     <tr><td><kbd>W</kbd><kbd>S</kbd></td><td>fly forward / back</td><td><kbd>↑</kbd><kbd>↓</kbd> or <kbd>Space</kbd><kbd>Shift</kbd></td><td>climb / descend</td></tr>
     <tr><td><kbd>A</kbd><kbd>D</kbd></td><td>slide left / right</td><td><kbd>←</kbd><kbd>→</kbd> or <kbd>Q</kbd><kbd>E</kbd></td><td>turn</td></tr>
     <tr><td><kbd>B</kbd></td><td>brake</td><td><kbd>C</kbd></td><td>change camera</td></tr>
-    <tr><td><kbd>P</kbd></td><td>pause</td><td><kbd>M</kbd></td><td>sound on / off</td></tr>
+    <tr><td><kbd>F</kbd></td><td>winch: tap to lower / wind in</td><td><kbd>P</kbd></td><td>pause</td></tr>
+    <tr><td><kbd>M</kbd></td><td>sound on / off</td><td></td><td></td></tr>
   </table>
-  <p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend, B brakes.</p>`;
+  <p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend, B brakes, X works the winch.</p>`;
 }

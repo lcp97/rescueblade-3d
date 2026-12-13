@@ -22,8 +22,8 @@ function dz(v: number): number {
  *
  * Keyboard: W/S forward and back, A/D slide sideways, Left/Right (or Q/E) turn,
  * Up/Down (or Space/Shift) climb and descend as in the original, B brakes
- * (Space in the original). Gamepad (standard mapping): left stick flies, right stick turns
- * and climbs, triggers climb and descend, B brakes.
+ * (Space in the original), F works the winch (also Space in the original). Gamepad (standard mapping): left stick flies, right stick turns
+ * and climbs, triggers climb and descend, B brakes, X works the winch.
  */
 export class Input {
   private keys = new Set<string>();
@@ -59,6 +59,7 @@ export class Input {
     let yaw = this.key('ArrowRight', 'KeyE') - this.key('ArrowLeft', 'KeyQ');
     let lift = this.key('ArrowUp', 'Space') - this.key('ArrowDown', 'ShiftLeft', 'ShiftRight');
     let brake = this.keys.has('KeyB');
+    let winch = this.keys.has('KeyF');
     const pad = this.gamepad();
     if (pad) {
       const ax = pad.axes;
@@ -70,9 +71,10 @@ export class Input {
       const lt = pad.buttons[6]?.value ?? 0;
       lift += rt - lt;
       brake ||= !!pad.buttons[1]?.pressed;
+      winch ||= !!pad.buttons[2]?.pressed;
     }
     const c = (v: number) => Math.max(-1, Math.min(1, v));
-    return { pitch: c(pitch), roll: c(roll), yaw: c(yaw), lift: c(lift), brake };
+    return { pitch: c(pitch), roll: c(roll), yaw: c(yaw), lift: c(lift), brake, winch };
   }
 
   actions(): Actions {

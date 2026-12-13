@@ -713,3 +713,77 @@ export function buildCloud(rand: () => number): THREE.Group {
   }
   return root;
 }
+
+/**
+ * The winch man (CableGuy.ls): orange rescue suit, white helmet, arms up on
+ * the cable. Origin at his centre, 5 px above his feet as in the sim.
+ */
+export function buildWinchMan(): { root: THREE.Group; legs: THREE.Object3D[] } {
+  const root = new THREE.Group();
+  const body = mesh(new THREE.CapsuleGeometry(2.6, 4.5, 6, 12), ORANGE, 0, 2.5, 0);
+  root.add(body);
+  root.add(mesh(new THREE.SphereGeometry(2.4, 16, 12), 0xf2c29a, 0, 8.6, 0));
+  const helmet = mesh(new THREE.SphereGeometry(2.7, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), WHITE, 0, 8.9, 0);
+  root.add(helmet);
+  root.add(mesh(new THREE.BoxGeometry(2.2, 0.8, 0.6), DARK, 0, 8.9, 2.25));
+  // Harness and arms reaching up to the hook.
+  root.add(mesh(new THREE.TorusGeometry(2.8, 0.45, 6, 16).rotateX(Math.PI / 2), 0xffd23f, 0, 3.5, 0));
+  for (const s of [-1, 1]) {
+    root.add(rod(new THREE.Vector3(s * 2.4, 5.5, 0), new THREE.Vector3(s * 1, 12, 0.3), 0.8, ORANGE));
+    root.add(mesh(new THREE.SphereGeometry(0.9, 8, 6), 0xf2c29a, s * 1, 12.2, 0.3));
+  }
+  const legs: THREE.Object3D[] = [];
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Group();
+    leg.position.set(s * 1.2, 0, 0);
+    leg.add(mesh(new THREE.CapsuleGeometry(0.95, 3.2, 4, 8), ORANGE, 0, -2.2, 0));
+    leg.add(mesh(new RoundedBoxGeometry(1.8, 1.2, 2.8, 1, 0.4), DARK, 0, -4.6, 0.5));
+    root.add(leg);
+    legs.push(leg);
+  }
+  addOutline(root, 0.35);
+  shadows(root, true, false);
+  return { root, legs };
+}
+
+/** Pickups.ls #TREASURE: a chest with gold bands. Base at y = 0. */
+export function buildChest(): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new RoundedBoxGeometry(14, 7, 9, 2, 0.8), 0x8a5a2b, 0, 3.5, 0));
+  const lid = mesh(new THREE.CylinderGeometry(4.5, 4.5, 14, 16, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI / 2), 0x9b6a3c, 0, 7, 0);
+  root.add(lid);
+  for (const x of [-4.5, 4.5]) {
+    root.add(mesh(new THREE.BoxGeometry(1.4, 7.4, 9.4), 0xf2c94c, x, 3.5, 0));
+    root.add(mesh(new THREE.CylinderGeometry(4.7, 4.7, 1.4, 16, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI / 2), 0xf2c94c, x, 7, 0));
+  }
+  root.add(mesh(new RoundedBoxGeometry(2.4, 2.8, 1, 1, 0.3), 0xf2c94c, 0, 6.2, 4.7));
+  addOutline(root, 0.4);
+  shadows(root, true, false);
+  return root;
+}
+
+/** Pickups.ls #FUEL: a red jerrycan. Base at y = 0. */
+export function buildFuelCan(): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new RoundedBoxGeometry(9, 12, 5, 2, 1.2), 0xd92b2b, 0, 6, 0));
+  root.add(mesh(new THREE.BoxGeometry(5, 0.6, 5.2), 0xb01f1f, 0, 6, 0));
+  root.add(mesh(new THREE.CylinderGeometry(1, 1.2, 2.6, 10), 0xf2c94c, 3, 13, 0));
+  const handle = mesh(new THREE.TorusGeometry(2, 0.6, 6, 12, Math.PI), DARK, -1.5, 12, 0);
+  root.add(handle);
+  addOutline(root, 0.4);
+  shadows(root, true, false);
+  return root;
+}
+
+/** Pickups.ls #TOOLS: a blue toolbox with a spanner on top. Base at y = 0. */
+export function buildToolbox(): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new RoundedBoxGeometry(13, 6.5, 6.5, 2, 0.8), 0x2f6fd6, 0, 3.25, 0));
+  root.add(mesh(new THREE.BoxGeometry(13.2, 0.8, 6.7), 0x9aa7b8, 0, 5.2, 0));
+  root.add(mesh(new THREE.TorusGeometry(2.6, 0.6, 6, 12, Math.PI), DARK, 0, 6.5, 0));
+  const spanner = rod(new THREE.Vector3(-4, 7.2, 1.5), new THREE.Vector3(3, 7.2, -1), 0.6, 0xc9ced6);
+  root.add(spanner);
+  addOutline(root, 0.4);
+  shadows(root, true, false);
+  return root;
+}

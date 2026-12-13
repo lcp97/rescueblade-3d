@@ -13,9 +13,11 @@ export interface Controls {
   /** +1 climbs, -1 descends. */
   lift: number;
   brake: boolean;
+  /** Winch key held (tap to lower or wind in the cable). */
+  winch?: boolean;
 }
 
-export const NO_CONTROLS: Controls = { pitch: 0, roll: 0, yaw: 0, lift: 0, brake: false };
+export const NO_CONTROLS: Controls = { pitch: 0, roll: 0, yaw: 0, lift: 0, brake: false, winch: false };
 
 export type ContactKind = 'none' | 'sea' | 'shore' | 'ground' | 'pad';
 

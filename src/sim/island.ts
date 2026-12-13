@@ -61,6 +61,19 @@ export const SCENERY_FOOTPRINT: Record<SceneryItem['kind'], number> = {
   flower: 3,
 };
 
+/** Something the winch man can hook (Pickups.ls kinds). */
+export interface PickupSpot {
+  kind: 'treasure' | 'fuel' | 'tools';
+  x: number;
+  z: number;
+  /** Ground height, or 0 for one floating in the sea. */
+  y: number;
+  floating: boolean;
+}
+
+/** Footprint radius of a pickup, for spacing against scenery. */
+export const PICKUP_FOOTPRINT = 12;
+
 export interface BuoySpot {
   x: number;
   z: number;
@@ -159,6 +172,8 @@ export class Island {
   readonly obstacles: Obstacle[] = [];
   readonly buoys: BuoySpot[] = [];
   readonly scenery: SceneryItem[] = [];
+  /** Test props for the winch near the base (not part of the level 1 mission). */
+  readonly pickups: PickupSpot[] = [];
   /** Wooden pier next to the base: start on the shore, direction out to sea. */
   pier: { x: number; z: number; angle: number; length: number } | null = null;
   readonly baseTile: number;
@@ -358,29 +373,16 @@ export class Island {
       this.helipads.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius + margin) ||
       this.obstacles.some((o) => Math.hypot(x - o.x, z - o.z) < Math.max(o.halfWidth, o.halfDepth) + margin);
 
-    // Everything big placed so far, so new items never intersect old ones.
+    // Everything placed so far (pickups too), so new items never intersect old ones.
     const placed: { x: number; z: number; r: number }[] = [];
     const fits = (x: number, z: number, r: number): boolean => placed.every((p) => Math.hypot(x - p.x, z - p.z) >= r + p.r);
-    const small = new Set<SceneryItem['kind']>(['grass', 'flower']);
     const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number): boolean => {
       const r = SCENERY_FOOTPRINT[kind] * scale;
       if (!fits(x, z, r)) return false;
-      if (!small.has(kind)) placed.push({ x, z, r });
+      placed.push({ x, z, r });
       this.scenery.push({ kind, variant: Math.floor(rand() * 4), x, z, y, scale, angle: rand() * Math.PI * 2 });
       return true;
     };
-
-    // Palm groves where the original map has a palm tree.
-    scenery.forEach((s, i) => {
-      if (s !== Scenery.Palm) return;
-      for (let k = 0; k < 6; k++) {
-        const t = i + 0.1 + rand() * 0.8;
-        const r = this.coastRadius(t) * (0.8 + rand() * 0.12);
-        const [x, z] = this.polar(t, r);
-        const y = this.terrainHeight(x, z);
-        if (y > 1 && !blocked(x, z, 20)) add('palm', x, z, y, 0.8 + rand() * 0.5);
-      }
-    });
 
     const slope = (x: number, z: number): number => {
       const e = 6;
@@ -395,6 +397,20 @@ export class Island {
       const lz = -(x - p.x) * Math.sin(p.angle) + (z - p.z) * Math.cos(p.angle);
       return lx > -40 && lx < p.length + 20 && Math.abs(lz) < 40;
     };
+
+    this.placePickups(blocked, pierBlocked, slope, fits, placed);
+
+    // Palm groves where the original map has a palm tree.
+    scenery.forEach((s, i) => {
+      if (s !== Scenery.Palm) return;
+      for (let k = 0; k < 6; k++) {
+        const t = i + 0.1 + rand() * 0.8;
+        const r = this.coastRadius(t) * (0.8 + rand() * 0.12);
+        const [x, z] = this.polar(t, r);
+        const y = this.terrainHeight(x, z);
+        if (y > 1 && !blocked(x, z, 20)) add('palm', x, z, y, 0.8 + rand() * 0.5);
+      }
+    });
 
     // Palms along the beaches, broadleaf trees, bushes and rocks inland.
     let big = 0;
@@ -458,6 +474,50 @@ export class Island {
       if (y > -3 || y < -12 || pierBlocked(x, z)) continue;
       if (this.buoys.some((b) => Math.hypot(b.x - x, b.z - z) < 80)) continue;
       add('shoreRock', x, z, y, 1 + rand() * 0.8);
+    }
+  }
+
+  /**
+   * A few things to try the winch on, around the base: two treasure chests,
+   * a fuel can and a toolbox on land, and a chest floating off the pier.
+   */
+  private placePickups(
+    blocked: (x: number, z: number, margin: number) => boolean,
+    pierBlocked: (x: number, z: number) => boolean,
+    slope: (x: number, z: number) => number,
+    fits: (x: number, z: number, r: number) => boolean,
+    placed: { x: number; z: number; r: number }[],
+  ): void {
+    const base = this.helipads.find((p) => p.isBase) ?? this.helipads[0];
+    const rand = rng(77);
+    const put = (p: PickupSpot): void => {
+      this.pickups.push(p);
+      placed.push({ x: p.x, z: p.z, r: PICKUP_FOOTPRINT });
+    };
+    const kinds: PickupSpot['kind'][] = ['treasure', 'fuel', 'tools', 'treasure'];
+    for (const kind of kinds) {
+      for (let k = 0; k < 400; k++) {
+        const a = rand() * Math.PI * 2;
+        const d = 75 + rand() * 90;
+        const x = base.x + Math.cos(a) * d;
+        const z = base.z + Math.sin(a) * d;
+        const y = this.terrainHeight(x, z);
+        if (y < 3 || slope(x, z) > 0.45 || blocked(x, z, 18) || pierBlocked(x, z)) continue;
+        if (!fits(x, z, PICKUP_FOOTPRINT) || this.pickups.some((p) => Math.hypot(p.x - x, p.z - z) < 45)) continue;
+        put({ kind, x, z, y, floating: false });
+        break;
+      }
+    }
+    const pier = this.pier;
+    if (pier) {
+      for (let d = pier.length + 50; d < pier.length + 300; d += 10) {
+        const x = pier.x + Math.cos(pier.angle) * d + Math.cos(pier.angle + Math.PI / 2) * 50;
+        const z = pier.z + Math.sin(pier.angle) * d + Math.sin(pier.angle + Math.PI / 2) * 50;
+        if (this.terrainHeight(x, z) > -20) continue;
+        if (this.buoys.some((b) => Math.hypot(b.x - x, b.z - z) < 120)) continue;
+        put({ kind: 'treasure', x, z, y: 0, floating: true });
+        break;
+      }
     }
   }
 }

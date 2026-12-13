@@ -37,6 +37,7 @@ let prev: Snapshot = snapshot(game);
 let cur: Snapshot = snapshot(game);
 let paused = false;
 let completeShownNext = false;
+let oofCount = 0;
 
 hud.showBriefing(LEVEL1.missionText, game.bestScore);
 
@@ -83,6 +84,27 @@ function handle(events: GameEvent[]): void {
         break;
       case 'hit':
         sound.play('hit', 3, { ifFree: true });
+        break;
+      case 'winchDown':
+        sound.play('winch-down', 3);
+        if (e.speech) sound.play(`guy-down-${e.speech as 1 | 2 | 3 | 4 | 5 | 6 | 7}`, 4, { ifFree: true });
+        break;
+      case 'winchUp':
+        sound.play('winch-up', 3);
+        break;
+      case 'guySplash':
+        sound.play('guy-splash', 4, { pan: { x: e.x, y: 0, z: e.z } });
+        break;
+      case 'guyOof':
+        sound.play(`oof-${((oofCount++ % 4) + 1) as 1 | 2 | 3 | 4}`, 4, { ifFree: true, volume: e.heavy ? 1 : 0.7 });
+        break;
+      case 'grab':
+        sound.play(e.kind === 'fuel' ? 'grab-fuel' : 'grab-treasure', 4);
+        hud.toast(e.kind === 'treasure' ? 'Treasure hooked! Wind it in' : e.kind === 'fuel' ? 'Fuel can hooked!' : 'Toolbox hooked!');
+        break;
+      case 'deliver':
+        sound.play(e.kind === 'treasure' ? 'get-treasure' : e.kind === 'fuel' ? 'get-fuel' : 'get-tools', 3);
+        hud.toast(e.kind === 'treasure' ? 'Treasure on board!' : e.kind === 'fuel' ? 'Tank refilled!' : 'Copter repaired!');
         break;
       case 'refuel':
         sound.play('refuel', 3, { ifFree: true, volume: 0.6 });

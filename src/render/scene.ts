@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Game } from '../sim/game';
-import { buildBuoy, buildCopter, CopterModel } from './models';
+import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildToolbox, buildWinchMan, CopterModel } from './models';
+import { WINCH } from '../sim/constants';
 import { buildWorld, Gull, WorldView } from './world';
 
 export type CameraMode = 'chase' | 'high' | 'side';
@@ -69,6 +70,9 @@ export class SceneView {
   private time = 0;
   private sky: THREE.Mesh;
   private feathers: { mesh: THREE.Mesh; vel: THREE.Vector3; spin: THREE.Vector3; age: number; life: number }[] = [];
+  private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
+  private cable: THREE.Mesh;
+  private pickups: THREE.Group[] = [];
   /** Called when the copter flies into a seagull. */
   onGullHit: ((x: number, y: number, z: number) => void) | null = null;
 
@@ -109,6 +113,18 @@ export class SceneView {
       this.buoys.push(b);
     }
 
+    // Winch man on his cable, and the props he can hook.
+    this.winchMan = buildWinchMan();
+    this.winchMan.root.visible = false;
+    this.scene.add(this.winchMan.root);
+    this.cable = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 1, 6).translate(0, 0.5, 0),
+      new THREE.MeshLambertMaterial({ color: 0x2b2d33 }),
+    );
+    this.cable.visible = false;
+    this.scene.add(this.cable);
+    this.buildPickups();
+
     // Round blob shadow under the copter, like the original copterShadow sprite.
     this.blob = new THREE.Mesh(
       new THREE.CircleGeometry(26, 20),
@@ -137,8 +153,19 @@ export class SceneView {
     }
   }
 
+  private buildPickups(): void {
+    for (const p of this.pickups) this.scene.remove(p);
+    this.pickups = this.game.pickups.map((p, i) => {
+      const m = p.kind === 'treasure' ? buildChest() : p.kind === 'fuel' ? buildFuelCan() : buildToolbox();
+      m.rotation.y = i * 2.3 + 0.7;
+      this.scene.add(m);
+      return m;
+    });
+  }
+
   setGame(game: Game): void {
     this.game = game;
+    this.buildPickups();
     this.camInit = false;
     this.resetGulls();
   }
@@ -224,6 +251,8 @@ export class SceneView {
       });
     });
 
+    this.renderWinch(x, y, z, alpha);
+
     this.world.clouds.position.x = Math.sin(this.time * 0.02) * 200;
     this.animateAmbient(dt, x, y, z, prev, cur);
     this.world.sea.update(this.time);
@@ -236,6 +265,49 @@ export class SceneView {
     this.sky.position.copy(this.camera.position);
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** The winch man swinging on his cable, and the pickups (on the ground, floating or hooked). */
+  private renderWinch(x: number, y: number, z: number, alpha: number): void {
+    const w = this.game.winch;
+    const out = w.length > 0 || w.lowering;
+    const man = this.winchMan;
+    man.root.visible = out;
+    this.cable.visible = out;
+    const gx = w.px + (w.x - w.px) * alpha;
+    const gy = w.py + (w.y - w.py) * alpha;
+    const gz = w.pz + (w.z - w.pz) * alpha;
+    if (out) {
+      const hook = new THREE.Vector3(x, y - WINCH.hookBelow, z);
+      const dir = hook.clone().sub(new THREE.Vector3(gx, gy, gz));
+      const len = dir.length();
+      // He hangs from the cable: body along it, upright when standing.
+      const up = w.touching === 'ground' || len < 1 ? new THREE.Vector3(0, 1, 0) : dir.normalize();
+      man.root.position.set(gx, gy, gz);
+      man.root.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+      man.root.rotateY(this.time * 0.6);
+      const hands = new THREE.Vector3(gx, gy, gz).addScaledVector(up, 12);
+      const kick = w.touching === 'ground' ? 0 : Math.sin(this.time * 5) * 0.35;
+      man.legs[0].rotation.x = kick;
+      man.legs[1].rotation.x = -kick;
+      const span = hook.clone().sub(hands);
+      this.cable.position.copy(hands);
+      this.cable.scale.set(1, Math.max(0.01, span.length()), 1);
+      this.cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), span.normalize());
+    }
+    this.game.pickups.forEach((p, i) => {
+      const m = this.pickups[i];
+      m.visible = p.state !== 'delivered';
+      if (p.state === 'cable') {
+        m.position.set(gx, gy - WINCH.feet - 12, gz);
+        m.rotation.z = Math.sin(this.time * 3 + i) * 0.15;
+      } else if (p.floating) {
+        m.position.set(p.x, -2.5 + Math.sin(this.time * 1.6 + i) * 1.2, p.z);
+        m.rotation.z = Math.sin(this.time * 1.1 + i) * 0.12;
+      } else {
+        m.position.set(p.x, p.y, p.z);
+      }
+    });
   }
 
   /** Lighthouse beams, moored boats, sailing boats and seagulls. */
