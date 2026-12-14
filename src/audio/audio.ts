@@ -27,7 +27,9 @@ export type SoundName =
   | 'get-treasure'
   | 'grab-fuel'
   | 'get-fuel'
-  | 'get-tools';
+  | 'get-tools'
+  | `guy-up-${1 | 2 | 3 | 4 | 5 | 6 | 7}`
+  | 'grab-gull';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -60,6 +62,14 @@ const NAMES: SoundName[] = [
   'grab-fuel',
   'get-fuel',
   'get-tools',
+  'guy-up-1',
+  'guy-up-2',
+  'guy-up-3',
+  'guy-up-4',
+  'guy-up-5',
+  'guy-up-6',
+  'guy-up-7',
+  'grab-gull',
 ];
 
 export class Sound {

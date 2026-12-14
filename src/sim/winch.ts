@@ -1,6 +1,6 @@
-import { PICKUP, WINCH } from './constants';
+import { GULL, LOAD, PICKUP, SURVIVOR, WINCH, WIND } from './constants';
 import { CopterState } from './copter';
-import { Island, PickupSpot } from './island';
+import { Island, PickupSpot, SurvivorSpot } from './island';
 import { TileType } from './level';
 
 /**
@@ -28,8 +28,8 @@ export interface WinchState {
   vz: number;
   /** What his feet touched last tick. */
   touching: 'air' | 'ground' | 'water';
-  /** Index into Game.pickups of the item on the cable, or -1 (gCableItem). */
-  item: number;
+  /** What hangs on the cable with him (gCableItem), or null. */
+  item: CableItem | null;
   /** Cycles the man's lines, as speechCounter. */
   speech: number;
 }
@@ -38,13 +38,38 @@ export interface PickupState extends PickupSpot {
   state: 'waiting' | 'cable' | 'delivered';
 }
 
+export interface SurvivorState extends SurvivorSpot {
+  /** Survivor.ls: #ONGROUND, #ONCABLE, #INCOPTER, then #HOME at the base. */
+  state: 'waiting' | 'cable' | 'aboard' | 'home';
+  /** Consecutive ticks the man has been on him (grabCount). */
+  grab: number;
+}
+
+export interface GullState {
+  /** SeaGull.ls: #FLY, #HIT, #ONCABLE, #INCOPTER. */
+  state: 'fly' | 'dead' | 'cable' | 'aboard';
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type CableItem = { kind: 'pickup' | 'survivor' | 'gull'; index: number };
+
+/** Everything the man can grab, and the wind he hangs in. */
+export interface WinchWorld {
+  pickups: PickupState[];
+  survivors: SurvivorState[];
+  gulls: GullState[];
+  wind: { x: number; z: number };
+}
+
 export type WinchEvent =
   | { type: 'winchDown'; speech: number }
   | { type: 'winchUp' }
   | { type: 'guySplash'; x: number; z: number }
   | { type: 'guyOof'; heavy: boolean }
-  | { type: 'grab'; kind: PickupSpot['kind'] }
-  | { type: 'deliver'; kind: PickupSpot['kind']; x: number; y: number; z: number };
+  | { type: 'grab'; kind: PickupSpot['kind'] | 'survivor' | 'gull'; speech: number }
+  | { type: 'deliver'; kind: PickupSpot['kind'] | 'survivor' | 'gull'; x: number; y: number; z: number };
 
 export function hookPoint(c: CopterState): [number, number, number] {
   return [c.x, c.y - WINCH.hookBelow, c.z];
@@ -67,12 +92,23 @@ export function createWinch(c: CopterState): WinchState {
     vy: 0,
     vz: 0,
     touching: 'air',
-    item: -1,
+    item: null,
     speech: 1,
   };
 }
 
-export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: Island, pickups: PickupState[]): WinchEvent[] {
+/** How hard the load pulls on the copter, as a share of the cable's pull. */
+function loadShare(w: WinchState, world: WinchWorld): number {
+  let share = LOAD.man;
+  const it = w.item;
+  if (it?.kind === 'pickup') share += LOAD[world.pickups[it.index].kind];
+  else if (it?.kind === 'survivor') share += LOAD.survivor;
+  else if (it?.kind === 'gull') share += LOAD.gull;
+  return share;
+}
+
+export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: Island, world: WinchWorld): WinchEvent[] {
+  const { pickups, survivors, gulls } = world;
   const ev: WinchEvent[] = [];
   w.px = w.x;
   w.py = w.y;
@@ -107,8 +143,12 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
     w.vx = w.vy = w.vz = 0;
     w.touching = 'air';
   } else {
-    // Pendulum on a rope: gravity, then the cable pulls him back in when taut.
+    // Pendulum on a rope: gravity and wind, then the cable pulls him back in when taut.
     w.vy -= WINCH.gravity;
+    if (w.touching === 'air') {
+      w.vx += world.wind.x * WIND.onCable;
+      w.vz += world.wind.z * WIND.onCable;
+    }
     const dx = hx - (w.x + w.vx);
     const dy = hy - (w.y + w.vy);
     const dz = hz - (w.z + w.vz);
@@ -118,6 +158,22 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
       w.vx += dx * k;
       w.vy += dy * k;
       w.vz += dz * k;
+      // Remake: the load pulls the copter back along the cable.
+      const share = loadShare(w, world);
+      let px = dx * k * share;
+      let py = dy * k * share;
+      let pz = dz * k * share;
+      const pull = Math.hypot(px, py, pz);
+      if (pull > LOAD.maxPull) {
+        px *= LOAD.maxPull / pull;
+        py *= LOAD.maxPull / pull;
+        pz *= LOAD.maxPull / pull;
+      }
+      if (c.contact === 'none' || py > 0) {
+        c.vx -= px;
+        c.vy -= py;
+        c.vz -= pz;
+      }
     }
     w.vy *= WINCH.dampY;
     w.vx *= WINCH.dampXZ;
@@ -128,30 +184,69 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
     groundContact(w, island, ev);
   }
 
-  // Hook a pickup (Pickups.ls #ONGROUND), then deliver it once wound in.
-  if (w.item < 0 && w.length >= WINCH.grabMinLength) {
-    const feet = w.y - WINCH.feet;
-    for (let i = 0; i < pickups.length; i++) {
+  // Hook something (Pickups.ls, Survivor.ls, SeaGull.ls), then deliver it once wound in.
+  const feet = w.y - WINCH.feet;
+  if (!w.item && w.length >= WINCH.grabMinLength) {
+    for (let i = 0; i < pickups.length && !w.item; i++) {
       const p = pickups[i];
       if (p.state !== 'waiting') continue;
-      const top = p.y + 10;
-      if (Math.hypot(p.x - w.x, p.z - w.z) <= WINCH.grabRadius && feet - top < WINCH.grabHeight && feet - top > -WINCH.grabHeight) {
+      const gap = feet - (p.y + 10);
+      if (Math.hypot(p.x - w.x, p.z - w.z) <= WINCH.grabRadius && Math.abs(gap) < WINCH.grabHeight) {
         p.state = 'cable';
-        w.item = i;
-        ev.push({ type: 'grab', kind: p.kind });
-        break;
+        w.item = { kind: 'pickup', index: i };
+        ev.push({ type: 'grab', kind: p.kind, speech: w.speech });
+      }
+    }
+    for (let i = 0; i < survivors.length && !w.item; i++) {
+      const s = survivors[i];
+      if (s.state !== 'waiting') continue;
+      const gap = feet - (s.y + 12);
+      if (Math.hypot(s.x - w.x, s.z - w.z) <= SURVIVOR.grabRadius && Math.abs(gap) < SURVIVOR.grabHeight) {
+        if (++s.grab >= SURVIVOR.grabTicks) {
+          s.state = 'cable';
+          w.item = { kind: 'survivor', index: i };
+          ev.push({ type: 'grab', kind: 'survivor', speech: w.speech });
+        }
+      } else {
+        s.grab = 0;
+      }
+    }
+    for (let i = 0; i < gulls.length && !w.item; i++) {
+      const g = gulls[i];
+      if (g.state !== 'fly') continue;
+      if (Math.hypot(g.x - w.x, g.z - w.z) < GULL.grabRadius && Math.abs(g.y - w.y) < GULL.grabHeight) {
+        g.state = 'cable';
+        w.item = { kind: 'gull', index: i };
+        ev.push({ type: 'grab', kind: 'gull', speech: w.speech });
       }
     }
   }
-  if (w.item >= 0) {
-    const p = pickups[w.item];
-    p.x = w.x;
-    p.y = w.y - WINCH.feet - 12;
-    p.z = w.z;
-    if (w.length === 0 && !w.lowering) {
-      p.state = 'delivered';
-      w.item = -1;
-      ev.push({ type: 'deliver', kind: p.kind, x: c.x, y: c.y, z: c.z });
+  const it = w.item;
+  if (it) {
+    const home = w.length === 0 && !w.lowering;
+    if (it.kind === 'pickup') {
+      const p = pickups[it.index];
+      p.x = w.x;
+      p.y = feet - 12;
+      p.z = w.z;
+      if (home) p.state = 'delivered';
+    } else if (it.kind === 'survivor') {
+      const s = survivors[it.index];
+      s.x = w.x;
+      s.y = feet - 14;
+      s.z = w.z;
+      if (home) s.state = 'aboard';
+    } else {
+      const g = gulls[it.index];
+      g.x = w.x;
+      g.y = feet - 4;
+      g.z = w.z;
+      if (home) g.state = 'aboard';
+    }
+    if (home) {
+      const kind = it.kind === 'pickup' ? pickups[it.index].kind : it.kind;
+      w.item = null;
+      ev.push({ type: 'deliver', kind, x: c.x, y: c.y, z: c.z });
     }
   }
   return ev;
@@ -187,8 +282,12 @@ function groundContact(w: WinchState, island: Island, ev: WinchEvent[]): void {
 }
 
 /** Pickups.ls #ONCABLE when wound in: what each item gives. */
-export function applyPickup(kind: PickupSpot['kind'], c: CopterState): number {
+export function applyPickup(kind: PickupSpot['kind'] | 'survivor' | 'gull', c: CopterState): number {
   switch (kind) {
+    case 'survivor':
+      return SURVIVOR.pickupPoints;
+    case 'gull':
+      return GULL.points;
     case 'treasure':
       return PICKUP.treasurePoints;
     case 'fuel':

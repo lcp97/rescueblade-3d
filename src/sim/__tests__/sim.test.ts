@@ -119,6 +119,7 @@ describe('flight (Copter.ls coefficients)', () => {
 
   test('climb rate and top speed match the 1D original', () => {
     const g = new Game(LEVEL1);
+    g.windScale = 0;
     g.start();
     run(g, 60, { ...NO_CONTROLS, lift: 1 });
     // Terminal climb: (0.3 - 0.01) * 0.95 / (1 - 0.95) = 5.51 px per tick.
@@ -413,5 +414,173 @@ describe('winch (CableGuy.ls)', () => {
     expect(g.winch.touching).toBe('water');
     expect(g.winch.y).toBeGreaterThan(-20);
     expect(g.copter.ditched).toBe(false);
+  });
+});
+
+describe('physics extras (remake)', () => {
+  test('a load on the cable drags the copter down', () => {
+    const sink = (withChest: boolean) => {
+      const g = new Game(LEVEL1);
+      g.windScale = 0;
+      g.start();
+      const c = g.copter;
+      // Over open sea, high enough for the man to hang free.
+      c.x = g.island.radius * 1.6;
+      c.z = 0;
+      c.y = 250;
+      const w = g.winch;
+      w.lowering = true;
+      w.length = 100;
+      w.x = c.x;
+      w.z = 0;
+      w.y = c.y - 8 - 100;
+      if (withChest) {
+        g.pickups[0].state = 'cable';
+        w.item = { kind: 'pickup', index: 0 };
+      }
+      run(g, 60, NO_CONTROLS);
+      return 250 - c.y;
+    };
+    expect(sink(true)).toBeGreaterThan(sink(false) + 3);
+  });
+
+  test('ground effect softens a descent near the ground', () => {
+    const fall = (agl: number) => {
+      const g = new Game(LEVEL1);
+      g.windScale = 0;
+      g.start();
+      const c = g.copter;
+      c.x = 0;
+      c.z = 0;
+      const ground = g.island.surfaceAt(0, 0).height;
+      c.groundY = ground;
+      c.y = ground + COPTER.skidOffset + agl;
+      c.vy = -1.5;
+      run(g, 4, NO_CONTROLS);
+      return c.vy;
+    };
+    expect(fall(8)).toBeGreaterThan(fall(150) + 0.1);
+  });
+
+  test('the wind drifts a copter left alone, and calm keeps it still', () => {
+    for (const scale of [1, 0]) {
+      const g = new Game(LEVEL1);
+      g.windScale = scale;
+      g.start();
+      const c = g.copter;
+      c.x = 0;
+      c.z = 0;
+      c.y = 250;
+      run(g, 300, (gg) => ({ ...NO_CONTROLS, lift: clamp((250 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
+      const drift = Math.hypot(c.x, c.z);
+      if (scale) expect(drift).toBeGreaterThan(20);
+      else expect(drift).toBeLessThan(0.01);
+    }
+  });
+
+  test('touchdown reports the impact for the suspension', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const ev = run(g, 40, { ...NO_CONTROLS, lift: 1 });
+    expect(ev.length).toBeGreaterThanOrEqual(0);
+    let max = 0;
+    for (let i = 0; i < 200 && g.copter.contact === 'none'; i++) {
+      g.step({ ...NO_CONTROLS, lift: -0.3 });
+      max = Math.max(max, g.copter.impact);
+    }
+    expect(g.copter.contact).toBe('pad');
+    expect(g.copter.impact).toBeGreaterThan(0);
+  });
+});
+
+describe('seagulls and survivors (SeaGull.ls, Survivor.ls)', () => {
+  test('flying into a gull kills it, costs 20% damage and stops the copter', () => {
+    const g = new Game(LEVEL1);
+    g.windScale = 0;
+    g.start();
+    run(g, 1, NO_CONTROLS);
+    const gull = g.gulls[0];
+    const c = g.copter;
+    c.x = gull.x - 5;
+    c.z = gull.z;
+    c.y = gull.y;
+    c.vx = 6;
+    const ev = run(g, 1, NO_CONTROLS);
+    expect(ev.some((e) => e.type === 'gullHit')).toBe(true);
+    expect(gull.state).toBe('dead');
+    expect(c.damage).toBeCloseTo(20, 0);
+    expect(Math.abs(c.vx)).toBeLessThan(2);
+    run(g, 300, NO_CONTROLS);
+    expect(gull.state).toBe('dead');
+  });
+
+  test('the winch man can catch a gull and bring it in for 1000 points', () => {
+    const g = new Game(LEVEL1);
+    g.windScale = 0;
+    g.start();
+    run(g, 1, NO_CONTROLS);
+    const gull = g.gulls[3];
+    const c = g.copter;
+    const w = g.winch;
+    const follow = () => {
+      c.x = gull.x;
+      c.z = gull.z;
+      c.y = gull.y + 120;
+      c.vx = c.vy = c.vz = 0;
+      w.lowering = true;
+      w.length = 100;
+      w.x = gull.x;
+      w.y = gull.y;
+      w.z = gull.z;
+      w.vx = w.vy = w.vz = 0;
+    };
+    follow();
+    const ev = run(g, 1, NO_CONTROLS);
+    expect(ev.some((e) => e.type === 'grab' && e.kind === 'gull')).toBe(true);
+    const before = g.score;
+    w.lowering = false;
+    run(g, 120, (gg) => ({ ...NO_CONTROLS, lift: clamp((gull.y + 140 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
+    expect(gull.state).toBe('aboard');
+    expect(g.score - before).toBe(1000);
+  });
+
+  test('three bonus survivors: winched up for 500, 1000 more when landed at the base', () => {
+    const g = new Game(LEVEL1);
+    g.windScale = 0;
+    expect(g.survivors.length).toBe(3);
+    expect(g.survivors.filter((s) => s.raft).length).toBe(1);
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    for (const s of g.survivors) expect(Math.hypot(s.x - base.x, s.z - base.z)).toBeGreaterThan(300);
+    g.start();
+    const s = g.survivors[0];
+    const c = g.copter;
+    const w = g.winch;
+    c.x = s.x;
+    c.z = s.z;
+    c.y = s.y + 110;
+    w.lowering = true;
+    w.length = 100;
+    const hold = (gg: Game) => {
+      gg.copter.x = s.state === 'waiting' ? s.x : gg.copter.x;
+      gg.copter.z = s.state === 'waiting' ? s.z : gg.copter.z;
+      return { ...NO_CONTROLS, lift: clamp((s.y + 110 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    };
+    let events = run(g, 60, hold);
+    expect(s.state).toBe('cable');
+    expect(events.some((e) => e.type === 'grab' && e.kind === 'survivor')).toBe(true);
+    w.lowering = false;
+    const before = g.score;
+    events = run(g, 120, (gg) => ({ ...NO_CONTROLS, lift: clamp((s.y + 160 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
+    expect(s.state).toBe('aboard');
+    expect(g.score - before).toBe(500);
+    // Back at the base.
+    c.x = base.x;
+    c.z = base.z;
+    c.y = base.top + COPTER.skidOffset + 2;
+    c.vx = c.vy = c.vz = 0;
+    events = run(g, 20, { ...NO_CONTROLS, lift: -1 });
+    expect(s.state).toBe('home');
+    expect(events.some((e) => e.type === 'survivorsHome')).toBe(true);
+    expect(g.score - before).toBeGreaterThanOrEqual(1500);
   });
 });

@@ -71,6 +71,26 @@ export interface PickupSpot {
   floating: boolean;
 }
 
+/** Someone waiting to be winched up (Survivor.ls). */
+export interface SurvivorSpot {
+  x: number;
+  z: number;
+  /** Where his feet are: ground height, or the deck of his life raft. */
+  y: number;
+  raft: boolean;
+}
+
+/** A seagull's circle (SeaGull.ls flies along the strip; here they circle). */
+export interface GullFlight {
+  cx: number;
+  cz: number;
+  radius: number;
+  y: number;
+  /** Radians per second, sign is the direction. */
+  speed: number;
+  phase: number;
+}
+
 /** Footprint radius of a pickup, for spacing against scenery. */
 export const PICKUP_FOOTPRINT = 12;
 
@@ -174,6 +194,9 @@ export class Island {
   readonly scenery: SceneryItem[] = [];
   /** Test props for the winch near the base (not part of the level 1 mission). */
   readonly pickups: PickupSpot[] = [];
+  /** Bonus survivors around the island (level 1 has none in the original). */
+  readonly survivors: SurvivorSpot[] = [];
+  readonly gulls: GullFlight[] = [];
   /** Wooden pier next to the base: start on the shore, direction out to sea. */
   pier: { x: number; z: number; angle: number; length: number } | null = null;
   readonly baseTile: number;
@@ -266,6 +289,27 @@ export class Island {
     };
 
     this.placeScenery();
+
+    const grand = rng(99);
+    for (let i = 0; i < 9; i++) {
+      const a = grand() * Math.PI * 2;
+      const r = this.radius * (0.7 + grand() * 0.6);
+      this.gulls.push({
+        cx: Math.cos(a) * r,
+        cz: Math.sin(a) * r,
+        radius: 60 + grand() * 90,
+        y: 150 + grand() * 120,
+        speed: (0.35 + grand() * 0.25) * (grand() < 0.5 ? 1 : -1),
+        phase: grand() * Math.PI * 2,
+      });
+    }
+  }
+
+  /** Where gull i is at time t (seconds): it circles and bobs. */
+  gullAt(i: number, t: number): [number, number, number] {
+    const g = this.gulls[i];
+    const a = g.phase + t * g.speed;
+    return [g.cx + Math.cos(a) * g.radius, g.y + Math.sin(t * 0.7 + g.phase) * 12, g.cz + Math.sin(a) * g.radius];
   }
 
   /** World position of strip position t (tiles) at distance r from the centre. */
@@ -399,6 +443,7 @@ export class Island {
     };
 
     this.placePickups(blocked, pierBlocked, slope, fits, placed);
+    this.placeSurvivors(blocked, pierBlocked, slope, fits, placed);
 
     // Palm groves where the original map has a palm tree.
     scenery.forEach((s, i) => {
@@ -518,6 +563,62 @@ export class Island {
         put({ kind: 'treasure', x, z, y: 0, floating: true });
         break;
       }
+    }
+  }
+
+  /**
+   * Three bonus survivors far from the base: on a beach across the island,
+   * on a hilltop and on a life raft out at sea.
+   */
+  private placeSurvivors(
+    blocked: (x: number, z: number, margin: number) => boolean,
+    pierBlocked: (x: number, z: number) => boolean,
+    slope: (x: number, z: number) => number,
+    fits: (x: number, z: number, r: number) => boolean,
+    placed: { x: number; z: number; r: number }[],
+  ): void {
+    const rand = rng(4242);
+    const put = (p: SurvivorSpot): void => {
+      this.survivors.push(p);
+      placed.push({ x: p.x, z: p.z, r: p.raft ? 20 : PICKUP_FOOTPRINT });
+    };
+    const b = this.baseTile + 0.5;
+    // Beach, across the island from the base.
+    for (let k = 0; k < 300; k++) {
+      const t = b + this.count * (0.4 + rand() * 0.2);
+      const [dx, dz] = this.polar(t, 1);
+      let r = this.coastRadius(t) * 0.75;
+      while (r < this.radius * 1.3 && this.terrainHeight(dx * r, dz * r) > 5) r += 3;
+      r -= 10;
+      const x = dx * r;
+      const z = dz * r;
+      const y = this.terrainHeight(x, z);
+      if (y < 1.5 || y > 8 || slope(x, z) > 0.5 || blocked(x, z, 30) || pierBlocked(x, z) || !fits(x, z, PICKUP_FOOTPRINT)) continue;
+      put({ x, z, y, raft: false });
+      break;
+    }
+    // Hilltop, a third of the way round.
+    for (let k = 0; k < 400; k++) {
+      const t = b + this.count * (0.2 + rand() * 0.15);
+      const r = this.coastRadius(t) * (0.3 + rand() * 0.35);
+      const [x, z] = this.polar(t, r);
+      const y = this.terrainHeight(x, z);
+      if (y < 35 || slope(x, z) > 0.4 || blocked(x, z, 40) || !fits(x, z, PICKUP_FOOTPRINT)) continue;
+      put({ x, z, y, raft: false });
+      break;
+    }
+    // Life raft out at sea, two thirds of the way round.
+    for (let k = 0; k < 300; k++) {
+      const t = b + this.count * (0.6 + rand() * 0.15);
+      const [dx, dz] = this.polar(t, 1);
+      let r = this.coastRadius(t);
+      while (r < this.playRadius && this.terrainHeight(dx * r, dz * r) > -30) r += 10;
+      r += 60;
+      const x = dx * r;
+      const z = dz * r;
+      if (this.buoys.some((bb) => Math.hypot(bb.x - x, bb.z - z) < 150)) continue;
+      put({ x, z, y: 3, raft: true });
+      break;
     }
   }
 }

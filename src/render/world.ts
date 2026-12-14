@@ -144,13 +144,9 @@ export interface Floater {
 export interface Gull {
   root: THREE.Object3D;
   wings: THREE.Object3D[];
-  cx: number;
-  cz: number;
-  radius: number;
-  y: number;
   speed: number;
   phase: number;
-  /** 'fly' circles; 'hit' falls dead after a rotor strike; 'gone' is hidden until the level restarts. */
+  /** View state: 'fly' follows the sim; 'hit' falls dead after a rotor strike; 'gone' is hidden. */
   state: 'fly' | 'hit' | 'gone';
   vel: THREE.Vector3;
   spin: THREE.Vector3;
@@ -162,6 +158,53 @@ export interface Sailboat {
   radius: number;
   speed: number;
   phase: number;
+}
+
+/**
+ * Uniforms shared by the swaying vegetation and umbrellas: uWash is the rotor
+ * downwash (copter x, z, strength 0..1, time), uWind the breeze (x, z sway in px).
+ */
+export const SWAY = {
+  uWash: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uWind: { value: new THREE.Vector3(0, 0, 0) },
+};
+
+/** How easily each kind bends, per unit of `bend` (height above its foot). */
+const FLEX: Partial<Record<SceneryItem['kind'], number>> = {
+  palm: 1,
+  tree: 0.45,
+  bush: 0.6,
+  umbrella: 0.55,
+  grass: 3,
+  flower: 2.4,
+};
+
+/** Adds rotor wash and wind sway to a scenery material (vertices carry a `bend` attribute). */
+function swaying(mat: THREE.Material): THREE.Material {
+  const m = mat.clone();
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uWash = SWAY.uWash;
+    shader.uniforms.uWind = SWAY.uWind;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float bend;\nuniform vec4 uWash;\nuniform vec3 uWind;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          vec2 dd = transformed.xz - uWash.xy;
+          float dist = length(dd);
+          float wash = uWash.z * smoothstep(130.0, 15.0, dist);
+          vec2 away = dd / max(dist, 1.0);
+          float flutter = 0.65 + 0.35 * sin(uWash.w * 22.0 + transformed.x * 0.4 + transformed.z * 0.3);
+          vec2 push = away * wash * flutter * 7.0;
+          push += uWind.xy * (0.6 + 0.4 * sin(uWash.w * 1.7 + transformed.x * 0.05 + transformed.z * 0.04));
+          transformed.xz += push * bend;
+          transformed.y -= length(push) * bend * 0.25;
+        }`,
+      );
+  };
+  m.customProgramCacheKey = () => 'sway';
+  return m;
 }
 
 export interface WorldView {
@@ -240,29 +283,13 @@ export function buildWorld(island: Island): WorldView {
     sailboats.push({ obj: s, radius: island.radius * (1.55 + i * 0.25), speed: 0.012 + rand() * 0.01, phase: rand() * Math.PI * 2 });
   }
 
-  // Seagulls circling over the coast.
-  const gulls: Gull[] = [];
-  for (let i = 0; i < 9; i++) {
+  // Seagulls circling over the coast (their flight is in the sim: Island.gulls).
+  const gulls: Gull[] = island.gulls.map((f) => {
     const g = buildSeagull();
-    const a = rand() * Math.PI * 2;
-    const r = island.radius * (0.7 + rand() * 0.6);
     g.root.scale.setScalar(1.4);
     group.add(g.root);
-    gulls.push({
-      root: g.root,
-      wings: g.wings,
-      cx: Math.cos(a) * r,
-      cz: Math.sin(a) * r,
-      radius: 60 + rand() * 90,
-      y: 150 + rand() * 120,
-      speed: (0.35 + rand() * 0.25) * (rand() < 0.5 ? 1 : -1),
-      phase: rand() * Math.PI * 2,
-      state: 'fly',
-      vel: new THREE.Vector3(),
-      spin: new THREE.Vector3(),
-      timer: 0,
-    });
-  }
+    return { root: g.root, wings: g.wings, speed: f.speed, phase: f.phase, state: 'fly', vel: new THREE.Vector3(), spin: new THREE.Vector3(), timer: 0 };
+  });
 
   const clouds = new THREE.Group();
   for (let i = 0; i < 26; i++) {
@@ -304,7 +331,7 @@ function buildScenery(island: Island): THREE.Group {
     umbrella: 1.1,
   };
   const shadowless = new Set<SceneryItem['kind']>(['grass', 'flower']);
-  const byMaterial = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean }>();
+  const byMaterial = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean; sway: boolean }>();
   const holder = new THREE.Group();
   for (const s of island.scenery) {
     const list = protos[s.kind];
@@ -315,22 +342,32 @@ function buildScenery(island: Island): THREE.Group {
     holder.add(obj);
     holder.updateMatrixWorld(true);
     const cast = !shadowless.has(s.kind);
+    const flex = FLEX[s.kind] ?? 0;
+    const height = 30 * s.scale * scale[s.kind];
     obj.traverse((o) => {
       if (!(o instanceof THREE.Mesh) || o.userData.noOutline) return;
       const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
       for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
       g.applyMatrix4(o.matrixWorld);
+      // Bend grows with height above the foot, so trunks stay planted.
+      const pos = g.attributes.position;
+      const bend = new Float32Array(pos.count);
+      for (let i = 0; i < pos.count; i++) {
+        const h = Math.max(0, pos.getY(i) - s.y) / height;
+        bend[i] = flex * Math.min(2, Math.pow(h, 1.5));
+      }
+      g.setAttribute('bend', new THREE.BufferAttribute(bend, 1));
       const mat = o.material as THREE.Material;
-      const key = `${mat.uuid}|${cast}`;
-      const entry = byMaterial.get(key) ?? { mat, geos: [], cast };
+      const key = `${mat.uuid}|${cast}|${flex > 0}`;
+      const entry = byMaterial.get(key) ?? { mat, geos: [], cast, sway: flex > 0 };
       entry.geos.push(g);
       byMaterial.set(key, entry);
     });
     holder.remove(obj);
   }
   const out = new THREE.Group();
-  for (const { mat, geos, cast } of byMaterial.values()) {
-    const m = new THREE.Mesh(mergeGeometries(geos), mat);
+  for (const { mat, geos, cast, sway } of byMaterial.values()) {
+    const m = new THREE.Mesh(mergeGeometries(geos), sway ? swaying(mat) : mat);
     m.castShadow = cast;
     m.receiveShadow = true;
     out.add(m);

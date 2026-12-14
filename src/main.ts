@@ -31,13 +31,34 @@ const sound = new Sound(import.meta.env.BASE_URL);
 
 let game = new Game(LEVEL1, loadBest());
 const view = new SceneView(canvas, game);
-view.onGullHit = (x, y, z) => sound.play('hit-gull', 5, { pan: { x, y, z } });
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
 let cur: Snapshot = snapshot(game);
 let paused = false;
 let completeShownNext = false;
 let oofCount = 0;
+
+const GRAB_TEXT = {
+  treasure: 'Treasure hooked! Wind it in',
+  fuel: 'Fuel can hooked!',
+  tools: 'Toolbox hooked!',
+  survivor: 'Survivor on the cable! Wind him in',
+  gull: 'Caught a seagull!',
+} as const;
+const DELIVER_TEXT = {
+  treasure: 'Treasure on board!',
+  fuel: 'Tank refilled!',
+  tools: 'Copter repaired!',
+  survivor: 'Survivor on board: land at the base',
+  gull: 'Seagull on board!',
+} as const;
+const DELIVER_SOUND = {
+  treasure: 'get-treasure',
+  fuel: 'get-fuel',
+  tools: 'get-tools',
+  survivor: 'points',
+  gull: 'grab-gull',
+} as const;
 
 hud.showBriefing(LEVEL1.missionText, game.bestScore);
 
@@ -99,12 +120,22 @@ function handle(events: GameEvent[]): void {
         sound.play(`oof-${((oofCount++ % 4) + 1) as 1 | 2 | 3 | 4}`, 4, { ifFree: true, volume: e.heavy ? 1 : 0.7 });
         break;
       case 'grab':
-        sound.play(e.kind === 'fuel' ? 'grab-fuel' : 'grab-treasure', 4);
-        hud.toast(e.kind === 'treasure' ? 'Treasure hooked! Wind it in' : e.kind === 'fuel' ? 'Fuel can hooked!' : 'Toolbox hooked!');
+        if (e.kind === 'survivor') sound.play(`guy-up-${e.speech as 1 | 2 | 3 | 4 | 5 | 6 | 7}`, 4);
+        else if (e.kind === 'gull') sound.play('grab-gull', 3);
+        else sound.play(e.kind === 'fuel' ? 'grab-fuel' : 'grab-treasure', 4);
+        hud.toast(GRAB_TEXT[e.kind]);
         break;
       case 'deliver':
-        sound.play(e.kind === 'treasure' ? 'get-treasure' : e.kind === 'fuel' ? 'get-fuel' : 'get-tools', 3);
-        hud.toast(e.kind === 'treasure' ? 'Treasure on board!' : e.kind === 'fuel' ? 'Tank refilled!' : 'Copter repaired!');
+        sound.play(DELIVER_SOUND[e.kind], 3);
+        hud.toast(DELIVER_TEXT[e.kind]);
+        break;
+      case 'gullHit':
+        sound.play('hit-gull', 3, { pan: { x: e.x, y: e.y, z: e.z } });
+        hud.toast('Seagull strike! −20% damage');
+        break;
+      case 'survivorsHome':
+        sound.play('points', 3);
+        hud.toast(e.count > 1 ? `${e.count} survivors safe at Rescue Control!` : 'Survivor safe at Rescue Control!');
         break;
       case 'refuel':
         sound.play('refuel', 3, { ifFree: true, volume: 0.6 });

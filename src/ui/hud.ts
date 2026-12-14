@@ -161,12 +161,31 @@ export class Hud {
     $('obj-pads').parentElement!.classList.toggle('done', padsDone === outer.length);
     const baseRow = $('obj-base');
     baseRow.classList.toggle('done', g.mission === 'complete');
+    const saved = g.survivors.filter((s) => s.state === 'home').length;
+    $('obj-survivors').textContent = `${saved}/${g.survivors.length}`;
+    $('obj-survivors').parentElement!.classList.toggle('done', saved === g.survivors.length);
 
     // Altitude and vertical speed, coloured when a touchdown would be hard.
     const agl = Math.max(0, c.y - 16 - c.groundY);
     const alt = $('alt');
     alt.textContent = `ALT ${Math.round(agl)}  ▼${Math.max(0, -c.vy).toFixed(1)}`;
     alt.classList.toggle('danger', agl < 40 && (-c.vy > 2 || Math.hypot(c.vx, c.vz) > 2.5));
+
+    // Descent meter: green is a soft touchdown, yellow close to the limit,
+    // red would damage the copter (a hard landing is more than 2 px/tick).
+    const sinkRate = Math.max(0, -c.vy);
+    const sink = $('sink');
+    $('sink-fill').style.width = `${Math.min(100, (sinkRate / 4) * 100)}%`;
+    const near = agl < 120 && c.contact === 'none';
+    sink.classList.toggle('danger', near && sinkRate > 2);
+    sink.classList.toggle('caution', near && sinkRate > 1.3 && sinkRate <= 2);
+    sink.classList.toggle('idle', !near);
+    $('sink-label').textContent = near && sinkRate > 2 ? 'TOO FAST' : 'DESCENT';
+
+    // Wind: arrow relative to the camera, speed in knots for flavour.
+    const w = g.wind;
+    $('wind-arrow').style.transform = `rotate(${((w.angle - cameraYaw - Math.PI / 2) * 180) / Math.PI}deg)`;
+    $('wind-speed').textContent = `${Math.round(4 + w.strength * 14)} kn`;
 
     // Compass arrow towards the next target, relative to the camera.
     const target = g.nextTarget();
@@ -223,6 +242,18 @@ export class Hud {
       ctx.fill();
       ctx.strokeStyle = '#fff';
       ctx.stroke();
+    }
+    for (const sv of g.survivors) {
+      if (sv.state !== 'waiting') continue;
+      const [x, y] = toMap(sv.x, sv.z);
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#f0642d';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.lineWidth = 1;
     }
     const c = g.copter;
     const [cx, cy] = toMap(c.x, c.z);
