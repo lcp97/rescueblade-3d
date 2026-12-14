@@ -67,6 +67,8 @@ export interface CopterModel {
   rotor: THREE.Group;
   tailRotor: THREE.Group;
   rotorDisc: THREE.Mesh;
+  /** Skids and struts: they stay on the ground while the body sinks on the suspension. */
+  skids: THREE.Group;
 }
 
 /** Rescue helicopter. Nose along +x, skids at y = -16 (the sim's skid offset). */
@@ -148,7 +150,9 @@ export function buildCopter(): CopterModel {
   stab.position.set(-48, 7.2, 0);
   body.add(stab);
 
-  // Skids: curved tubes on struts.
+  // Skids: curved tubes on struts, in their own group for the suspension.
+  const skids = new THREE.Group();
+  body.add(skids);
   for (const side of [-1, 1]) {
     const path = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-21, -15, side * 10),
@@ -157,9 +161,9 @@ export function buildCopter(): CopterModel {
       new THREE.Vector3(20, -12.5, side * 10),
       new THREE.Vector3(21.5, -10.5, side * 10),
     ]);
-    body.add(new THREE.Mesh(new THREE.TubeGeometry(path, 24, 1.3, 8, false), toon(DARK)));
+    skids.add(new THREE.Mesh(new THREE.TubeGeometry(path, 24, 1.3, 8, false), toon(DARK)));
     for (const sx of [-9, 10]) {
-      body.add(rod(new THREE.Vector3(sx, -15, side * 10), new THREE.Vector3(sx + 1, -6, side * 6.5), 1, DARK));
+      skids.add(rod(new THREE.Vector3(sx, -15, side * 10), new THREE.Vector3(sx + 1, -6, side * 6.5), 1, DARK));
     }
   }
 
@@ -204,7 +208,7 @@ export function buildCopter(): CopterModel {
   addOutline(fin, 0.8);
   shadows(root, true, false);
   rotorDisc.castShadow = false;
-  return { root, body, rotor, tailRotor, rotorDisc };
+  return { root, body, skids, rotor, tailRotor, rotorDisc };
 }
 
 /** Red bell buoy, about 64 px tall like the original sprite. Waterline at y = 0. */
@@ -265,6 +269,8 @@ function padTexture(isBase: boolean): THREE.CanvasTexture {
 export interface PadModel {
   root: THREE.Group;
   lights: THREE.Mesh[];
+  /** Windsock pivot at the top of its pole (base pad only): yaw it into the wind, droop it when calm. */
+  sock: THREE.Object3D | null;
 }
 
 /** Helipad: a low platform with an H decal and edge lights. Top at y = 0. */
@@ -288,13 +294,23 @@ export function buildHelipad(radius: number, isBase: boolean): PadModel {
     lights.push(l);
   }
   addOutline(base, 1);
+  let sockPivot: THREE.Group | null = null;
   if (isBase) {
     root.add(mesh(new THREE.CylinderGeometry(0.8, 0.8, 32, 10), WHITE, radius + 10, 16, 0));
-    const sock = mesh(latheY([[3.8, 0], [3.2, 6], [2.2, 14], [1.8, 15]], 16), ORANGE, radius + 10, 30, 1);
-    sock.rotation.x = Math.PI / 2 - 0.25;
-    root.add(sock);
+    sockPivot = new THREE.Group();
+    sockPivot.position.set(radius + 10, 31, 0);
+    // Cone along +x from the pivot, with red and white bands.
+    const bands = [ORANGE, WHITE, ORANGE, WHITE, ORANGE];
+    bands.forEach((c, i) => {
+      const r0 = 3.8 - i * 0.4;
+      const r1 = 3.8 - (i + 1) * 0.4;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 3.2, 16, 1, true).rotateZ(-Math.PI / 2), toonDouble(c));
+      band.position.x = 1.6 + i * 3.2;
+      sockPivot!.add(band);
+    });
+    root.add(sockPivot);
   }
-  return { root, lights };
+  return { root, lights, sock: sockPivot };
 }
 
 function signTexture(): THREE.CanvasTexture {
@@ -784,6 +800,44 @@ export function buildToolbox(): THREE.Group {
   const spanner = rod(new THREE.Vector3(-4, 7.2, 1.5), new THREE.Vector3(3, 7.2, -1), 0.6, 0xc9ced6);
   root.add(spanner);
   addOutline(root, 0.4);
+  shadows(root, true, false);
+  return root;
+}
+
+/**
+ * A survivor waiting for rescue (Survivor.ls): shirt and shorts, both arms
+ * waving. Feet at y = 0. `arms` are pivots at the shoulders.
+ */
+export function buildSurvivor(shirt: THREE.ColorRepresentation): { root: THREE.Group; arms: THREE.Object3D[] } {
+  const root = new THREE.Group();
+  for (const s of [-1, 1]) {
+    root.add(mesh(new THREE.CapsuleGeometry(0.9, 3.6, 4, 8), 0xf2c29a, s * 1.2, 2.6, 0));
+  }
+  root.add(mesh(new RoundedBoxGeometry(5, 3, 3.2, 1, 0.8), 0x2f4fa8, 0, 5.8, 0));
+  root.add(mesh(new THREE.CapsuleGeometry(2.4, 3.2, 6, 12), shirt, 0, 9.2, 0));
+  root.add(mesh(new THREE.SphereGeometry(2.3, 16, 12), 0xf2c29a, 0, 14.2, 0));
+  root.add(mesh(new THREE.SphereGeometry(2.4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2.4), 0x5a3a22, 0, 14.6, -0.2));
+  const arms: THREE.Object3D[] = [];
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Group();
+    arm.position.set(s * 2.6, 11.4, 0);
+    arm.add(mesh(new THREE.CapsuleGeometry(0.8, 4, 4, 8), shirt, 0, 2.6, 0));
+    arm.add(mesh(new THREE.SphereGeometry(0.9, 8, 6), 0xf2c29a, 0, 5.4, 0));
+    root.add(arm);
+    arms.push(arm);
+  }
+  addOutline(root, 0.35);
+  shadows(root, true, false);
+  return { root, arms };
+}
+
+/** Orange inflatable life raft (LifeRaft.ls). Deck at y = 3. */
+export function buildRaft(): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new THREE.TorusGeometry(10, 3, 10, 28).rotateX(Math.PI / 2), ORANGE, 0, 1.5, 0));
+  root.add(mesh(new THREE.CylinderGeometry(10, 10, 1, 24), 0x3a3d4a, 0, 0.6, 0));
+  root.add(mesh(new THREE.TorusGeometry(10.2, 0.5, 6, 28).rotateX(Math.PI / 2), WHITE, 0, 3.2, 0));
+  addOutline(root, 0.5);
   shadows(root, true, false);
   return root;
 }

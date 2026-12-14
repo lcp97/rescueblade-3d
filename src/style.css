@@ -28,6 +28,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #58b6f0; fon
 .fill.flash { opacity: 0.35; }
 #alt { font-size: 12px; font-weight: bold; text-align: right; opacity: 0.85; font-variant-numeric: tabular-nums; }
 #alt.danger { color: #ff7a6b; opacity: 1; }
+#sink { position: relative; height: 8px; margin-top: 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+#sink-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #5ee27a; transition: background 0.15s; }
+#sink.caution #sink-fill { background: #ffd23f; }
+#sink.danger #sink-fill { background: #ff5a4a; }
+#sink-label { position: absolute; right: 4px; top: -2px; font-size: 8px; font-weight: bold; letter-spacing: 0.05em; opacity: 0.8; }
+#sink.danger #sink-label { opacity: 1; animation: blink 0.3s steps(2) infinite; }
+#sink.idle { opacity: 0.35; }
+@keyframes blink { 50% { opacity: 0.2; } }
+#wind { font-size: 11px; font-weight: bold; text-align: right; opacity: 0.85; margin-top: 4px; }
+#wind-arrow { display: inline-block; transition: transform 0.2s; }
+.objectives .bonus { opacity: 0.8; font-style: italic; }
 .objectives { top: 104px; left: 14px; font-size: 14px; line-height: 1.7; }
 .objectives .tick { display: inline-block; width: 12px; height: 12px; border: 2px solid #fff; border-radius: 4px; margin-right: 8px; vertical-align: -1px; }
 .objectives .done { color: var(--green); }

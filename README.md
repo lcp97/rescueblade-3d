@@ -14,8 +14,12 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Flight at a fixed 30 ticks per second with the per-tick coefficients of `Copter.ls` (tilt 1.2° per tick up to 30°, damping 0.95, fuel use, hard landings, sea and shore damage, refuelling on helipads), extended from one horizontal axis to two.
 - Bell buoys rock under the rotor wash and ring past 20°, as in `Bell Buoy.ls`.
 - Cartoon models built in code from smooth shapes (helicopter, buoys, Rescue Control, palms, trees), a lighthouse, a pier with boats, beach umbrellas, flowers and grass, seagulls and sailing boats.
-- Fly into a seagull and it is killed: a burst of feathers, the original hit-gull sound, and it drops out of the sky for the rest of the attempt.
+- Seagulls as in `SeaGull.ls`: fly into one and it is killed (a burst of feathers, the original hit-gull sound, it drops out of the sky for the rest of the attempt) and the copter takes 20% damage and loses its speed. The winch man can catch a live gull instead, worth 1000 points once wound in.
 - The rescue winch from the original (CableGuy.ls and Pickups.ls): tap F to lower the winch man on a 100 px cable, tap again to wind him in. He swings like a pendulum, lands on the ground, floats on the sea and hooks what he touches with at least half the cable out. Level 1 has no survivors, so a few test props wait around the base: two treasure chests (1234 points each), a fuel can (refills the tank), a toolbox (repairs the copter) and a chest floating off the pier. They are not part of the mission.
+- Bonus survivors (`Survivor.ls`): three people wait far from the base, on a beach, on a hilltop and on a life raft. Hold the winch man on one for a moment and he grabs on (500 points once wound in); land at the base and they walk to Rescue Control (1000 points each). Shown in white on the mini-map, not required by the mission.
+- Remake physics: what hangs on the cable pulls the copter (a chest or a survivor makes it sink and sway), ground effect cushions hovering and touchdowns, and a breeze with gusts slowly turns (windsock on the base pad, wind arrow in the HUD).
+- Rotor wash: spray off the water, sand blown off the beach, palms, trees, bushes, grass and umbrellas bending away from the rotor and swaying in the wind.
+- Landing aids: the skids' suspension compresses on touchdown, and a descent meter turns yellow near the hard-landing limit and red past it ("TOO FAST").
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
@@ -51,7 +55,7 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 
 ## Layout
 
-- `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `game.ts` the mission rules. Tested in `src/sim/__tests__/`.
+- `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors. Tested in `src/sim/__tests__/`.
 - `src/render/`: Three.js scene. Toon materials with outlines, low-poly models built in code, faceted animated sea, chase camera.
 - `src/ui/`: HTML HUD and mini-map.
 - `src/audio/`, `src/input/`: Web Audio and keyboard/gamepad input.
@@ -63,6 +67,8 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 - The world is an island, not an endless loop: a soft wind pushes you back past the edge of the play area.
 - Only the Simplified controls of the original are implemented.
 - Bell buoys are solid: the copter bounces off them and can ring them by bumping.
+- Wind, ground effect and the pull of the load on the cable are not in the original.
+- In the sea the winch man floats; in the original he sank slowly.
 - Staying in the water for 1.5 s, or diving more than 12 px under the surface, wrecks the copter ("DITCHED IN THE SEA!"), on top of the original 1% damage per tick.
 
 ## Credits

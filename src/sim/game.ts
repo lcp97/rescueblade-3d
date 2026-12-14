@@ -1,8 +1,8 @@
-import { BUOY, BUOY_BODY, MISSION, REMAKE } from './constants';
+import { BUOY, BUOY_BODY, GULL, MISSION, REMAKE, SURVIVOR, TICK_RATE, WIND } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
-import { applyPickup, createWinch, PickupState, stepWinch, WinchEvent, WinchState } from './winch';
+import { applyPickup, createWinch, GullState, PickupState, stepWinch, SurvivorState, WinchEvent, WinchState } from './winch';
 
 export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
 export type FailReason = 'damage' | 'fuel' | 'water';
@@ -36,6 +36,8 @@ export type GameEvent =
   | { type: 'start' }
   | { type: 'complete'; bonus: number; newBest: boolean }
   | { type: 'failed'; reason: FailReason }
+  | { type: 'gullHit'; index: number; x: number; y: number; z: number }
+  | { type: 'survivorsHome'; count: number; x: number; z: number }
   | WinchEvent;
 
 /**
@@ -48,6 +50,12 @@ export class Game {
   buoys: BuoyState[];
   winch: WinchState;
   pickups: PickupState[];
+  survivors: SurvivorState[];
+  gulls: GullState[];
+  /** Current wind as an acceleration (px/tick²) and its strength from 0 to 1. */
+  wind = { x: 0, z: 0, strength: 0, angle: 0 };
+  /** Multiplies the wind; 0 gives the calm of the original. */
+  windScale = 1;
   mission: MissionState = 'briefing';
   failReason: FailReason | null = null;
   score = 0;
@@ -79,6 +87,12 @@ export class Game {
     }));
     this.winch = createWinch(this.copter);
     this.pickups = this.island.pickups.map((p) => ({ ...p, state: 'waiting' }));
+    this.survivors = this.island.survivors.map((s) => ({ ...s, state: 'waiting', grab: 0 }));
+    this.gulls = this.island.gulls.map((_, i) => {
+      const [x, y, z] = this.island.gullAt(i, 0);
+      return { state: 'fly', x, y, z };
+    });
+    this.stepWind();
     this.timeBonus = level.timeBonus;
     this.padsToVisit = this.island.helipads.map((p) => p.tile);
     this.bestScore = bestScore;
@@ -98,6 +112,8 @@ export class Game {
   step(input: Controls): GameEvent[] {
     const events: GameEvent[] = [];
     this.tick++;
+    this.stepWind();
+    this.stepGullFlight();
     this.stepBuoys(events);
     if (this.mission === 'briefing') return events;
 
@@ -106,8 +122,14 @@ export class Game {
     if (ev.splash) events.push({ type: 'splash' });
     if (ev.hit) events.push({ type: 'hit' });
     if (ev.refuel) events.push({ type: 'refuel' });
+    if (c.contact === 'none' && c.fuel > 0 && c.damage < 100) {
+      c.vx += this.wind.x;
+      c.vz += this.wind.z;
+    }
     this.collideBuoys(events);
+    this.collideGulls(events);
     this.stepWinch(input, events);
+    this.landSurvivors(events);
 
     if (this.mission === 'running') {
       this.stepMission(events);
@@ -127,13 +149,66 @@ export class Game {
   private stepWinch(input: Controls, events: GameEvent[]): void {
     const c = this.copter;
     const alive = this.mission === 'running' || this.mission === 'complete';
-    for (const e of stepWinch(this.winch, c, alive && !!input.winch, this.island, this.pickups)) {
+    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind: this.wind };
+    for (const e of stepWinch(this.winch, c, alive && !!input.winch, this.island, world)) {
       events.push(e);
       if (e.type === 'deliver') {
         const pts = applyPickup(e.kind, c);
         if (pts > 0 && this.mission === 'running') this.addPoints(pts, c.x, c.y, c.z, events);
       }
     }
+  }
+
+  /** Remake: a breeze that slowly turns, with gusts every so often. */
+  private stepWind(): void {
+    const t = this.tick / TICK_RATE;
+    const angle = 0.8 + 0.9 * Math.sin(t * 0.05) + 0.3 * Math.sin(t * 0.17 + 2);
+    const gust = Math.max(0, Math.sin(t * 0.4) * Math.sin(t * 0.13 + 1));
+    const accel = (WIND.base + WIND.gust * gust) * this.windScale;
+    this.wind.angle = angle;
+    this.wind.strength = accel / (WIND.base + WIND.gust);
+    this.wind.x = Math.cos(angle) * accel;
+    this.wind.z = Math.sin(angle) * accel;
+  }
+
+  private stepGullFlight(): void {
+    const t = this.tick / TICK_RATE;
+    this.gulls.forEach((g, i) => {
+      if (g.state !== 'fly') return;
+      [g.x, g.y, g.z] = this.island.gullAt(i, t);
+    });
+  }
+
+  /** SeaGull.ls: flying into a gull kills it, damages the copter and stops it dead. */
+  private collideGulls(events: GameEvent[]): void {
+    const c = this.copter;
+    this.gulls.forEach((g, i) => {
+      if (g.state !== 'fly') return;
+      if (Math.hypot(g.x - c.x, g.z - c.z) >= GULL.hitRadius) return;
+      if (g.y <= c.y - GULL.hitBelow || g.y >= c.y + GULL.hitAbove) return;
+      g.state = 'dead';
+      c.damage = Math.min(100, c.damage + GULL.damage);
+      c.vx *= GULL.speedKept;
+      c.vz *= GULL.speedKept;
+      events.push({ type: 'gullHit', index: i, x: g.x, y: g.y, z: g.z });
+    });
+  }
+
+  /** Survivor.ls #GOTOHQ: survivors on board walk to Rescue Control once the copter lands at the base. */
+  private landSurvivors(events: GameEvent[]): void {
+    const c = this.copter;
+    if (c.pad < 0 || !this.island.helipads[c.pad].isBase) return;
+    const aboard = this.survivors.filter((s) => s.state === 'aboard');
+    if (aboard.length === 0) return;
+    const pad = this.island.helipads[c.pad];
+    for (const s of aboard) {
+      s.state = 'home';
+      s.x = pad.x;
+      s.y = pad.top;
+      s.z = pad.z;
+      if (this.mission === 'running') this.addPoints(SURVIVOR.homePoints, pad.x, pad.top + 20, pad.z, events);
+    }
+    events.push({ type: 'survivorsHome', count: aboard.length, x: pad.x, z: pad.z });
   }
 
   /** Mission.ls, level 1 branch, plus the common failure checks. */

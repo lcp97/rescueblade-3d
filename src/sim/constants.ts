@@ -159,3 +159,58 @@ export const PICKUP = {
   fuelPoints: 10,
   toolsPoints: 10,
 } as const;
+
+/** Remake: what hangs on the cable pulls the copter (share of the cable's pull). */
+export const LOAD = {
+  man: 0.05,
+  treasure: 0.16,
+  fuel: 0.12,
+  tools: 0.12,
+  survivor: 0.18,
+  gull: 0.02,
+  /** Most the cable can yank the copter in one tick, px/tick. */
+  maxPull: 0.35,
+} as const;
+
+/** Remake: cushion of air under the rotor near the ground. */
+export const GROUND_EFFECT = {
+  /** Height of the skids above the surface where it starts, px. */
+  height: 40,
+  /** Extra lift per tick at the surface. */
+  lift: 0.008,
+  /** Extra damping of a descent per tick at the surface. */
+  sinkDamping: 0.06,
+} as const;
+
+/** Remake: slowly turning breeze with gusts (acceleration in px/tick²). */
+export const WIND = {
+  base: 0.006,
+  gust: 0.008,
+  /** Share of the wind felt by the winch man and his load. */
+  onCable: 0.6,
+} as const;
+
+/** SeaGull.ls */
+export const GULL = {
+  damage: 20,
+  /** Horizontal and vertical reach of the copter, px (original: 30 x 15). */
+  hitRadius: 40,
+  hitBelow: 20,
+  hitAbove: 28,
+  /** What is left of the copter's speed after the strike (original: gXVel = 0). */
+  speedKept: 0.2,
+  /** Winch man grab box (original: 30 x 15). */
+  grabRadius: 22,
+  grabHeight: 18,
+  points: 1000,
+} as const;
+
+/** Survivor.ls */
+export const SURVIVOR = {
+  grabRadius: 14,
+  grabHeight: 22,
+  /** Ticks the man must stay on him before he grabs on (two checks 5 ticks apart). */
+  grabTicks: 6,
+  pickupPoints: 500,
+  homePoints: 1000,
+} as const;

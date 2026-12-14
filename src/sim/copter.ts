@@ -1,4 +1,4 @@
-import { COPTER, REMAKE } from './constants';
+import { COPTER, GROUND_EFFECT, REMAKE } from './constants';
 import { Island } from './island';
 import { TileType } from './level';
 
@@ -45,6 +45,8 @@ export interface CopterState {
   waterTicks: number;
   /** Wrecked in the water (remake rule, see REMAKE.ditchTicks). */
   ditched: boolean;
+  /** How hard the skids hit the ground or a pad this tick (px), for the suspension. */
+  impact: number;
 }
 
 export interface CopterEvents {
@@ -74,6 +76,7 @@ export function createCopter(island: Island): CopterState {
     groundY: s.y,
     waterTicks: 0,
     ditched: false,
+    impact: 0,
   };
 }
 
@@ -121,6 +124,16 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   c.vz *= COPTER.damping;
   c.vy *= COPTER.damping;
 
+  // Remake: ground effect, a cushion of air that softens hover and touchdown.
+  if (alive) {
+    const agl = c.y - COPTER.skidOffset - c.groundY;
+    if (agl < GROUND_EFFECT.height) {
+      const f = 1 - Math.max(0, agl) / GROUND_EFFECT.height;
+      c.vy += GROUND_EFFECT.lift * f;
+      if (c.vy < 0) c.vy *= 1 - GROUND_EFFECT.sinkDamping * f;
+    }
+  }
+
   if (c.y > COPTER.ceiling) c.vy -= (c.y - COPTER.ceiling) * COPTER.ceilingSpring;
 
   // Soft border of the play area (not in the original: the strip looped).
@@ -138,6 +151,8 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   // doGroundHeight: diff is how far the skids would be below the surface next tick.
   const surf = island.surfaceAt(c.x, c.z);
   c.groundY = surf.height;
+  const wasAirborne = c.contact === 'none';
+  c.impact = 0;
   c.pad = -1;
   const diff = surf.height - (c.y - COPTER.skidOffset + c.vy);
   const hSpeed = Math.hypot(c.vx, c.vz);
@@ -165,6 +180,7 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
       case TileType.Helipad: {
         c.contact = 'pad';
         c.pad = surf.pad;
+        if (wasAirborne) c.impact = Math.max(0.3, diff);
         c.vy += diff;
         if (diff > COPTER.hardLandingVertical || hSpeed > COPTER.hardLandingHorizontalPad) {
           c.damage += Math.max(0, hSpeed * 2 + (diff - COPTER.hardLandingHorizontalPad) * 2);
@@ -179,6 +195,7 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
       }
       default:
         c.contact = 'ground';
+        if (wasAirborne) c.impact = Math.max(0.3, diff);
         c.vy += diff;
         if (diff > COPTER.hardLandingVertical || hSpeed > COPTER.hardLandingHorizontal) {
           c.damage += Math.max(0, hSpeed * 2 + (diff - COPTER.hardLandingVertical) * 2);

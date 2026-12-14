@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { Game } from '../sim/game';
-import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildToolbox, buildWinchMan, CopterModel } from './models';
-import { WINCH } from '../sim/constants';
-import { buildWorld, Gull, WorldView } from './world';
+import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWinchMan, CopterModel } from './models';
+import { TileType } from '../sim/level';
+import { TICK_RATE, WINCH } from '../sim/constants';
+import { buildWorld, Gull, SWAY, WorldView } from './world';
 
 export type CameraMode = 'chase' | 'high' | 'side';
 const CAMERA_MODES: CameraMode[] = ['chase', 'high', 'side'];
@@ -73,8 +74,14 @@ export class SceneView {
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
-  /** Called when the copter flies into a seagull. */
-  onGullHit: ((x: number, y: number, z: number) => void) | null = null;
+  private survivors: { root: THREE.Group; arms: THREE.Object3D[]; raft: THREE.Group | null; homeTime: number }[] = [];
+  private man = new THREE.Vector3();
+  private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
+  private sprayIndex = 0;
+  /** Suspension: how far the body has sunk onto the skids, and how fast. */
+  private susp = 0;
+  private suspVel = 0;
+  private lastTick = -1;
 
   constructor(canvas: HTMLCanvasElement, private game: Game) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -125,6 +132,15 @@ export class SceneView {
     this.scene.add(this.cable);
     this.buildPickups();
 
+    // Rotor wash: spray off the water and sand kicked up under the copter.
+    const sprayGeo = new THREE.SphereGeometry(1.6, 6, 4);
+    for (let i = 0; i < 90; i++) {
+      const m = new THREE.Mesh(sprayGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
+      m.visible = false;
+      this.scene.add(m);
+      this.spray.push({ mesh: m, vel: new THREE.Vector3(), age: 0, life: 1 });
+    }
+
     // Round blob shadow under the copter, like the original copterShadow sprite.
     this.blob = new THREE.Mesh(
       new THREE.CircleGeometry(26, 20),
@@ -154,6 +170,22 @@ export class SceneView {
   }
 
   private buildPickups(): void {
+    for (const sv of this.survivors) {
+      this.scene.remove(sv.root);
+      if (sv.raft) this.scene.remove(sv.raft);
+    }
+    const shirts = [0xffd23f, 0x3fb88a, 0xe8262b];
+    this.survivors = this.game.survivors.map((s, i) => {
+      const m = buildSurvivor(shirts[i % shirts.length]);
+      this.scene.add(m.root);
+      let raft: THREE.Group | null = null;
+      if (s.raft) {
+        raft = buildRaft();
+        raft.position.set(s.x, 0, s.z);
+        this.scene.add(raft);
+      }
+      return { ...m, raft, homeTime: -1 };
+    });
     for (const p of this.pickups) this.scene.remove(p);
     this.pickups = this.game.pickups.map((p, i) => {
       const m = p.kind === 'treasure' ? buildChest() : p.kind === 'fuel' ? buildFuelCan() : buildToolbox();
@@ -195,6 +227,18 @@ export class SceneView {
 
     // Copter: heading on the root, tilt on the body (model nose is +x).
     const m = this.copter;
+    const c0 = g.copter;
+    // Suspension: a touchdown sinks the body onto the skids, then it springs back.
+    if (g.tick !== this.lastTick) {
+      if (c0.impact > 0) this.suspVel += Math.min(6, 1 + c0.impact * 2.2) * 30;
+      this.lastTick = g.tick;
+    }
+    const rest = c0.contact === 'pad' || c0.contact === 'ground' ? 0.8 : 0;
+    const sdt = Math.min(dt, 0.05);
+    this.suspVel += (-(this.susp - rest) * 260 - this.suspVel * 14) * sdt;
+    this.susp = THREE.MathUtils.clamp(this.susp + this.suspVel * sdt, -0.5, 4.5);
+    m.body.position.y = -this.susp;
+    m.skids.position.y = this.susp;
     m.root.position.set(x, y, z);
     m.root.rotation.y = -heading;
     m.body.rotation.set((roll * Math.PI) / 180, 0, (-pitch * Math.PI) / 180);
@@ -252,9 +296,11 @@ export class SceneView {
     });
 
     this.renderWinch(x, y, z, alpha);
+    this.renderSurvivors(dt);
+    this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * 0.02) * 200;
-    this.animateAmbient(dt, x, y, z, prev, cur);
+    this.animateAmbient(dt, alpha, prev, cur);
     this.world.sea.update(this.time);
 
     this.updateCamera(x, y, z, heading, dt);
@@ -277,6 +323,7 @@ export class SceneView {
     const gx = w.px + (w.x - w.px) * alpha;
     const gy = w.py + (w.y - w.py) * alpha;
     const gz = w.pz + (w.z - w.pz) * alpha;
+    this.man.set(gx, gy, gz);
     if (out) {
       const hook = new THREE.Vector3(x, y - WINCH.hookBelow, z);
       const dir = hook.clone().sub(new THREE.Vector3(gx, gy, gz));
@@ -310,8 +357,105 @@ export class SceneView {
     });
   }
 
+  /** Survivors wave until the winch man reaches them, hang on, then walk into Rescue Control. */
+  private renderSurvivors(dt: number): void {
+    const t = this.time;
+    const g = this.game;
+    const hq = g.island.obstacles.find((o) => o.kind === 'hq');
+    g.survivors.forEach((s, i) => {
+      const v = this.survivors[i];
+      const bob = s.raft ? Math.sin(t * 1.6 + i) * 1.2 : 0;
+      if (v.raft) {
+        v.raft.position.y = bob;
+        v.raft.rotation.z = Math.sin(t * 1.1 + i) * 0.06;
+      }
+      v.root.visible = s.state !== 'aboard';
+      if (s.state === 'waiting') {
+        v.root.position.set(s.x, s.y + bob, s.z);
+        // Face the copter and wave both arms.
+        const c = g.copter;
+        v.root.rotation.set(0, Math.atan2(c.x - s.x, c.z - s.z), 0);
+        const wave = Math.sin(t * 8 + i);
+        v.arms[0].rotation.z = 0.5 + wave * 0.4;
+        v.arms[1].rotation.z = -0.5 - wave * 0.4;
+      } else if (s.state === 'cable') {
+        v.root.position.set(this.man.x, this.man.y - WINCH.feet - 15, this.man.z);
+        v.root.rotation.set(0, t * 0.6, Math.sin(t * 2) * 0.1);
+        v.arms[0].rotation.z = 0.15;
+        v.arms[1].rotation.z = -0.15;
+      } else if (s.state === 'home') {
+        // Survivor.ls #GOTOHQ: walk off the pad towards Rescue Control and fade.
+        if (v.homeTime < 0) v.homeTime = 0;
+        v.homeTime += dt;
+        const tx = hq ? hq.x : s.x + 60;
+        const tz = hq ? hq.z : s.z;
+        const d = Math.hypot(tx - s.x, tz - s.z) || 1;
+        const k = Math.min(1, (v.homeTime * 18 + i * 6) / d);
+        const x = s.x + (tx - s.x) * k + (i - 1) * 6;
+        const z = s.z + (tz - s.z) * k;
+        v.root.position.set(x, g.island.surfaceAt(x, z).height + Math.abs(Math.sin(t * 10)) * 1.2, z);
+        v.root.rotation.set(0, Math.atan2(tx - s.x, tz - s.z), 0);
+        v.arms[0].rotation.set(Math.sin(t * 10) * 0.5, 0, Math.PI - 0.15);
+        v.arms[1].rotation.set(-Math.sin(t * 10) * 0.5, 0, -(Math.PI - 0.15));
+        v.root.visible = v.homeTime < 4;
+      }
+      if (s.state !== 'home') v.homeTime = -1;
+    });
+  }
+
+  /** Windsock, vegetation sway and the spray or dust kicked up by the rotor. */
+  private renderWindAndWash(x: number, y: number, z: number, dt: number, engineOn: boolean): void {
+    const g = this.game;
+    const wind = g.wind;
+    for (const pad of this.world.pads) {
+      if (!pad.sock) continue;
+      pad.sock.rotation.set(0, -wind.angle + Math.sin(this.time * 3) * 0.08 * wind.strength, 0);
+      pad.sock.rotateZ(-(1 - wind.strength) * 1.2 + Math.sin(this.time * 5) * 0.05);
+    }
+    const c = g.copter;
+    const agl = Math.max(0, y - 16 - c.groundY);
+    const wash = engineOn ? THREE.MathUtils.clamp(1 - agl / 140, 0, 1) : 0;
+    SWAY.uWash.value.set(x, z, wash, this.time);
+    SWAY.uWind.value.set(Math.cos(wind.angle) * wind.strength * 2.5, Math.sin(wind.angle) * wind.strength * 2.5, 0);
+
+    // Spray over water, dust over sand.
+    if (engineOn && agl < 90) {
+      const surf = g.island.surfaceAt(x, z);
+      const water = surf.type === TileType.Sea || surf.type === TileType.Shallows;
+      const sand = !water && surf.pad < 0 && surf.height < 9;
+      if (water || sand) {
+        const n = Math.ceil((1 - agl / 90) * 5);
+        for (let k = 0; k < n; k++) {
+          const p = this.spray[this.sprayIndex++ % this.spray.length];
+          const a = Math.random() * Math.PI * 2;
+          const r = 8 + Math.random() * 14;
+          p.mesh.visible = true;
+          p.mesh.position.set(x + Math.cos(a) * r, surf.height + 1, z + Math.sin(a) * r);
+          const out = 60 + Math.random() * 60;
+          p.vel.set(Math.cos(a) * out, (water ? 25 : 10) + Math.random() * 25, Math.sin(a) * out);
+          p.age = 0;
+          p.life = 0.5 + Math.random() * 0.4;
+          const mat = p.mesh.material as THREE.MeshBasicMaterial;
+          mat.color.set(water ? 0xf2fbff : 0xe8d6a8);
+          mat.opacity = water ? 0.85 : 0.6;
+          p.mesh.scale.setScalar(water ? 1 : 1.6);
+        }
+      }
+    }
+    for (const p of this.spray) {
+      if (!p.mesh.visible) continue;
+      p.age += dt;
+      p.vel.y -= 80 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      const mat = p.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, (1 - p.age / p.life) * 0.8);
+      p.mesh.scale.multiplyScalar(1 + dt * 1.5);
+      if (p.age >= p.life) p.mesh.visible = false;
+    }
+  }
+
   /** Lighthouse beams, moored boats, sailing boats and seagulls. */
-  private animateAmbient(dt: number, cx: number, cy: number, cz: number, prev: Snapshot, cur: Snapshot): void {
+  private animateAmbient(dt: number, alpha: number, prev: Snapshot, cur: Snapshot): void {
     const t = this.time;
     for (const b of this.world.beams) b.rotation.y = t * 0.8;
     for (const f of this.world.floaters) {
@@ -324,75 +468,89 @@ export class SceneView {
       s.obj.rotation.y = -(a + Math.PI / 2);
       s.obj.rotation.x = 0.06 + Math.sin(t * 0.9 + s.phase) * 0.03;
     }
-    this.animateGulls(dt, cx, cy, cz, new THREE.Vector3(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z));
+    this.animateGulls(dt, alpha, new THREE.Vector3(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z), this.man.x, this.man.y, this.man.z);
     this.animateFeathers(dt);
   }
 
   /**
-   * Seagulls circle until the copter flies into one: then it is killed. It
-   * bursts into feathers, drops limp to the sea or the ground and disappears
-   * for good (until the level restarts).
+   * Seagulls follow their circle from the sim. One the copter flew into bursts
+   * into feathers, drops limp to the sea or the ground and disappears; one the
+   * winch man caught flaps on the end of the cable until it is wound in.
    */
-  private animateGulls(dt: number, cx: number, cy: number, cz: number, copterVel: THREE.Vector3): void {
+  private animateGulls(dt: number, alpha: number, copterVel: THREE.Vector3, manX: number, manY: number, manZ: number): void {
     const t = this.time;
-    for (const g of this.world.gulls) {
-      if (g.state === 'fly') {
-        const a = g.phase + t * g.speed;
-        g.root.position.set(g.cx + Math.cos(a) * g.radius, g.y + Math.sin(t * 0.7 + g.phase) * 12, g.cz + Math.sin(a) * g.radius);
+    const g = this.game;
+    const simT = (g.tick + alpha) / TICK_RATE;
+    this.world.gulls.forEach((v, i) => {
+      const s = g.gulls[i];
+      if (v.state === 'fly' && s.state === 'fly') {
+        const [x, y, z] = g.island.gullAt(i, simT);
+        v.root.visible = true;
+        v.root.position.set(x, y, z);
+        const a = g.island.gulls[i].phase + simT * v.speed;
         // Fly tangent to the circle, banking into the turn.
-        g.root.rotation.set(0, -(a + Math.sign(g.speed) * (Math.PI / 2)), 0);
-        g.root.rotateX(-Math.sign(g.speed) * 0.35);
-        const flap = Math.sin(t * 9 + g.phase * 3) * 0.6 * (Math.sin(t * 0.5 + g.phase) > -0.2 ? 1 : 0.15);
-        g.wings[0].rotation.x = flap;
-        g.wings[1].rotation.x = -flap;
-        const p = g.root.position;
-        const dh = Math.hypot(p.x - cx, p.z - cz);
-        if (dh < 40 && p.y > cy - 20 && p.y < cy + 28) this.hitGull(g, cx, cz, copterVel);
-      } else if (g.state === 'hit') {
-        g.timer += dt;
-        g.vel.y -= 260 * dt;
-        g.vel.multiplyScalar(Math.pow(0.6, dt));
-        g.root.position.addScaledVector(g.vel, dt);
-        g.root.rotation.x += g.spin.x * dt;
-        g.root.rotation.z += g.spin.z * dt;
+        v.root.rotation.set(0, -(a + Math.sign(v.speed) * (Math.PI / 2)), 0);
+        v.root.rotateX(-Math.sign(v.speed) * 0.35);
+        const flap = Math.sin(t * 9 + v.phase * 3) * 0.6 * (Math.sin(t * 0.5 + v.phase) > -0.2 ? 1 : 0.15);
+        v.wings[0].rotation.x = flap;
+        v.wings[1].rotation.x = -flap;
+      } else if (v.state === 'fly' && s.state === 'dead') {
+        this.hitGull(v, copterVel);
+      } else if (v.state === 'fly' && s.state === 'cable') {
+        // Caught: dangling under the winch man, flapping hard.
+        v.root.position.set(manX, manY - WINCH.feet - 4, manZ);
+        v.root.rotation.set(0.4, t * 2, Math.sin(t * 7) * 0.3);
+        const flap = Math.sin(t * 24) * 0.9;
+        v.wings[0].rotation.x = flap;
+        v.wings[1].rotation.x = -flap;
+      } else if (v.state === 'fly' && s.state === 'aboard') {
+        v.state = 'gone';
+        v.root.visible = false;
+      } else if (v.state === 'hit') {
+        v.timer += dt;
+        v.vel.y -= 260 * dt;
+        v.vel.multiplyScalar(Math.pow(0.6, dt));
+        v.root.position.addScaledVector(v.vel, dt);
+        v.root.rotation.x += v.spin.x * dt;
+        v.root.rotation.z += v.spin.z * dt;
         // Dead: wings hang limp, the body shrinks away as it falls.
-        g.wings[0].rotation.x = 1.1;
-        g.wings[1].rotation.x = -1.1;
-        g.root.scale.setScalar(1.4 * Math.max(0.35, 1 - g.timer * 0.35));
-        const ground = Math.max(0, this.game.island.terrainHeight(g.root.position.x, g.root.position.z));
-        if (g.root.position.y < ground + 2 || g.timer > 6) {
-          if (ground <= 0.5) this.spawnSplash(g.root.position);
-          g.state = 'gone';
-          g.timer = 0;
-          g.root.visible = false;
+        v.wings[0].rotation.x = 1.1;
+        v.wings[1].rotation.x = -1.1;
+        v.root.scale.setScalar(1.4 * Math.max(0.35, 1 - v.timer * 0.35));
+        const ground = Math.max(0, g.island.terrainHeight(v.root.position.x, v.root.position.z));
+        if (v.root.position.y < ground + 2 || v.timer > 6) {
+          if (ground <= 0.5) this.spawnSplash(v.root.position);
+          v.state = 'gone';
+          v.timer = 0;
+          v.root.visible = false;
         }
       }
-    }
+    });
   }
 
   /** Bring every seagull back to life (new attempt at the level). */
   private resetGulls(): void {
-    for (const g of this.world.gulls) {
-      g.state = 'fly';
-      g.timer = 0;
-      g.root.visible = true;
-      g.root.scale.setScalar(1.4);
+    for (const v of this.world.gulls) {
+      v.state = 'fly';
+      v.timer = 0;
+      v.root.visible = true;
+      v.root.scale.setScalar(1.4);
     }
   }
 
-  private hitGull(g: Gull, cx: number, cz: number, copterVel: THREE.Vector3): void {
-    g.state = 'hit';
-    g.timer = 0;
-    const p = g.root.position;
-    const away = new THREE.Vector3(p.x - cx, 0, p.z - cz);
+  private hitGull(v: Gull, copterVel: THREE.Vector3): void {
+    v.state = 'hit';
+    v.timer = 0;
+    const c = this.game.copter;
+    const p = v.root.position;
+    const away = new THREE.Vector3(p.x - c.x, 0, p.z - c.z);
     if (away.lengthSq() < 1) away.set(Math.cos(this.time), 0, Math.sin(this.time));
     away.normalize();
     // Thrown out by the rotor, plus the copter's own speed (px/tick to px/s).
-    g.vel.copy(away).multiplyScalar(90).addScaledVector(copterVel, 30 * 0.8);
-    g.vel.y = 40;
-    g.spin.set((Math.random() - 0.5) * 18, 0, (Math.random() - 0.5) * 18);
+    v.vel.copy(away).multiplyScalar(90).addScaledVector(copterVel, 30 * 0.8);
+    v.vel.y = 40;
+    v.spin.set((Math.random() - 0.5) * 18, 0, (Math.random() - 0.5) * 18);
     for (let i = 0; i < 16; i++) this.spawnFeather(p);
-    this.onGullHit?.(p.x, p.y, p.z);
   }
 
   private spawnFeather(at: THREE.Vector3): void {
