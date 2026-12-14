@@ -132,7 +132,7 @@ function hash2(ix: number, iz: number, seed: number): number {
 }
 
 /** Smooth value noise in [-1, 1]. */
-function valueNoise(x: number, z: number, cell: number, seed: number): number {
+export function valueNoise(x: number, z: number, cell: number, seed: number): number {
   const fx = x / cell;
   const fz = z / cell;
   const ix = Math.floor(fx);
