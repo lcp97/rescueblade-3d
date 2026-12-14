@@ -13,7 +13,8 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Mission as in `Mission.ls`: touch down on every helipad and ring each bell buoy, 500 points needed, time bonus from 2200, fail on 100% damage or empty fuel tank.
 - Flight at a fixed 30 ticks per second with the per-tick coefficients of `Copter.ls` (tilt 1.2° per tick up to 30°, damping 0.95, fuel use, hard landings, sea and shore damage, refuelling on helipads), extended from one horizontal axis to two.
 - Bell buoys rock under the rotor wash and ring past 20°, as in `Bell Buoy.ls`.
-- Cartoon models built in code from smooth shapes (helicopter, buoys, Rescue Control, palms, trees), a lighthouse, a pier with boats, beach umbrellas, flowers and grass, seagulls and sailing boats.
+- Detailed cartoon models built in code: a rescue helicopter with a lofted fuselage, painted livery, windscreen and cabin windows, sliding door, engine deck, tapered rotor blades, hoist, searchlight and blinking navigation lights; jointed people (winch man in a suit with helmet and harness, survivors with faces and hands); Rescue Control with windows, entrance, roof railing and solar panels; a lighthouse with a keeper's cottage; feathery palms, lumpy trees and flowering bushes; boats with cabins, rails and outboards; seagulls, chests, fuel cans and toolboxes with small details.
+- Terrain with sand, wet sand, grass, dirt and rock blended by slope and noise, dirt footpaths from the base to the buildings and the pier, and beach decor (shells, starfish, driftwood, pebbles).
 - Seagulls as in `SeaGull.ls`: fly into one and it is killed (a burst of feathers, the original hit-gull sound, it drops out of the sky for the rest of the attempt) and the copter takes 20% damage and loses its speed. The winch man can catch a live gull instead, worth 1000 points once wound in.
 - The rescue winch from the original (CableGuy.ls and Pickups.ls): tap F to lower the winch man on a 100 px cable, tap again to wind him in. He swings like a pendulum, lands on the ground, floats on the sea and hooks what he touches with at least half the cable out. Level 1 has no survivors, so a few test props wait around the base: two treasure chests (1234 points each), a fuel can (refills the tank), a toolbox (repairs the copter) and a chest floating off the pier. They are not part of the mission.
 - Bonus survivors (`Survivor.ls`): three people wait far from the base, on a beach, on a hilltop and on a life raft. Hold the winch man on one for a moment and he grabs on (500 points once wound in); land at the base and they walk to Rescue Control (1000 points each). Shown in white on the mini-map, not required by the mission.
@@ -56,7 +57,7 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 ## Layout
 
 - `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors. Tested in `src/sim/__tests__/`.
-- `src/render/`: Three.js scene. Toon materials with outlines, low-poly models built in code, faceted animated sea, chase camera.
+- `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models.ts` everything else), faceted animated sea, chase camera.
 - `src/ui/`: HTML HUD and mini-map.
 - `src/audio/`, `src/input/`: Web Audio and keyboard/gamepad input.
 - `public/sounds/`, `public/levels/`: sounds and the Level 1 map taken from the original game via [rescueblade-recomp](https://github.com/lcp97/rescueblade-recomp).

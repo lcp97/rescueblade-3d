@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Game } from '../sim/game';
 import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWinchMan, CopterModel } from './models';
 import { TileType } from '../sim/level';
+import type { Person } from './people';
 import { TICK_RATE, WINCH } from '../sim/constants';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 
@@ -74,7 +75,7 @@ export class SceneView {
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
-  private survivors: { root: THREE.Group; arms: THREE.Object3D[]; raft: THREE.Group | null; homeTime: number }[] = [];
+  private survivors: (Person & { raft: THREE.Group | null; homeTime: number })[] = [];
   private man = new THREE.Vector3();
   private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
   private sprayIndex = 0;
@@ -99,7 +100,7 @@ export class SceneView {
     this.scene.add(new THREE.HemisphereLight(0xdff4ff, 0x5c8a4a, 1.3));
     this.sun = new THREE.DirectionalLight(0xfff3d6, 2.2);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(4096, 4096);
     const sc = this.sun.shadow.camera;
     sc.left = sc.bottom = -420;
     sc.right = sc.top = 420;
@@ -174,9 +175,14 @@ export class SceneView {
       this.scene.remove(sv.root);
       if (sv.raft) this.scene.remove(sv.raft);
     }
-    const shirts = [0xffd23f, 0x3fb88a, 0xe8262b];
+    const looks: [number, number, number][] = [
+      [0xffd23f, 0x5a3a22, 0xf2c29a],
+      [0x3fb88a, 0x1d1a2b, 0xc98b5e],
+      [0xe8262b, 0xe0b04a, 0xf6d2b0],
+    ];
     this.survivors = this.game.survivors.map((s, i) => {
-      const m = buildSurvivor(shirts[i % shirts.length]);
+      const [shirt, hair, skin] = looks[i % looks.length];
+      const m = buildSurvivor(shirt, hair, skin);
       this.scene.add(m.root);
       let raft: THREE.Group | null = null;
       if (s.raft) {
@@ -249,6 +255,11 @@ export class SceneView {
     m.rotor.rotation.y = this.rotorAngle;
     m.tailRotor.rotation.z = this.rotorAngle * 1.7;
     (m.rotorDisc.material as THREE.MeshBasicMaterial).opacity = engineOn ? 0.2 : 0.05;
+    // Anti-collision lights: double strobe and a slow red beacon while the engine runs.
+    const ph = this.time % 1.2;
+    const strobeOn = engineOn && (ph < 0.05 || (ph > 0.15 && ph < 0.2));
+    for (const l of m.navLights.strobe) l.visible = strobeOn;
+    m.navLights.beacon.visible = engineOn && this.time % 1 < 0.5;
 
     // Blob shadow on whatever is below.
     const agl = y - 16 - c.groundY;
@@ -295,7 +306,7 @@ export class SceneView {
       });
     });
 
-    this.renderWinch(x, y, z, alpha);
+    this.renderWinch(alpha);
     this.renderSurvivors(dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
@@ -314,7 +325,7 @@ export class SceneView {
   }
 
   /** The winch man swinging on his cable, and the pickups (on the ground, floating or hooked). */
-  private renderWinch(x: number, y: number, z: number, alpha: number): void {
+  private renderWinch(alpha: number): void {
     const w = this.game.winch;
     const out = w.length > 0 || w.lowering;
     const man = this.winchMan;
@@ -325,7 +336,8 @@ export class SceneView {
     const gz = w.pz + (w.z - w.pz) * alpha;
     this.man.set(gx, gy, gz);
     if (out) {
-      const hook = new THREE.Vector3(x, y - WINCH.hookBelow, z);
+      this.copter.root.updateMatrixWorld(true);
+      const hook = this.copter.body.localToWorld(this.copter.hoistTip.clone());
       const dir = hook.clone().sub(new THREE.Vector3(gx, gy, gz));
       const len = dir.length();
       // He hangs from the cable: body along it, upright when standing.
@@ -376,13 +388,25 @@ export class SceneView {
         const c = g.copter;
         v.root.rotation.set(0, Math.atan2(c.x - s.x, c.z - s.z), 0);
         const wave = Math.sin(t * 8 + i);
-        v.arms[0].rotation.z = 0.5 + wave * 0.4;
-        v.arms[1].rotation.z = -0.5 - wave * 0.4;
+        v.arms[0].rotation.set(0, 0, -(2.5 + wave * 0.35));
+        v.arms[1].rotation.set(0, 0, 2.5 - wave * 0.35);
+        v.elbows[0].rotation.z = -0.3 - wave * 0.3;
+        v.elbows[1].rotation.z = 0.3 - wave * 0.3;
+        for (const l of v.legs) l.rotation.x = 0;
+        for (const k of v.knees) k.rotation.x = 0;
+        v.root.position.y += Math.max(0, Math.sin(t * 8 + i)) * 0.6;
       } else if (s.state === 'cable') {
         v.root.position.set(this.man.x, this.man.y - WINCH.feet - 15, this.man.z);
         v.root.rotation.set(0, t * 0.6, Math.sin(t * 2) * 0.1);
-        v.arms[0].rotation.z = 0.15;
-        v.arms[1].rotation.z = -0.15;
+        v.arms[0].rotation.set(0, 0, -(Math.PI - 0.2));
+        v.arms[1].rotation.set(0, 0, Math.PI - 0.2);
+        v.elbows[0].rotation.z = 0;
+        v.elbows[1].rotation.z = 0;
+        const kick = Math.sin(t * 5 + i) * 0.4;
+        v.legs[0].rotation.x = kick;
+        v.legs[1].rotation.x = -kick;
+        v.knees[0].rotation.x = 0.3;
+        v.knees[1].rotation.x = 0.3;
       } else if (s.state === 'home') {
         // Survivor.ls #GOTOHQ: walk off the pad towards Rescue Control and fade.
         if (v.homeTime < 0) v.homeTime = 0;
@@ -395,8 +419,15 @@ export class SceneView {
         const z = s.z + (tz - s.z) * k;
         v.root.position.set(x, g.island.surfaceAt(x, z).height + Math.abs(Math.sin(t * 10)) * 1.2, z);
         v.root.rotation.set(0, Math.atan2(tx - s.x, tz - s.z), 0);
-        v.arms[0].rotation.set(Math.sin(t * 10) * 0.5, 0, Math.PI - 0.15);
-        v.arms[1].rotation.set(-Math.sin(t * 10) * 0.5, 0, -(Math.PI - 0.15));
+        const step = Math.sin(t * 10);
+        v.arms[0].rotation.set(step * 0.6, 0, -0.12);
+        v.arms[1].rotation.set(-step * 0.6, 0, 0.12);
+        v.elbows[0].rotation.set(-0.3, 0, 0);
+        v.elbows[1].rotation.set(-0.3, 0, 0);
+        v.legs[0].rotation.x = -step * 0.6;
+        v.legs[1].rotation.x = step * 0.6;
+        v.knees[0].rotation.x = Math.max(0, step) * 0.6;
+        v.knees[1].rotation.x = Math.max(0, -step) * 0.6;
         v.root.visible = v.homeTime < 4;
       }
       if (s.state !== 'home') v.homeTime = -1;
