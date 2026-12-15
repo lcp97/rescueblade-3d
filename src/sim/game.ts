@@ -4,6 +4,21 @@ import { Island } from './island';
 import { LevelDef } from './level';
 import { applyPickup, createWinch, GullState, PickupState, stepWinch, SurvivorState, WinchEvent, WinchState } from './winch';
 
+/** 'mission' plays the level; 'free' is free flight: no goals, no fuel use, no time bonus. */
+export type GameMode = 'mission' | 'free';
+
+/** Figures shown on the end-of-mission summary. */
+export interface MissionStats {
+  /** Ticks from take-off to the end of the mission. */
+  ticks: number;
+  /** Damage taken in total, in percent (repairs do not take it back). */
+  damageTaken: number;
+  survivors: number;
+  gullsHit: number;
+  gullsCaught: number;
+  treasures: number;
+}
+
 export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
 export type FailReason = 'damage' | 'fuel' | 'water';
 
@@ -68,8 +83,11 @@ export class Game {
   endTicks = 0;
   bestScore: number;
   private warnDelay = 0;
+  /** Survivor.ls survivorOutDelay: one survivor leaves the copter every 16 ticks on the base pad. */
+  private unloadDelay = 0;
+  stats: MissionStats = { ticks: 0, damageTaken: 0, survivors: 0, gullsHit: 0, gullsCaught: 0, treasures: 0 };
 
-  constructor(readonly level: LevelDef, bestScore = 0) {
+  constructor(readonly level: LevelDef, bestScore = 0, readonly mode: GameMode = 'mission') {
     this.island = new Island(level);
     this.copter = createCopter(this.island);
     this.buoys = this.island.buoys.map((b, i) => ({
@@ -118,7 +136,10 @@ export class Game {
     if (this.mission === 'briefing') return events;
 
     const c = this.copter;
+    if (this.mode === 'free') c.fuel = 100;
+    const damageBefore = c.damage;
     const ev = stepCopter(c, input, this.island);
+    if (this.mode === 'free') c.fuel = 100;
     if (ev.splash) events.push({ type: 'splash' });
     if (ev.hit) events.push({ type: 'hit' });
     if (ev.refuel) events.push({ type: 'refuel' });
@@ -130,6 +151,10 @@ export class Game {
     this.collideGulls(events);
     this.stepWinch(input, events);
     this.landSurvivors(events);
+    if (this.mission === 'running') {
+      this.stats.ticks++;
+      if (c.damage > damageBefore) this.stats.damageTaken += c.damage - damageBefore;
+    }
 
     if (this.mission === 'running') {
       this.stepMission(events);
@@ -152,6 +177,10 @@ export class Game {
     const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind: this.wind };
     for (const e of stepWinch(this.winch, c, alive && !!input.winch, this.island, world)) {
       events.push(e);
+      if (e.type === 'deliver' && this.mission === 'running') {
+        if (e.kind === 'gull') this.stats.gullsCaught++;
+        if (e.kind === 'treasure') this.stats.treasures++;
+      }
       if (e.type === 'deliver') {
         const pts = applyPickup(e.kind, c);
         if (pts > 0 && this.mission === 'running') this.addPoints(pts, c.x, c.y, c.z, events);
@@ -187,6 +216,7 @@ export class Game {
       if (Math.hypot(g.x - c.x, g.z - c.z) >= GULL.hitRadius) return;
       if (g.y <= c.y - GULL.hitBelow || g.y >= c.y + GULL.hitAbove) return;
       g.state = 'dead';
+      if (this.mission === 'running') this.stats.gullsHit++;
       c.damage = Math.min(100, c.damage + GULL.damage);
       c.vx *= GULL.speedKept;
       c.vz *= GULL.speedKept;
@@ -194,26 +224,40 @@ export class Game {
     });
   }
 
-  /** Survivor.ls #GOTOHQ: survivors on board walk to Rescue Control once the copter lands at the base. */
+  /**
+   * Survivor.ls #GOTOHQ: on the base pad the survivors on board climb out one
+   * at a time, every 16 ticks, and walk to Rescue Control.
+   */
   private landSurvivors(events: GameEvent[]): void {
     const c = this.copter;
-    if (c.pad < 0 || !this.island.helipads[c.pad].isBase) return;
     const aboard = this.survivors.filter((s) => s.state === 'aboard');
-    if (aboard.length === 0) return;
-    const pad = this.island.helipads[c.pad];
-    for (const s of aboard) {
-      s.state = 'home';
-      s.x = pad.x;
-      s.y = pad.top;
-      s.z = pad.z;
-      if (this.mission === 'running') this.addPoints(SURVIVOR.homePoints, pad.x, pad.top + 20, pad.z, events);
+    if (c.pad < 0 || !this.island.helipads[c.pad].isBase || aboard.length === 0) {
+      this.unloadDelay = 0;
+      return;
     }
-    events.push({ type: 'survivorsHome', count: aboard.length, x: pad.x, z: pad.z });
+    if (++this.unloadDelay < SURVIVOR.unloadTicks) return;
+    this.unloadDelay = 0;
+    const pad = this.island.helipads[c.pad];
+    const s = aboard[0];
+    s.state = 'home';
+    s.x = pad.x;
+    s.y = pad.top;
+    s.z = pad.z;
+    if (this.mission === 'running') {
+      this.stats.survivors++;
+      this.addPoints(SURVIVOR.homePoints, pad.x, pad.top + 20, pad.z, events);
+    }
+    events.push({ type: 'survivorsHome', count: 1, x: pad.x, z: pad.z });
   }
 
   /** Mission.ls, level 1 branch, plus the common failure checks. */
   private stepMission(events: GameEvent[]): void {
     const c = this.copter;
+    if (this.mode === 'free') {
+      if (c.ditched) this.fail('water', events);
+      else if (c.damage >= 100) this.fail('damage', events);
+      return;
+    }
     if (this.timeBonus > 0) this.timeBonus--;
 
     const padTile = c.pad >= 0 ? this.island.helipads[c.pad].tile : -1;
@@ -387,6 +431,7 @@ export class Game {
 
   /** Target the compass should point at: nearest buoy or pad still needed. */
   nextTarget(): { x: number; z: number; kind: 'buoy' | 'pad' | 'base' } | null {
+    if (this.mode === 'free') return null;
     const c = this.copter;
     const options: { x: number; z: number; kind: 'buoy' | 'pad' | 'base' }[] = [];
     for (const b of this.buoys) if (!b.rung) options.push({ x: b.x, z: b.z, kind: 'buoy' });

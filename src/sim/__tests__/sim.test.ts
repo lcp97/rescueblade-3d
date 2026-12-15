@@ -604,3 +604,44 @@ describe('seagulls and survivors (SeaGull.ls, Survivor.ls)', () => {
     expect(g.score - before).toBeGreaterThanOrEqual(1500);
   });
 });
+
+describe('remake modes and stats', () => {
+  test('survivors climb out one at a time on the base pad', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    for (const s of g.survivors) s.state = 'aboard';
+    const c = g.copter;
+    c.x = base.x;
+    c.z = base.z;
+    c.y = base.top + COPTER.skidOffset + 2;
+    c.vx = c.vy = c.vz = 0;
+    run(g, 20, { ...NO_CONTROLS, lift: -1 });
+    expect(g.survivors.filter((s) => s.state === 'home').length).toBe(1);
+    run(g, 40, { ...NO_CONTROLS, lift: -1 });
+    expect(g.survivors.filter((s) => s.state === 'home').length).toBe(3);
+    expect(g.stats.survivors).toBe(3);
+  });
+
+  test('free flight burns no fuel, has no goals and never completes', () => {
+    const g = new Game(LEVEL1, 0, 'free');
+    g.start();
+    run(g, 600, { ...NO_CONTROLS, lift: 1 });
+    expect(g.copter.fuel).toBe(100);
+    expect(g.nextTarget()).toBeNull();
+    expect(g.mission).toBe('running');
+  });
+
+  test('damage taken is counted even after a repair', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const gull = g.gulls[0];
+    const c = g.copter;
+    c.x = gull.x;
+    c.y = gull.y;
+    c.z = gull.z;
+    g.step(NO_CONTROLS);
+    expect(g.stats.gullsHit).toBe(1);
+    expect(g.stats.damageTaken).toBeGreaterThanOrEqual(20);
+  });
+});

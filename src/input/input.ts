@@ -8,6 +8,12 @@ export interface Actions {
   pause: boolean;
   mute: boolean;
   help: boolean;
+  /** Menu navigation: arrows or d-pad, and gamepad A on the focused button. */
+  navPrev: boolean;
+  navNext: boolean;
+  confirm: boolean;
+  /** Escape or gamepad B in menus. */
+  back: boolean;
 }
 
 const DEADZONE = 0.18;
@@ -86,12 +92,17 @@ export class Input {
       return now && !was;
     };
     const a: Actions = {
-      start: p.has('Enter') || p.has('ArrowUp') || p.has('Space') || btn(0) || btn(9),
+      // Enter is left to the focused menu button.
+      start: p.has('ArrowUp') || p.has('Space') || btn(0) || btn(9),
       restart: p.has('KeyR') || btn(8),
       camera: p.has('KeyC') || btn(3),
       pause: p.has('Escape') || p.has('KeyP') || btn(9),
       mute: p.has('KeyM'),
       help: p.has('KeyH') || p.has('F1'),
+      navPrev: p.has('ArrowUp') || p.has('ArrowLeft') || btn(12) || btn(14),
+      navNext: p.has('ArrowDown') || p.has('ArrowRight') || btn(13) || btn(15),
+      confirm: btn(0),
+      back: p.has('Escape') || btn(1),
     };
     if (pad) this.padButtonsPrev = pad.buttons.map((b) => b.pressed);
     this.pressed.clear();

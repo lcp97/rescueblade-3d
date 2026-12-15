@@ -383,7 +383,7 @@ export class SceneView {
    */
   private renderBeacons(cx: number, cy: number, cz: number): void {
     const g = this.game;
-    const show = g.mission === 'running' || g.mission === 'briefing';
+    const show = g.mode === 'mission' && (g.mission === 'running' || g.mission === 'briefing');
     const place = (b: Beacon, active: boolean, x: number, y: number, z: number, height: number, phase: number) => {
       b.root.visible = show && active;
       if (!b.root.visible) return;

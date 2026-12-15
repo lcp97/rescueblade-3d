@@ -1,5 +1,6 @@
 import { MISSION } from '../sim/constants';
-import { Game } from '../sim/game';
+import { Game, MissionStats } from '../sim/game';
+import { formatTicks, LevelRecord, NewRecords } from './save';
 import { Island } from '../sim/island';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -60,19 +61,41 @@ export class Hud {
     this.displayScore = game.score;
   }
 
-  showBriefing(text: string, best: number): void {
+  private panel(cls: string, html: string): void {
     const panel = $('panel');
-    panel.className = 'panel briefing';
-    panel.innerHTML = `
-      <h1>RescueBlade <span>3D</span></h1>
-      <h2>Level 1</h2>
+    panel.className = `panel ${cls}`;
+    panel.innerHTML = html;
+    panel.hidden = false;
+    focusFirst(panel);
+  }
+
+  showMenu(records: Record<string, LevelRecord>): void {
+    this.panel('menu', menuHtml(records));
+  }
+
+  showControls(): void {
+    this.panel('controls-screen', `<h1>Controls</h1>${controlsHelp()}${buttons([['back', 'Back']])}`);
+  }
+
+  showBriefing(text: string, record: LevelRecord): void {
+    const free = this.game.mode === 'free';
+    this.panel(
+      'briefing',
+      free
+        ? `<h1>Free <span>flight</span></h1>
+      <p class="mission">Fly anywhere you like.</p>
+      <p class="hint">No goals, no clock and a tank that never runs dry. Crashes still count, so mind the landings.
+      The winch, the props and the survivors are all there to play with.</p>
+      <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
+      ${buttons([['takeoff', 'Take off'], ['menu', 'Back']])}`
+        : `<h2>Level 1</h2>
       <p class="mission">${text.replace(/\n/g, '<br>')}</p>
       <p class="hint">Rescue Control asks for <b>500 points</b>: each bell buoy and each helipad is worth 100.
       Ring every buoy and touch every pad, following the arrow and the light beams, then land back on the orange base pad.</p>
-      ${best > 0 ? `<p class="best">Best score: ${best}</p>` : ''}
+      ${record.score > 0 ? `<p class="best">Best score: ${record.score}${record.ticks ? ` · best time ${formatTicks(record.ticks)}` : ''}</p>` : ''}
       <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
-      ${controlsHelp()}`;
-    panel.hidden = false;
+      ${buttons([['takeoff', 'Take off'], ['menu', 'Back']])}`,
+    );
   }
 
   showComplete(bonus: number, newBest: boolean): void {
@@ -83,31 +106,49 @@ export class Hud {
     panel.hidden = false;
   }
 
-  showCompleteNext(score: number): void {
-    const panel = $('panel');
-    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">Score ${score}</p>
-      <p class="hint">More levels are on the way: this is the first playable build of the 3D remake.</p>
-      <p class="go">Press <kbd>Enter</kbd> to fly Level 1 again</p>`;
+  /** Mission debrief: what was done, against the level's records. */
+  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords): void {
+    const g = this.game;
+    const badge = (on: boolean) => (on ? ' <b class="new">NEW RECORD</b>' : '');
+    const rows: [string, string, string][] = [
+      ['Score', String(score) + badge(nr.score), old.score ? String(old.score) : '-'],
+      ['Time', formatTicks(stats.ticks) + badge(nr.ticks), old.ticks ? formatTicks(old.ticks) : '-'],
+      ['Damage taken', `${Math.round(stats.damageTaken)}%` + badge(nr.damage), old.damage >= 0 ? `${old.damage}%` : '-'],
+      ['Bell buoys', `${g.buoys.filter((b) => b.rung).length}/${g.buoys.length}`, ''],
+      ['Helipads', `${g.island.helipads.length}/${g.island.helipads.length}`, ''],
+      ['Survivors saved', `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)],
+      ['Treasure chests', String(stats.treasures), ''],
+      ['Seagulls caught / hit', `${stats.gullsCaught} / ${stats.gullsHit}`, ''],
+    ];
+    this.panel(
+      'complete debrief',
+      `<h1>MISSION COMPLETE</h1>
+      <table class="stats"><tr><th></th><th>This flight</th><th>Record</th></tr>
+      ${rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).join('')}</table>
+      <p class="hint">Levels 2 to 9 are on the way.</p>
+      ${buttons([['again', 'Fly again'], ['menu', 'Menu']])}`,
+    );
   }
 
   showFailed(reason: 'damage' | 'fuel' | 'water'): void {
     const text = { damage: 'EXTREME DAMAGE!', fuel: 'OUT OF FUEL!', water: 'DITCHED IN THE SEA!' }[reason];
-    const panel = $('panel');
-    panel.className = 'panel failed';
-    panel.innerHTML = `<h1>MISSION FAILED</h1><p class="mission">${text}</p>
-      <p class="go">Press <kbd>Enter</kbd> or <kbd>R</kbd> to try again</p>`;
-    panel.hidden = false;
+    this.panel(
+      'failed',
+      `<h1>MISSION FAILED</h1><p class="mission">${text}</p>
+      <p class="go">Press <kbd>Enter</kbd> or <kbd>R</kbd> to try again</p>
+      ${buttons([['again', 'Try again'], ['menu', 'Menu']])}`,
+    );
   }
 
   showPause(paused: boolean): void {
-    const panel = $('panel');
     if (!paused) {
-      panel.hidden = true;
+      $('panel').hidden = true;
       return;
     }
-    panel.className = 'panel pause';
-    panel.innerHTML = `<h1>PAUSED</h1><p class="go"><kbd>P</kbd> resume · <kbd>R</kbd> restart</p>${controlsHelp()}`;
-    panel.hidden = false;
+    this.panel(
+      'pause',
+      `<h1>PAUSED</h1>${buttons([['resume', 'Resume'], ['again', 'Restart'], ['menu', 'Menu']])}${controlsHelp()}`,
+    );
   }
 
   hidePanel(): void {
@@ -291,6 +332,46 @@ export class Hud {
     for (const f of this.floating) f.el.remove();
     this.floating.length = 0;
   }
+}
+
+function buttons(list: [string, string][]): string {
+  return `<div class="buttons">${list.map(([a, t]) => `<button data-action="${a}">${t}</button>`).join('')}</div>`;
+}
+
+function focusFirst(panel: HTMLElement): void {
+  panel.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true });
+}
+
+/** The nine RescueBlade levels, as in the original menu (ChooseLevelButtons.ls). */
+const LEVEL_NAMES = [
+  'Helipads and bell buoys',
+  'The cable guy',
+  'Fire fighting',
+  'Oil rig',
+  'Storm rescue',
+  'Fuel rods',
+  'Snow fields',
+  'Warheads',
+  'The volcano',
+];
+
+function menuHtml(records: Record<string, LevelRecord>): string {
+  let total = 0;
+  const rows = LEVEL_NAMES.map((name, i) => {
+    const id = `rb${i + 1}`;
+    const rec = records[id];
+    total += rec?.score ?? 0;
+    const ready = i === 0;
+    const score = String(rec?.score ?? 0).padStart(7, '0');
+    return `<button class="level" data-action="level:${id}" ${ready ? '' : 'disabled'}>
+      <span class="num">${i + 1}</span><span class="name">${name}</span>
+      <span class="score">${ready ? score : 'coming soon'}</span></button>`;
+  }).join('');
+  return `<h1>RescueBlade <span>3D</span></h1>
+    <div class="levels">${rows}</div>
+    <p class="total">TOTAL <b>${String(total).padStart(7, '0')}</b></p>
+    <p class="hint small">As in the original, levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 after 4 to 6.</p>
+    ${buttons([['free', 'Free flight'], ['controls', 'Controls']])}`;
 }
 
 function controlsHelp(): string {
