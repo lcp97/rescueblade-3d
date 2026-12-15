@@ -1,5 +1,6 @@
 import { Controls } from '../sim/copter';
 import { BindAction, DEFAULT_BINDINGS } from '../ui/settings';
+import { TouchControls } from './touch';
 
 /** One-shot actions, consumed once per frame. */
 export interface Actions {
@@ -37,6 +38,7 @@ export class Input {
   private pressed = new Set<string>();
   private padButtonsPrev: boolean[] = [];
   gamepadConnected = false;
+  readonly touch = new TouchControls();
   bindings: Record<BindAction, string[]> = DEFAULT_BINDINGS;
   invertClimb = false;
   stickSensitivity = 1;
@@ -103,6 +105,14 @@ export class Input {
       brake ||= !!pad.buttons[1]?.pressed;
       winch ||= !!pad.buttons[2]?.pressed;
     }
+    if (this.touch.enabled) {
+      pitch += this.touch.pitch;
+      roll += this.touch.roll;
+      yaw += this.touch.yaw;
+      lift += this.touch.lift;
+      brake ||= this.touch.brake;
+      winch ||= this.touch.winch;
+    }
     const c = (v: number) => Math.max(-1, Math.min(1, v));
     return { pitch: c(pitch), roll: c(roll), yaw: c(yaw), lift: c(lift), brake, winch };
   }
@@ -128,6 +138,9 @@ export class Input {
       confirm: btn(0),
       back: p.has('Escape') || btn(1),
     };
+    const taps = this.touch.enabled ? this.touch.consumeTaps() : null;
+    if (taps?.has('camera')) a.camera = true;
+    if (taps?.has('pause')) a.pause = true;
     if (pad) this.padButtonsPrev = pad.buttons.map((b) => b.pressed);
     this.pressed.clear();
     return a;

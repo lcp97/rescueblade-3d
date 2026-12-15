@@ -31,7 +31,7 @@ function applySettings(): void {
   input.stickSensitivity = settings.stickSensitivity;
   sound.setVolume(settings.volume);
   sound.engineVolume = settings.engineVolume;
-  hints.enabled = settings.hints;
+  hints.enabled = settings.hints && !input.touch.enabled;
   game.windScale = settings.wind;
   view.setQuality(settings.quality);
   setHelpBindings(settings.bindings);
@@ -315,6 +315,7 @@ function frame(now: number): void {
 
   document.getElementById('hud')!.classList.toggle('menu', screen !== 'level');
   const panelOpen = !document.getElementById('panel')!.hidden;
+  document.body.classList.toggle('panel-open', panelOpen);
   if (panelOpen && (a.navPrev || a.navNext) && !(game.mission === 'briefing' && screen === 'level' && a.start)) {
     moveFocus(a.navNext ? 1 : -1);
   }

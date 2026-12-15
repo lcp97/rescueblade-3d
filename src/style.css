@@ -120,3 +120,36 @@ table.controls td:nth-child(odd) { text-align: right; white-space: nowrap; }
 .panel label.opt input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--yellow); justify-self: start; }
 .panel label.opt select { font-family: var(--font); font-size: 15px; padding: 3px 6px; border-radius: 8px; }
 .panel label.opt output { font-size: 13px; opacity: 0.8; text-align: right; }
+#touch { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#touch .stick {
+  position: absolute; bottom: calc(24px + env(safe-area-inset-bottom)); width: 150px; height: 150px; border-radius: 50%;
+  background: rgba(29, 26, 43, 0.35); border: 3px solid rgba(255, 255, 255, 0.5); pointer-events: auto; touch-action: none;
+}
+#touch .stick.left { left: calc(24px + env(safe-area-inset-left)); }
+#touch .stick.right { right: calc(24px + env(safe-area-inset-right)); }
+#touch .stick span { position: absolute; bottom: -20px; left: 0; right: 0; text-align: center; font-size: 10px; font-weight: bold; letter-spacing: 0.1em; opacity: 0.7; }
+#touch .knob { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px; border-radius: 50%; background: rgba(255, 255, 255, 0.85); border: 3px solid var(--ink); }
+#touch .tbtns { position: absolute; bottom: calc(60px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; gap: 14px; }
+#touch .tbtns.top { left: calc(30px + env(safe-area-inset-left)); bottom: calc(200px + env(safe-area-inset-bottom)); transform: none; }
+#touch button {
+  pointer-events: auto; touch-action: none; font-family: var(--font); font-weight: bold; font-size: 14px; color: var(--ink);
+  background: var(--yellow); border: 3px solid var(--ink); border-radius: 50%; width: 72px; height: 72px; box-shadow: 0 3px 0 var(--ink);
+}
+#touch .tbtns.top button { width: 48px; height: 48px; font-size: 12px; background: #fff; }
+#touch button.on { background: var(--orange); color: #fff; }
+body.touch #minimap { bottom: auto; top: 150px; width: 110px; height: 110px; }
+body.touch #hint { bottom: 200px; }
+body.touch .objectives { display: none; }
+body.panel-open #touch { display: none; }
+body.touch .controls, body.touch .panel .go { display: none; }
+@media (max-height: 500px) {
+  body.touch .top-left { transform: scale(0.75); transform-origin: top left; }
+  body.touch .top-right { transform: scale(0.75); transform-origin: top right; }
+  body.touch #compass { transform: translateX(-50%) scale(0.8); transform-origin: top center; }
+  body.touch #minimap { display: none; }
+  #touch .stick { width: 124px; height: 124px; }
+  #touch .tbtns { bottom: calc(30px + env(safe-area-inset-bottom)); }
+  #touch .tbtns.top { bottom: calc(170px + env(safe-area-inset-bottom)); }
+  #touch button { width: 62px; height: 62px; font-size: 12px; }
+  body.touch #hint { bottom: 110px; }
+}
