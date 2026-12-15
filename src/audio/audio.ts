@@ -80,6 +80,7 @@ export class Sound {
   private engine: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private loading: Promise<void> | null = null;
   muted = false;
+  private paused = false;
 
   constructor(private readonly baseUrl: string) {}
 
@@ -92,7 +93,15 @@ export class Sound {
       this.master.connect(this.ctx.destination);
       this.loading = this.load();
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.ctx.state === 'suspended' && !this.paused) void this.ctx.resume();
+  }
+
+  /** Freezes every sound while the game is paused, as the original did (sound(n).pause()). */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!this.ctx) return;
+    if (paused) void this.ctx.suspend();
+    else void this.ctx.resume();
   }
 
   private async load(): Promise<void> {

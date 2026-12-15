@@ -6,6 +6,42 @@ import type { Person } from './people';
 import { TICK_RATE, WINCH } from '../sim/constants';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 
+/** Light beam and floating marker over a goal still to reach. */
+interface Beacon {
+  root: THREE.Group;
+  beam: THREE.Mesh;
+  marker: THREE.Mesh;
+}
+
+const BEACON_YELLOW = 0xffd23f;
+const BEACON_BASE = 0xf0642d;
+const BEAM_HEIGHT = 700;
+
+function buildBeacon(color: number): Beacon {
+  const root = new THREE.Group();
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(7, 16, BEAM_HEIGHT, 16, 1, true).translate(0, BEAM_HEIGHT / 2, 0),
+    new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    }),
+  );
+  beam.renderOrder = 2;
+  // A chevron pointing down, floating above the goal.
+  const marker = new THREE.Mesh(
+    new THREE.ConeGeometry(9, 16, 4).rotateX(Math.PI),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, fog: false }),
+  );
+  root.add(beam, marker);
+  root.visible = false;
+  return { root, beam, marker };
+}
+
 export type CameraMode = 'chase' | 'high' | 'side';
 const CAMERA_MODES: CameraMode[] = ['chase', 'high', 'side'];
 
@@ -83,6 +119,8 @@ export class SceneView {
   private susp = 0;
   private suspVel = 0;
   private lastTick = -1;
+  private buoyBeacons: Beacon[] = [];
+  private padBeacons: Beacon[] = [];
 
   constructor(canvas: HTMLCanvasElement, private game: Game) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -159,6 +197,18 @@ export class SceneView {
       m.visible = false;
       this.scene.add(m);
       this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
+    }
+
+    // Goal beacons: visible from far away, so the next goal is easy to spot.
+    for (let i = 0; i < game.buoys.length; i++) {
+      const b = buildBeacon(BEACON_YELLOW);
+      this.scene.add(b.root);
+      this.buoyBeacons.push(b);
+    }
+    for (const p of game.island.helipads) {
+      const b = buildBeacon(p.isBase ? BEACON_BASE : BEACON_YELLOW);
+      this.scene.add(b.root);
+      this.padBeacons.push(b);
     }
 
     const smokeMat = new THREE.MeshLambertMaterial({ color: 0x55535a, transparent: true, opacity: 0.6, flatShading: true });
@@ -298,7 +348,7 @@ export class SceneView {
     // Helipad lights: blinking yellow while still to visit, green once visited.
     g.island.helipads.forEach((p, i) => {
       const todo = g.padsToVisit.includes(p.tile);
-      const active = p.isBase ? todo && g.padsToVisit.length === 1 : todo;
+      const active = p.isBase ? todo && g.baseReady() : todo;
       this.world.pads[i].lights.forEach((l, k) => {
         const on = active ? Math.floor(this.time * 6) % 8 === k : true;
         const color = !todo ? 0x5ee27a : on ? 0xffe066 : p.isBase ? 0xf0642d : 0x8a7d3a;
@@ -306,6 +356,7 @@ export class SceneView {
       });
     });
 
+    this.renderBeacons(x, y, z);
     this.renderWinch(alpha);
     this.renderSurvivors(dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
@@ -325,6 +376,34 @@ export class SceneView {
   }
 
   /** The winch man swinging on his cable, and the pickups (on the ground, floating or hooked). */
+  /**
+   * Beams over the buoys and pads still to do; the base only once it is the
+   * last goal. They fade out as the copter gets close, so they never hide
+   * the pad or the buoy during the approach.
+   */
+  private renderBeacons(cx: number, cy: number, cz: number): void {
+    const g = this.game;
+    const show = g.mission === 'running' || g.mission === 'briefing';
+    const place = (b: Beacon, active: boolean, x: number, y: number, z: number, height: number, phase: number) => {
+      b.root.visible = show && active;
+      if (!b.root.visible) return;
+      b.root.position.set(x, y, z);
+      const d = Math.hypot(x - cx, z - cz, (y - cy) * 0.5);
+      const near = THREE.MathUtils.smoothstep(d, 60, 260);
+      const pulse = 0.75 + 0.25 * Math.sin(this.time * 3 + phase);
+      (b.beam.material as THREE.MeshBasicMaterial).opacity = 0.3 * near * pulse;
+      b.beam.visible = near > 0.01;
+      b.marker.position.y = height + 8 * Math.sin(this.time * 2.5 + phase);
+      b.marker.rotation.y = this.time * 1.5;
+      (b.marker.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.6 * near;
+    };
+    g.buoys.forEach((b, i) => place(this.buoyBeacons[i], !b.rung, b.x, g.buoyY(b), b.z, 75, i));
+    g.island.helipads.forEach((p, i) => {
+      const todo = g.padsToVisit.includes(p.tile);
+      place(this.padBeacons[i], p.isBase ? todo && g.baseReady() : todo, p.x, p.top, p.z, 70, i + 3);
+    });
+  }
+
   private renderWinch(alpha: number): void {
     const w = this.game.winch;
     const out = w.length > 0 || w.lowering;

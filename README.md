@@ -10,7 +10,7 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 
 - The original 34-tile level strip is wrapped into an island: every tile becomes a stretch of coastline, sea tiles become bays, and the base helipad sits on the strip's middle tile as in the original.
-- Mission as in `Mission.ls`: touch down on every helipad and ring each bell buoy, 500 points needed, time bonus from 2200, fail on 100% damage or empty fuel tank.
+- Mission as in `Mission.ls`: touch down on every helipad and ring each bell buoy (all three buoys are required, since chests, gulls and survivors also give points here), 500 points needed, time bonus from 2200, fail on 100% damage or empty fuel tank.
 - Flight at a fixed 30 ticks per second with the per-tick coefficients of `Copter.ls` (tilt 1.2° per tick up to 30°, damping 0.95, fuel use, hard landings, sea and shore damage, refuelling on helipads), extended from one horizontal axis to two.
 - Bell buoys rock under the rotor wash and ring past 20°, as in `Bell Buoy.ls`.
 - Detailed cartoon models built in code: a rescue helicopter with a lofted fuselage, painted livery, windscreen and cabin windows, sliding door, engine deck, tapered rotor blades, hoist, searchlight and blinking navigation lights; jointed people (winch man in a suit with helmet and harness, survivors with faces and hands); Rescue Control with windows, entrance, roof railing and solar panels; a lighthouse with a keeper's cottage; feathery palms, lumpy trees and flowering bushes; boats with cabins, rails and outboards; seagulls, chests, fuel cans and toolboxes with small details.
@@ -22,6 +22,7 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Rotor wash: spray off the water, sand blown off the beach, palms, trees, bushes, grass and umbrellas bending away from the rotor and swaying in the wind.
 - Landing aids: the skids' suspension compresses on touchdown, and a descent meter turns yellow near the hard-landing limit and red past it ("TOO FAST").
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
+- Light beams and floating markers over the buoys and pads still to do (the base once it is the last goal), fading out as you get close.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
 
@@ -36,7 +37,9 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 | B | brake |
 | F | winch: tap to lower the cable, tap again to wind it in |
 | C | change camera (chase, high, classic side view) |
-| P or Esc | pause (R to restart from the pause menu) |
+| P or Esc | pause (R to restart from the pause menu); the game also pauses, sounds included, when the window loses focus |
+| H or F1 | show the controls (pauses) |
+| R twice | restart the level during a flight; R or Enter retries at once after a failure |
 | M | sound on / off |
 
 Gamepad (standard mapping): left stick flies, right stick turns and climbs, triggers climb and descend, B brakes, X works the winch, A starts.
