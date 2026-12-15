@@ -8,17 +8,40 @@ import { LEVEL1 } from './sim/level';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
 import { levelRecord, loadRecords, saveCompleted } from './ui/save';
+import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
+import { setHelpBindings } from './ui/hud';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
 
 /** What is on screen besides the flight: the main menu, the controls page, or a level. */
-type Screen = 'menu' | 'controls' | 'level';
+type Screen = 'menu' | 'controls' | 'options' | 'level';
 let screen: Screen = 'menu';
 let mode: GameMode = 'mission';
 let game = new Game(LEVEL1, levelRecord(LEVEL1.id).score, mode);
 const hints = new Hints();
+const settings = loadSettings();
+/** Where Back goes from the controls page: the menu, the options or the pause panel. */
+let controlsFrom: Screen | 'pause' = 'menu';
+
+function applySettings(): void {
+  input.bindings = settings.bindings;
+  input.invertClimb = settings.invertClimb;
+  input.stickSensitivity = settings.stickSensitivity;
+  sound.setVolume(settings.volume);
+  sound.engineVolume = settings.engineVolume;
+  hints.enabled = settings.hints;
+  game.windScale = settings.wind;
+  view.setQuality(settings.quality);
+  setHelpBindings(settings.bindings);
+  resize();
+}
+
+function changed(): void {
+  saveSettings(settings);
+  applySettings();
+}
 const view = new SceneView(canvas, game);
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
@@ -68,9 +91,44 @@ function onAction(action: string): void {
   if (action.startsWith('level:')) openLevel('mission');
   else if (action === 'free') openLevel('free');
   else if (action === 'controls') {
+    controlsFrom = screen === 'level' ? 'pause' : screen;
     screen = 'controls';
-    hud.showControls();
-  } else if (action === 'back') showMenu();
+    hud.showControls(settings.bindings);
+  } else if (action === 'options') {
+    screen = 'options';
+    hud.showOptions(settings);
+  } else if (action === 'back') back();
+  else if (action.startsWith('bind:')) {
+    const [a, i] = action.slice(5).split(':') as [BindAction, string];
+    hud.showControls(settings.bindings, `${a}:${i}`);
+    input.capture = (code) => {
+      const list = [...settings.bindings[a]];
+      if (code === 'Escape') list.splice(Number(i), 1);
+      else {
+        // A key does one thing: take it away from any other action.
+        for (const k of Object.keys(settings.bindings) as BindAction[]) {
+          settings.bindings[k] = settings.bindings[k].filter((c) => c !== code);
+        }
+        const own = settings.bindings[a].filter((c) => c !== code);
+        list.length = 0;
+        list.push(...own);
+        list[Math.min(Number(i), list.length)] = code;
+      }
+      settings.bindings[a] = list.slice(0, 2);
+      changed();
+      hud.showControls(settings.bindings);
+    };
+  } else if (action === 'resetkeys') {
+    settings.bindings = structuredClone(DEFAULT_BINDINGS);
+    changed();
+    hud.showControls(settings.bindings);
+  } else if (action === 'resethints') {
+    hints.reset();
+    settings.hints = true;
+    changed();
+    hud.showOptions(settings);
+    hud.toast('Tips will show again');
+  }
   else if (action === 'menu') {
     setPaused(false);
     showMenu();
@@ -78,6 +136,33 @@ function onAction(action: string): void {
   else if (action === 'resume') setPaused(false);
   else if (action === 'again') restart();
 }
+
+function back(): void {
+  if (screen === 'controls' && controlsFrom === 'options') {
+    screen = 'options';
+    hud.showOptions(settings);
+  } else if (screen === 'controls' && controlsFrom === 'pause') {
+    screen = 'level';
+    hud.showPause(true);
+  } else showMenu();
+}
+
+// Options: sliders, check boxes and the quality list apply at once.
+document.getElementById('panel')!.addEventListener('input', (e) => {
+  const el = e.target as HTMLInputElement | HTMLSelectElement;
+  const key = el.dataset.setting as keyof Settings | undefined;
+  if (!key) return;
+  const rec = settings as unknown as Record<string, unknown>;
+  if (el instanceof HTMLInputElement && el.type === 'checkbox') rec[key] = el.checked;
+  else if (el instanceof HTMLInputElement) rec[key] = Number(el.value);
+  else rec[key] = el.value;
+  changed();
+  const out = el.parentElement?.querySelector('output');
+  if (out && el instanceof HTMLInputElement && el.type === 'range') {
+    const v = Number(el.value);
+    out.textContent = key === 'wind' && v === 0 ? 'calm (original)' : `${Math.round(v * 100)}%`;
+  }
+});
 
 document.getElementById('panel')!.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
@@ -123,6 +208,7 @@ function newGame(m: GameMode): void {
   view.setGame(game);
   hud = new Hud(game);
   document.getElementById('hud')!.classList.toggle('free', m === 'free');
+  game.windScale = settings.wind;
   prev = cur = snapshot(game);
   paused = false;
   completeShownNext = false;
@@ -236,8 +322,8 @@ function frame(now: number): void {
 
   if (screen === 'menu') {
     // Main menu over the idle copter.
-  } else if (screen === 'controls') {
-    if (a.back) showMenu();
+  } else if (screen === 'controls' || screen === 'options') {
+    if (a.back && !input.capture) back();
   } else if (game.mission === 'briefing') {
     if (a.start && !a.confirm) handle(game.start());
     else if (a.back) showMenu();
@@ -285,6 +371,7 @@ function frame(now: number): void {
 
 document.addEventListener('pointerdown', () => sound.unlock());
 document.getElementById('loading')?.remove();
+applySettings();
 showMenu();
 requestAnimationFrame(frame);
 

@@ -1,0 +1,103 @@
+/** Remappable keyboard actions, with up to two keys each. */
+export type BindAction =
+  | 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight'
+  | 'climb' | 'descend' | 'brake' | 'winch' | 'camera' | 'pause' | 'restart' | 'mute' | 'help';
+
+export const BIND_LABELS: Record<BindAction, string> = {
+  forward: 'Fly forward',
+  back: 'Fly back',
+  left: 'Slide left',
+  right: 'Slide right',
+  turnLeft: 'Turn left',
+  turnRight: 'Turn right',
+  climb: 'Climb',
+  descend: 'Descend',
+  brake: 'Brake',
+  winch: 'Winch (tap)',
+  camera: 'Change camera',
+  pause: 'Pause',
+  restart: 'Restart (press twice in flight)',
+  mute: 'Sound on / off',
+  help: 'Show controls',
+};
+
+export const DEFAULT_BINDINGS: Record<BindAction, string[]> = {
+  forward: ['KeyW'],
+  back: ['KeyS'],
+  left: ['KeyA'],
+  right: ['KeyD'],
+  turnLeft: ['ArrowLeft', 'KeyQ'],
+  turnRight: ['ArrowRight', 'KeyE'],
+  climb: ['ArrowUp', 'Space'],
+  descend: ['ArrowDown', 'ShiftLeft'],
+  brake: ['KeyB'],
+  winch: ['KeyF'],
+  camera: ['KeyC'],
+  pause: ['KeyP', 'Escape'],
+  restart: ['KeyR'],
+  mute: ['KeyM'],
+  help: ['KeyH', 'F1'],
+};
+
+export type Quality = 'low' | 'medium' | 'high';
+
+export interface Settings {
+  /** 0 to 1. */
+  volume: number;
+  engineVolume: number;
+  /** Multiplies the wind: 0 is the calm of the original, 1 the default, 2 a gale. */
+  wind: number;
+  /** Gamepad: push the right stick up to descend, like a plane. */
+  invertClimb: boolean;
+  /** Gamepad stick response: 0.5 gentle to 1.5 sharp. */
+  stickSensitivity: number;
+  quality: Quality;
+  hints: boolean;
+  bindings: Record<BindAction, string[]>;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  volume: 0.8,
+  engineVolume: 1,
+  wind: 1,
+  invertClimb: false,
+  stickSensitivity: 1,
+  quality: 'high',
+  hints: true,
+  bindings: DEFAULT_BINDINGS,
+};
+
+const KEY = 'rb3d_settings';
+
+export function loadSettings(): Settings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return structuredClone(DEFAULT_SETTINGS);
+    const s = JSON.parse(raw) as Partial<Settings>;
+    return { ...structuredClone(DEFAULT_SETTINGS), ...s, bindings: { ...DEFAULT_BINDINGS, ...s.bindings } };
+  } catch {
+    return structuredClone(DEFAULT_SETTINGS);
+  }
+}
+
+export function saveSettings(s: Settings): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(s));
+  } catch {
+    /* private mode */
+  }
+}
+
+/** Short label for a KeyboardEvent.code. */
+export function keyLabel(code: string): string {
+  const named: Record<string, string> = {
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'R-Shift',
+    ControlLeft: 'Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'Alt', AltRight: 'R-Alt', Escape: 'Esc', Enter: 'Enter', Tab: 'Tab',
+    Backspace: '⌫', MetaLeft: 'Cmd', MetaRight: 'R-Cmd',
+  };
+  if (named[code]) return named[code];
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return `Num ${code.slice(6)}`;
+  return code;
+}

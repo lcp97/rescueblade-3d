@@ -80,6 +80,8 @@ export class Sound {
   private engine: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private loading: Promise<void> | null = null;
   muted = false;
+  private volume = 0.8;
+  engineVolume = 1;
   private paused = false;
 
   constructor(private readonly baseUrl: string) {}
@@ -89,7 +91,7 @@ export class Sound {
     if (!this.ctx) {
       this.ctx = new AudioContext();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.8;
+      this.master.gain.value = this.muted ? 0 : this.volume;
       this.master.connect(this.ctx.destination);
       this.loading = this.load();
     }
@@ -125,8 +127,13 @@ export class Sound {
 
   toggleMute(): boolean {
     this.muted = !this.muted;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.8;
+    if (this.master) this.master.gain.value = this.muted ? 0 : this.volume;
     return this.muted;
+  }
+
+  setVolume(v: number): void {
+    this.volume = v;
+    if (this.master && !this.muted) this.master.gain.value = v;
   }
 
   isBusy(channel: number): boolean {
@@ -196,7 +203,7 @@ export class Sound {
       this.engine.gain.gain.setTargetAtTime(0, t, 0.3);
       return;
     }
-    this.engine.gain.gain.setTargetAtTime(0.35 + load * 0.2, t, 0.1);
+    this.engine.gain.gain.setTargetAtTime((0.35 + load * 0.2) * this.engineVolume, t, 0.1);
     this.engine.src.playbackRate.setTargetAtTime(0.9 + load * 0.25, t, 0.1);
   }
 

@@ -258,6 +258,19 @@ export class SceneView {
     this.resetGulls();
   }
 
+  /** Low: no shadows, 3/4 resolution. Medium: smaller shadow map, 1x. High: full. */
+  setQuality(q: 'low' | 'medium' | 'high'): void {
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(q === 'low' ? 0.75 : q === 'medium' ? 1 : Math.min(dpr, 2));
+    this.sun.castShadow = q !== 'low';
+    const size = q === 'high' ? 4096 : 2048;
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+  }
+
   resize(w: number, h: number): void {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;

@@ -1,6 +1,13 @@
 import { MISSION } from '../sim/constants';
 import { Game, MissionStats } from '../sim/game';
 import { formatTicks, LevelRecord, NewRecords } from './save';
+import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
+
+let bindings: Record<BindAction, string[]> | null = null;
+/** Lets the help tables show the player's own keys. */
+export function setHelpBindings(b: Record<BindAction, string[]>): void {
+  bindings = b;
+}
 import { Island } from '../sim/island';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -73,8 +80,52 @@ export class Hud {
     this.panel('menu', menuHtml(records));
   }
 
-  showControls(): void {
-    this.panel('controls-screen', `<h1>Controls</h1>${controlsHelp()}${buttons([['back', 'Back']])}`);
+  /** Key remapping: click a key, then press the new one. `waiting` is the slot being changed. */
+  showControls(b: Record<BindAction, string[]>, waiting: string | null = null): void {
+    const rows = (Object.keys(BIND_LABELS) as BindAction[])
+      .map((a) => {
+        const slot = (i: number) => {
+          const id = `${a}:${i}`;
+          const label = waiting === id ? 'press a key…' : b[a][i] ? keyLabel(b[a][i]) : '+';
+          return `<button class="key${waiting === id ? ' waiting' : ''}" data-action="bind:${id}">${label}</button>`;
+        };
+        return `<tr><td>${BIND_LABELS[a]}</td><td>${slot(0)}${slot(1)}</td></tr>`;
+      })
+      .join('');
+    this.panel(
+      'controls-screen',
+      `<h1>Controls</h1>
+      <p class="hint small">Click a key and press the new one. Esc while waiting clears that slot.</p>
+      <table class="bind">${rows}</table>
+      ${GAMEPAD_HELP}
+      ${buttons([['resetkeys', 'Default keys'], ['back', 'Back']])}`,
+    );
+    if (waiting) document.querySelector<HTMLButtonElement>('button.key.waiting')?.focus();
+  }
+
+  showOptions(s: Settings): void {
+    const range = (id: keyof Settings, label: string, min: number, max: number, step: number, fmt: (v: number) => string) =>
+      `<label class="opt"><span>${label}</span><input type="range" data-setting="${id}" min="${min}" max="${max}" step="${step}" value="${s[id]}">
+      <output>${fmt(s[id] as number)}</output></label>`;
+    const check = (id: keyof Settings, label: string) =>
+      `<label class="opt"><span>${label}</span><input type="checkbox" data-setting="${id}" ${s[id] ? 'checked' : ''}><output></output></label>`;
+    const pct = (v: number) => `${Math.round(v * 100)}%`;
+    this.panel(
+      'options',
+      `<h1>Options</h1>
+      <div class="opts">
+        ${range('volume', 'Volume', 0, 1, 0.05, pct)}
+        ${range('engineVolume', 'Engine', 0, 1.5, 0.05, pct)}
+        ${range('wind', 'Wind', 0, 2, 0.1, (v) => (v === 0 ? 'calm (original)' : pct(v)))}
+        ${range('stickSensitivity', 'Stick sensitivity', 0.5, 1.5, 0.1, pct)}
+        ${check('invertClimb', 'Invert climb on the right stick')}
+        <label class="opt"><span>Graphics</span><select data-setting="quality">
+          ${(['low', 'medium', 'high'] as const).map((q) => `<option value="${q}" ${s.quality === q ? 'selected' : ''}>${q}</option>`).join('')}
+        </select><output></output></label>
+        ${check('hints', 'First-flight tips')}
+      </div>
+      ${buttons([['resethints', 'Show tips again'], ['controls', 'Keys'], ['back', 'Back']])}`,
+    );
   }
 
   showBriefing(text: string, record: LevelRecord): void {
@@ -147,7 +198,7 @@ export class Hud {
     }
     this.panel(
       'pause',
-      `<h1>PAUSED</h1>${buttons([['resume', 'Resume'], ['again', 'Restart'], ['menu', 'Menu']])}${controlsHelp()}`,
+      `<h1>PAUSED</h1>${buttons([['resume', 'Resume'], ['again', 'Restart'], ['controls', 'Keys'], ['menu', 'Menu']])}${controlsHelp()}`,
     );
   }
 
@@ -371,17 +422,26 @@ function menuHtml(records: Record<string, LevelRecord>): string {
     <div class="levels">${rows}</div>
     <p class="total">TOTAL <b>${String(total).padStart(7, '0')}</b></p>
     <p class="hint small">As in the original, levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 after 4 to 6.</p>
-    ${buttons([['free', 'Free flight'], ['controls', 'Controls']])}`;
+    ${buttons([['free', 'Free flight'], ['options', 'Options'], ['controls', 'Controls']])}`;
+}
+
+const GAMEPAD_HELP = `<p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend,
+  A takes off, B brakes, X works the winch, Y changes camera, Start pauses, Select restarts.</p>`;
+
+function keys(a: BindAction, fallback: string[]): string {
+  const list = (bindings?.[a] ?? fallback).filter(Boolean);
+  return list.length ? list.map((c) => `<kbd>${keyLabel(c)}</kbd>`).join('') : '<kbd>-</kbd>';
 }
 
 function controlsHelp(): string {
+  const k = (a: BindAction) => keys(a, []);
   return `<table class="controls">
-    <tr><td><kbd>W</kbd><kbd>S</kbd></td><td>fly forward / back</td><td><kbd>↑</kbd><kbd>↓</kbd> or <kbd>Space</kbd><kbd>Shift</kbd></td><td>climb / descend</td></tr>
-    <tr><td><kbd>A</kbd><kbd>D</kbd></td><td>slide left / right</td><td><kbd>←</kbd><kbd>→</kbd> or <kbd>Q</kbd><kbd>E</kbd></td><td>turn</td></tr>
-    <tr><td><kbd>B</kbd></td><td>brake</td><td><kbd>C</kbd></td><td>change camera</td></tr>
-    <tr><td><kbd>F</kbd></td><td>winch: tap to lower / wind in</td><td><kbd>P</kbd></td><td>pause</td></tr>
-    <tr><td><kbd>M</kbd></td><td>sound on / off</td><td><kbd>H</kbd> or <kbd>F1</kbd></td><td>this help (pauses)</td></tr>
-    <tr><td><kbd>R</kbd> <kbd>R</kbd></td><td>restart (press twice)</td><td></td><td></td></tr>
+    <tr><td>${k('forward')}${k('back')}</td><td>fly forward / back</td><td>${k('climb')} ${k('descend')}</td><td>climb / descend</td></tr>
+    <tr><td>${k('left')}${k('right')}</td><td>slide left / right</td><td>${k('turnLeft')} ${k('turnRight')}</td><td>turn</td></tr>
+    <tr><td>${k('brake')}</td><td>brake</td><td>${k('camera')}</td><td>change camera</td></tr>
+    <tr><td>${k('winch')}</td><td>winch: tap to lower / wind in</td><td>${k('pause')}</td><td>pause</td></tr>
+    <tr><td>${k('mute')}</td><td>sound on / off</td><td>${k('help')}</td><td>this help (pauses)</td></tr>
+    <tr><td>${k('restart')}${k('restart')}</td><td>restart (press twice)</td><td></td><td></td></tr>
   </table>
-  <p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend, B brakes, X works the winch.</p>`;
+  ${GAMEPAD_HELP}`;
 }

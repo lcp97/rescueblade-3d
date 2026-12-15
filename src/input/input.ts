@@ -1,4 +1,5 @@
 import { Controls } from '../sim/copter';
+import { BindAction, DEFAULT_BINDINGS } from '../ui/settings';
 
 /** One-shot actions, consumed once per frame. */
 export interface Actions {
@@ -36,9 +37,22 @@ export class Input {
   private pressed = new Set<string>();
   private padButtonsPrev: boolean[] = [];
   gamepadConnected = false;
+  bindings: Record<BindAction, string[]> = DEFAULT_BINDINGS;
+  invertClimb = false;
+  stickSensitivity = 1;
+  /** While set, the next key press is handed to this callback instead of the game (key remapping). */
+  capture: ((code: string) => void) | null = null;
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
+      if (this.capture) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const cb = this.capture;
+        this.capture = null;
+        cb(e.code);
+        return;
+      }
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F1'].includes(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.keys.add(e.code);
@@ -49,8 +63,18 @@ export class Input {
     target.addEventListener('gamepaddisconnected', () => (this.gamepadConnected = false));
   }
 
-  private key(...codes: string[]): number {
-    return codes.some((c) => this.keys.has(c)) ? 1 : 0;
+  private held(a: BindAction): number {
+    return this.bindings[a].some((c) => this.keys.has(c)) ? 1 : 0;
+  }
+
+  private tapped(a: BindAction): boolean {
+    return this.bindings[a].some((c) => this.pressed.has(c));
+  }
+
+  /** Stick value after the dead zone, shaped by the sensitivity (a power curve). */
+  private stick(v: number): number {
+    const d = dz(v);
+    return Math.sign(d) * Math.min(1, Math.abs(d) ** (1 / this.stickSensitivity));
   }
 
   private gamepad(): Gamepad | null {
@@ -60,19 +84,19 @@ export class Input {
   }
 
   controls(): Controls {
-    let pitch = this.key('KeyW') - this.key('KeyS');
-    let roll = this.key('KeyD') - this.key('KeyA');
-    let yaw = this.key('ArrowRight', 'KeyE') - this.key('ArrowLeft', 'KeyQ');
-    let lift = this.key('ArrowUp', 'Space') - this.key('ArrowDown', 'ShiftLeft', 'ShiftRight');
-    let brake = this.keys.has('KeyB');
-    let winch = this.keys.has('KeyF');
+    let pitch = this.held('forward') - this.held('back');
+    let roll = this.held('right') - this.held('left');
+    let yaw = this.held('turnRight') - this.held('turnLeft');
+    let lift = this.held('climb') - this.held('descend');
+    let brake = !!this.held('brake');
+    let winch = !!this.held('winch');
     const pad = this.gamepad();
     if (pad) {
       const ax = pad.axes;
-      pitch += -dz(ax[1] ?? 0);
-      roll += dz(ax[0] ?? 0);
-      yaw += dz(ax[2] ?? 0);
-      lift += -dz(ax[3] ?? 0);
+      pitch += -this.stick(ax[1] ?? 0);
+      roll += this.stick(ax[0] ?? 0);
+      yaw += this.stick(ax[2] ?? 0);
+      lift += (this.invertClimb ? 1 : -1) * this.stick(ax[3] ?? 0);
       const rt = pad.buttons[7]?.value ?? 0;
       const lt = pad.buttons[6]?.value ?? 0;
       lift += rt - lt;
@@ -93,12 +117,12 @@ export class Input {
     };
     const a: Actions = {
       // Enter is left to the focused menu button.
-      start: p.has('ArrowUp') || p.has('Space') || btn(0) || btn(9),
-      restart: p.has('KeyR') || btn(8),
-      camera: p.has('KeyC') || btn(3),
-      pause: p.has('Escape') || p.has('KeyP') || btn(9),
-      mute: p.has('KeyM'),
-      help: p.has('KeyH') || p.has('F1'),
+      start: this.tapped('climb') || p.has('ArrowUp') || p.has('Space') || btn(0) || btn(9),
+      restart: this.tapped('restart') || btn(8),
+      camera: this.tapped('camera') || btn(3),
+      pause: this.tapped('pause') || btn(9),
+      mute: this.tapped('mute'),
+      help: this.tapped('help'),
       navPrev: p.has('ArrowUp') || p.has('ArrowLeft') || btn(12) || btn(14),
       navNext: p.has('ArrowDown') || p.has('ArrowRight') || btn(13) || btn(15),
       confirm: btn(0),
