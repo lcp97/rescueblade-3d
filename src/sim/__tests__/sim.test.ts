@@ -239,6 +239,26 @@ describe('mission 1', () => {
     expect(g.score).toBe(500 + (done as { bonus: number }).bonus);
   });
 
+  test('points from chests do not replace the bell buoys', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    g.score = 2468; // two treasure chests
+    const land = (pad: { x: number; z: number; top: number }) => {
+      flyTo(g, pad.x, pad.z, pad.top + 60);
+      for (let i = 0; i < 300 && g.copter.contact !== 'pad'; i++) {
+        g.step(autopilot(g, pad.x, pad.z, pad.top + COPTER.skidOffset - 4));
+      }
+      run(g, 30, NO_CONTROLS);
+    };
+    const [padA, base, padB] = g.island.helipads;
+    land(padA);
+    land(padB);
+    land(base);
+    expect(g.mission).toBe('running');
+    expect(g.padsToVisit).toEqual([g.baseTile]);
+    expect(g.nextTarget()?.kind).toBe('buoy');
+  });
+
   test('running out of fuel fails the mission', () => {
     const g = new Game(LEVEL1);
     g.start();

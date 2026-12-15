@@ -226,14 +226,17 @@ export class Game {
           this.addPoints(MISSION.helipadPoints, c.x, c.y, c.z, events);
           events.push({ type: 'padVisited', pad: c.pad });
         }
-      } else if (this.padsToVisit.length === 1 && this.padsToVisit[0] === this.baseTile) {
+      } else if (this.baseReady()) {
         this.padsToVisit = [];
         this.visitedPads.add(c.pad);
         events.push({ type: 'padVisited', pad: c.pad });
       }
     }
 
-    if (this.padsToVisit.length === 0 && this.score >= MISSION.level1MinScore) {
+    // Remake: the bell buoys are required, as the mission text says. In the
+    // original they were the only way to reach 500 points on level 1; here
+    // chests, gulls and survivors also give points.
+    if (this.padsToVisit.length === 0 && this.allBuoysRung && this.score >= MISSION.level1MinScore) {
       this.mission = 'complete';
       this.endTicks = 0;
       const bonus = this.timeBonus;
@@ -371,6 +374,15 @@ export class Game {
   /** Height of a buoy's waterline, with the original 5 px swell. */
   buoyY(b: BuoyState): number {
     return BUOY.bobAmplitude * Math.cos(((b.bob * 360) / BUOY.bobPeriodTicks) * (Math.PI / 180));
+  }
+
+  get allBuoysRung(): boolean {
+    return this.buoys.every((b) => b.rung);
+  }
+
+  /** True when the base is the last goal: every buoy rung and every outer pad visited. */
+  baseReady(): boolean {
+    return this.allBuoysRung && this.padsToVisit.length === 1 && this.padsToVisit[0] === this.baseTile;
   }
 
   /** Target the compass should point at: nearest buoy or pad still needed. */

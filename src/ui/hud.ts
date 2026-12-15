@@ -68,7 +68,7 @@ export class Hud {
       <h2>Level 1</h2>
       <p class="mission">${text.replace(/\n/g, '<br>')}</p>
       <p class="hint">Rescue Control asks for <b>500 points</b>: each bell buoy and each helipad is worth 100.
-      Follow the arrow, then land back on the orange base pad.</p>
+      Ring every buoy and touch every pad, following the arrow and the light beams, then land back on the orange base pad.</p>
       ${best > 0 ? `<p class="best">Best score: ${best}</p>` : ''}
       <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
       ${controlsHelp()}`;
@@ -95,7 +95,7 @@ export class Hud {
     const panel = $('panel');
     panel.className = 'panel failed';
     panel.innerHTML = `<h1>MISSION FAILED</h1><p class="mission">${text}</p>
-      <p class="go">Press <kbd>Enter</kbd> to try again</p>`;
+      <p class="go">Press <kbd>Enter</kbd> or <kbd>R</kbd> to try again</p>`;
     panel.hidden = false;
   }
 
@@ -299,7 +299,8 @@ function controlsHelp(): string {
     <tr><td><kbd>A</kbd><kbd>D</kbd></td><td>slide left / right</td><td><kbd>←</kbd><kbd>→</kbd> or <kbd>Q</kbd><kbd>E</kbd></td><td>turn</td></tr>
     <tr><td><kbd>B</kbd></td><td>brake</td><td><kbd>C</kbd></td><td>change camera</td></tr>
     <tr><td><kbd>F</kbd></td><td>winch: tap to lower / wind in</td><td><kbd>P</kbd></td><td>pause</td></tr>
-    <tr><td><kbd>M</kbd></td><td>sound on / off</td><td></td><td></td></tr>
+    <tr><td><kbd>M</kbd></td><td>sound on / off</td><td><kbd>H</kbd> or <kbd>F1</kbd></td><td>this help (pauses)</td></tr>
+    <tr><td><kbd>R</kbd> <kbd>R</kbd></td><td>restart (press twice)</td><td></td><td></td></tr>
   </table>
   <p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend, B brakes, X works the winch.</p>`;
 }

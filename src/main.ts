@@ -35,6 +35,9 @@ let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
 let cur: Snapshot = snapshot(game);
 let paused = false;
+/** Time of the last restart press during a flight: a second press within RESTART_WINDOW restarts. */
+let restartArmedAt = -Infinity;
+const RESTART_WINDOW = 1500;
 let completeShownNext = false;
 let oofCount = 0;
 
@@ -68,8 +71,25 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
+function setPaused(p: boolean): void {
+  paused = p;
+  sound.setPaused(p);
+  hud.showPause(p);
+}
+
+// Pause when the player switches window or tab, so the copter does not fly on its own.
+function autoPause(): void {
+  if (game.mission === 'running' && !paused) setPaused(true);
+}
+window.addEventListener('blur', autoPause);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) autoPause();
+});
+
 function restart(): void {
+  sound.setPaused(false);
   sound.stopAll();
+  restartArmedAt = -Infinity;
   hud.dispose();
   game = new Game(LEVEL1, loadBest());
   view.setGame(game);
@@ -176,11 +196,14 @@ function frame(now: number): void {
   if (game.mission === 'briefing') {
     if (a.start) handle(game.start());
   } else if (game.mission === 'running') {
-    if (a.pause) {
-      paused = !paused;
-      hud.showPause(paused);
+    if (a.pause || a.help) setPaused(!paused);
+    if (a.restart) {
+      if (paused || now - restartArmedAt < RESTART_WINDOW) restart();
+      else {
+        restartArmedAt = now;
+        hud.toast('Press R again to restart');
+      }
     }
-    if (paused && a.restart) restart();
   } else if (game.mission === 'complete') {
     if (!completeShownNext && game.endTicks >= 180) {
       completeShownNext = true;
