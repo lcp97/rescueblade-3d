@@ -9,6 +9,7 @@ export function setHelpBindings(b: Record<BindAction, string[]>): void {
   bindings = b;
 }
 import { Island } from '../sim/island';
+import { LEVELS } from '../sim/level';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -66,6 +67,13 @@ export class Hud {
     canvas.width = canvas.height = this.mapSize;
     this.mapCtx = canvas.getContext('2d')!;
     this.displayScore = game.score;
+    // Objective rows that apply to this level.
+    const L = game.level;
+    $('obj-buoys-row').hidden = L.goal !== 'pads-buoys';
+    $('obj-pads-row').hidden = L.goal !== 'pads-buoys';
+    $('obj-pickups-row').hidden = L.goal !== 'pickups';
+    $('obj-survivors-row').hidden = game.survivors.length === 0;
+    this.displayDamage = game.copter.damage;
   }
 
   private panel(cls: string, html: string): void {
@@ -139,10 +147,9 @@ export class Hud {
       The winch, the props and the survivors are all there to play with.</p>
       <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
       ${buttons([['takeoff', 'Take off'], ['menu', 'Back']])}`
-        : `<h2>Level 1</h2>
+        : `<h2>Level ${this.game.level.number}</h2>
       <p class="mission">${text.replace(/\n/g, '<br>')}</p>
-      <p class="hint">Rescue Control asks for <b>500 points</b>: each bell buoy and each helipad is worth 100.
-      Ring every buoy and touch every pad, following the arrow and the light beams, then land back on the orange base pad.</p>
+      <p class="hint">${this.game.level.briefingHint}</p>
       ${record.score > 0 ? `<p class="best">Best score: ${record.score}${record.ticks ? ` · best time ${formatTicks(record.ticks)}` : ''}</p>` : ''}
       <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
       ${buttons([['takeoff', 'Take off'], ['menu', 'Back']])}`,
@@ -152,7 +159,7 @@ export class Hud {
   showComplete(bonus: number, newBest: boolean): void {
     const panel = $('panel');
     panel.className = 'panel complete';
-    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">Superb piloting skills!<br>TimeBonus = ${bonus}</p>
+    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">${this.game.level.completeText}<br>TimeBonus = ${bonus}</p>
       ${newBest ? '<p class="best">NEW HI-SCORE!</p>' : ''}`;
     panel.hidden = false;
   }
@@ -165,9 +172,15 @@ export class Hud {
       ['Score', String(score) + badge(nr.score), old.score ? String(old.score) : '-'],
       ['Time', formatTicks(stats.ticks) + badge(nr.ticks), old.ticks ? formatTicks(old.ticks) : '-'],
       ['Damage taken', `${Math.round(stats.damageTaken)}%` + badge(nr.damage), old.damage >= 0 ? `${old.damage}%` : '-'],
-      ['Bell buoys', `${g.buoys.filter((b) => b.rung).length}/${g.buoys.length}`, ''],
-      ['Helipads', `${g.island.helipads.length}/${g.island.helipads.length}`, ''],
-      ['Survivors saved', `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)],
+      ...((g.level.goal === 'pads-buoys'
+        ? [
+            ['Bell buoys', `${g.buoys.filter((b) => b.rung).length}/${g.buoys.length}`, ''],
+            ['Helipads', `${g.island.helipads.length}/${g.island.helipads.length}`, ''],
+          ]
+        : [['Pickups', `${g.pickups.filter((p) => p.state === 'delivered').length}/${g.pickups.length}`, '']]) as [string, string, string][]),
+      ...((g.survivors.length
+        ? [['Survivors saved', `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
+        : []) as [string, string, string][]),
       ['Treasure chests', String(stats.treasures), ''],
       ['Seagulls caught / hit', `${stats.gullsCaught} / ${stats.gullsHit}`, ''],
     ];
@@ -176,7 +189,7 @@ export class Hud {
       `<h1>MISSION COMPLETE</h1>
       <table class="stats"><tr><th></th><th>This flight</th><th>Record</th></tr>
       ${rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).join('')}</table>
-      <p class="hint">Levels 2 to 9 are on the way.</p>
+      <p class="hint">${g.level.number < LEVELS.length ? `Level ${g.level.number + 1} is open in the menu.` : 'More levels are on the way.'}</p>
       ${buttons([['again', 'Fly again'], ['menu', 'Menu']])}`,
     );
   }
@@ -254,6 +267,9 @@ export class Hud {
     const baseRow = $('obj-base');
     baseRow.classList.toggle('done', g.mission === 'complete');
     const saved = g.survivors.filter((s) => s.state === 'home').length;
+    const got = g.pickups.filter((p) => p.state === 'delivered').length;
+    $('obj-pickups').textContent = `${got}/${g.pickups.length}`;
+    $('obj-pickups-row').classList.toggle('done', got === g.pickups.length);
     $('obj-survivors').textContent = `${saved}/${g.survivors.length}`;
     $('obj-survivors').parentElement!.classList.toggle('done', saved === g.survivors.length);
 
@@ -287,7 +303,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       $('compass-arrow').style.transform = `rotate(${(rel * 180) / Math.PI}deg)`;
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = target.kind === 'buoy' ? 'Bell buoy' : target.kind === 'pad' ? 'Helipad' : 'Back to base';
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base' }[target.kind];
       $('compass-label').textContent = `${label} · ${Math.round(dist / 5)} m`;
       compass.hidden = false;
     } else {
@@ -334,6 +350,22 @@ export class Hud {
       ctx.fill();
       ctx.strokeStyle = '#fff';
       ctx.stroke();
+    }
+    if (g.level.goal === 'pickups') {
+      for (const p of g.pickups) {
+        if (p.state !== 'waiting') continue;
+        const [x, y] = toMap(p.x, p.z);
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 5, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 5, y);
+        ctx.closePath();
+        ctx.fillStyle = '#ffd23f';
+        ctx.fill();
+        ctx.strokeStyle = '#1d1a2b';
+        ctx.stroke();
+      }
     }
     for (const sv of g.survivors) {
       if (sv.state !== 'waiting') continue;
@@ -412,7 +444,7 @@ function menuHtml(records: Record<string, LevelRecord>): string {
     const id = `rb${i + 1}`;
     const rec = records[id];
     total += rec?.score ?? 0;
-    const ready = i === 0;
+    const ready = i < LEVELS.length;
     const score = String(rec?.score ?? 0).padStart(7, '0');
     return `<button class="level" data-action="level:${id}" ${ready ? '' : 'disabled'}>
       <span class="num">${i + 1}</span><span class="name">${name}</span>

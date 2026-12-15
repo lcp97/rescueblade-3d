@@ -4,7 +4,7 @@ import { Input } from './input/input';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode } from './sim/game';
-import { LEVEL1 } from './sim/level';
+import { LEVEL1, LEVELS, LevelDef } from './sim/level';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
 import { levelRecord, loadRecords, saveCompleted } from './ui/save';
@@ -19,7 +19,8 @@ const sound = new Sound(import.meta.env.BASE_URL);
 type Screen = 'menu' | 'controls' | 'options' | 'level';
 let screen: Screen = 'menu';
 let mode: GameMode = 'mission';
-let game = new Game(LEVEL1, levelRecord(LEVEL1.id).score, mode);
+let level: LevelDef = LEVEL1;
+let game = new Game(level, levelRecord(level.id).score, mode);
 const hints = new Hints();
 const settings = loadSettings();
 /** Where Back goes from the controls page: the menu, the options or the pause panel. */
@@ -77,19 +78,19 @@ const DELIVER_SOUND = {
 
 function showMenu(): void {
   screen = 'menu';
-  if (game.mission !== 'briefing' || game.mode !== 'mission') newGame('mission');
+  if (game.mission !== 'briefing' || game.mode !== 'mission') newGame('mission', level);
   hud.showMenu(loadRecords());
 }
 
-function openLevel(m: GameMode): void {
+function openLevel(m: GameMode, def: LevelDef): void {
   screen = 'level';
-  newGame(m);
+  newGame(m, def);
 }
 
 function onAction(action: string): void {
   sound.unlock();
-  if (action.startsWith('level:')) openLevel('mission');
-  else if (action === 'free') openLevel('free');
+  if (action.startsWith('level:')) openLevel('mission', LEVELS.find((l) => l.id === action.slice(6)) ?? LEVEL1);
+  else if (action === 'free') openLevel('free', LEVEL1);
   else if (action === 'controls') {
     controlsFrom = screen === 'level' ? 'pause' : screen;
     screen = 'controls';
@@ -198,13 +199,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) autoPause();
 });
 
-function newGame(m: GameMode): void {
+function newGame(m: GameMode, def: LevelDef = level): void {
   mode = m;
+  level = def;
   sound.setPaused(false);
   sound.stopAll();
   restartArmedAt = -Infinity;
   hud.dispose();
-  game = new Game(LEVEL1, levelRecord(LEVEL1.id).score, m);
+  game = new Game(level, levelRecord(level.id).score, m);
   view.setGame(game);
   hud = new Hud(game);
   document.getElementById('hud')!.classList.toggle('free', m === 'free');
@@ -212,7 +214,7 @@ function newGame(m: GameMode): void {
   prev = cur = snapshot(game);
   paused = false;
   completeShownNext = false;
-  if (screen === 'level') hud.showBriefing(LEVEL1.missionText, levelRecord(LEVEL1.id));
+  if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
 }
 
 function restart(): void {
@@ -340,8 +342,8 @@ function frame(now: number): void {
   } else if (game.mission === 'complete') {
     if (!completeShownNext && game.endTicks >= 180) {
       completeShownNext = true;
-      const old = levelRecord(LEVEL1.id);
-      const nr = saveCompleted(LEVEL1.id, game.score, game.stats);
+      const old = levelRecord(level.id);
+      const nr = saveCompleted(level.id, game.score, game.stats);
       hud.showDebrief(game.score, game.stats, old, nr);
     }
     if (completeShownNext && a.restart) restart();

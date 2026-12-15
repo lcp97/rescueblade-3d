@@ -4,7 +4,7 @@ import { COPTER } from '../constants';
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -643,5 +643,63 @@ describe('remake modes and stats', () => {
     g.step(NO_CONTROLS);
     expect(g.stats.gullsHit).toBe(1);
     expect(g.stats.damageTaken).toBeGreaterThanOrEqual(20);
+  });
+});
+
+describe('level 2', () => {
+  test('has the four pickups of the original map and starts at 50% damage', () => {
+    const g = new Game(LEVEL2);
+    expect(g.pickups.map((p) => p.kind).sort()).toEqual(['fuel', 'fuel', 'tools', 'treasure']);
+    expect(g.pickups.filter((p) => p.floating).length).toBe(2);
+    expect(g.copter.damage).toBe(50);
+    expect(g.buoys.length).toBe(0);
+    expect(g.survivors.length).toBe(0);
+    expect(g.island.helipads.length).toBe(1);
+    for (const p of g.pickups) if (!p.floating) expect(p.y).toBeGreaterThan(3);
+  });
+
+  test('landing at base completes only once every pickup is on board', () => {
+    const g = new Game(LEVEL2);
+    g.start();
+    const base = g.island.helipads[0];
+    const land = () => {
+      const c = g.copter;
+      c.x = base.x;
+      c.z = base.z;
+      c.y = base.top + COPTER.skidOffset + 2;
+      c.vx = c.vy = c.vz = 0;
+      run(g, 20, { ...NO_CONTROLS, lift: -1 });
+    };
+    land();
+    expect(g.mission).toBe('running');
+    expect(g.nextTarget()?.kind).toBe('pickup');
+    for (const p of g.pickups) p.state = 'delivered';
+    expect(g.nextTarget()?.kind).toBe('base');
+    run(g, 40, { ...NO_CONTROLS, lift: 1 });
+    land();
+    expect(g.mission).toBe('complete');
+  });
+
+  test('a winched pickup counts towards the mission', () => {
+    const g = new Game(LEVEL2);
+    g.start();
+    const p = g.pickups.find((pp) => !pp.floating)!;
+    const c = g.copter;
+    const w = g.winch;
+    c.x = p.x;
+    c.z = p.z;
+    c.y = p.y + 110;
+    w.lowering = true;
+    w.length = 100;
+    const hold = (gg: Game) => {
+      gg.copter.x = p.x;
+      gg.copter.z = p.z;
+      return { ...NO_CONTROLS, lift: clamp((p.y + 110 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    };
+    run(g, 60, hold);
+    expect(p.state).toBe('cable');
+    w.lowering = false;
+    run(g, 150, (gg) => ({ ...NO_CONTROLS, lift: clamp((p.y + 160 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
+    expect(p.state).toBe('delivered');
   });
 });

@@ -120,6 +120,8 @@ export class SceneView {
   private suspVel = 0;
   private lastTick = -1;
   private buoyBeacons: Beacon[] = [];
+  private pickupBeacons: Beacon[] = [];
+  private levelId = '';
   private padBeacons: Beacon[] = [];
 
   constructor(canvas: HTMLCanvasElement, private game: Game) {
@@ -148,16 +150,9 @@ export class SceneView {
     this.sun.shadow.normalBias = 0.6;
     this.scene.add(this.sun, this.sun.target);
 
-    this.world = buildWorld(game.island);
-    this.scene.add(this.world.group);
+    this.world = this.buildLevel();
     this.copter = buildCopter();
     this.scene.add(this.copter.root);
-
-    for (let i = 0; i < game.buoys.length; i++) {
-      const b = buildBuoy();
-      this.scene.add(b.root);
-      this.buoys.push(b);
-    }
 
     // Winch man on his cable, and the props he can hook.
     this.winchMan = buildWinchMan();
@@ -199,17 +194,6 @@ export class SceneView {
       this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
     }
 
-    // Goal beacons: visible from far away, so the next goal is easy to spot.
-    for (let i = 0; i < game.buoys.length; i++) {
-      const b = buildBeacon(BEACON_YELLOW);
-      this.scene.add(b.root);
-      this.buoyBeacons.push(b);
-    }
-    for (const p of game.island.helipads) {
-      const b = buildBeacon(p.isBase ? BEACON_BASE : BEACON_YELLOW);
-      this.scene.add(b.root);
-      this.padBeacons.push(b);
-    }
 
     const smokeMat = new THREE.MeshLambertMaterial({ color: 0x55535a, transparent: true, opacity: 0.6, flatShading: true });
     for (let i = 0; i < 16; i++) {
@@ -242,6 +226,9 @@ export class SceneView {
       }
       return { ...m, raft, homeTime: -1 };
     });
+    for (const b of this.pickupBeacons) this.scene.remove(b.root);
+    this.pickupBeacons = this.game.level.goal === 'pickups' ? this.game.pickups.map(() => buildBeacon(BEACON_YELLOW)) : [];
+    for (const b of this.pickupBeacons) this.scene.add(b.root);
     for (const p of this.pickups) this.scene.remove(p);
     this.pickups = this.game.pickups.map((p, i) => {
       const m = p.kind === 'treasure' ? buildChest() : p.kind === 'fuel' ? buildFuelCan() : buildToolbox();
@@ -251,8 +238,54 @@ export class SceneView {
     });
   }
 
+  /**
+   * Island, buoys and goal beacons of the current level. Called again when
+   * the player picks another level; the old ones are removed and freed.
+   */
+  private buildLevel(): WorldView {
+    const game = this.game;
+    const drop = (o: THREE.Object3D) => {
+      this.scene.remove(o);
+      o.traverse((n) => {
+        const m = n as THREE.Mesh;
+        m.geometry?.dispose();
+        const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+        for (const mat of mats) mat.dispose();
+      });
+    };
+    if (this.world) drop(this.world.group);
+    for (const b of this.buoys) drop(b.root);
+    for (const b of [...this.buoyBeacons, ...this.padBeacons]) drop(b.root);
+    this.buoys = [];
+    this.buoyBeacons = [];
+    this.padBeacons = [];
+
+    const world = buildWorld(game.island);
+    this.scene.add(world.group);
+    for (let i = 0; i < game.buoys.length; i++) {
+      const b = buildBuoy();
+      this.scene.add(b.root);
+      this.buoys.push(b);
+    }
+    // Goal beacons: visible from far away, so the next goal is easy to spot.
+    for (let i = 0; i < game.buoys.length; i++) {
+      const b = buildBeacon(BEACON_YELLOW);
+      this.scene.add(b.root);
+      this.buoyBeacons.push(b);
+    }
+    for (const p of game.island.helipads) {
+      const b = buildBeacon(p.isBase ? BEACON_BASE : BEACON_YELLOW);
+      this.scene.add(b.root);
+      this.padBeacons.push(b);
+    }
+    this.levelId = game.level.id;
+    return world;
+  }
+
   setGame(game: Game): void {
+    const newLevel = game.level.id !== this.levelId;
     this.game = game;
+    if (newLevel) this.world = this.buildLevel();
     this.buildPickups();
     this.camInit = false;
     this.resetGulls();
@@ -411,6 +444,9 @@ export class SceneView {
       (b.marker.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.6 * near;
     };
     g.buoys.forEach((b, i) => place(this.buoyBeacons[i], !b.rung, b.x, g.buoyY(b), b.z, 75, i));
+    g.pickups.forEach((p, i) => {
+      if (this.pickupBeacons[i]) place(this.pickupBeacons[i], p.state === 'waiting', p.x, p.y, p.z, 60, i + 7);
+    });
     g.island.helipads.forEach((p, i) => {
       const todo = g.padsToVisit.includes(p.tile);
       place(this.padBeacons[i], p.isBase ? todo && g.baseReady() : todo, p.x, p.top, p.z, 70, i + 3);

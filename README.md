@@ -23,7 +23,8 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Landing aids: the skids' suspension compresses on touchdown, and a descent meter turns yellow near the hard-landing limit and red past it ("TOO FAST").
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - Light beams and floating markers over the buoys and pads still to do (the base once it is the last goal), fading out as you get close.
-- Main menu with the nine levels of the original (level 1 playable so far), best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
+- Level 2, "The cable guy", from the original map: winch up a treasure chest, two fuel cans (one floating at sea) and a toolbox, starting with 50% damage as in `Mission.ls`, then land at the base.
+- Main menu with the nine levels of the original (levels 1 and 2 playable so far), best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Free flight: the island with no goals, no clock and no fuel use.
 - Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality, first-flight tips. Every keyboard action can be remapped (two keys each).
 - First-flight tips at the bottom of the screen, each shown until you have done what it says.

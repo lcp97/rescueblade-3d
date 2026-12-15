@@ -19,6 +19,8 @@ export interface MissionStats {
   treasures: number;
 }
 
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup';
+
 export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
 export type FailReason = 'damage' | 'fuel' | 'water';
 
@@ -112,7 +114,10 @@ export class Game {
     });
     this.stepWind();
     this.timeBonus = level.timeBonus;
-    this.padsToVisit = this.island.helipads.map((p) => p.tile);
+    // Level 2 only asks to land back at the base once every pickup is on board.
+    this.padsToVisit =
+      level.goal === 'pickups' ? [this.island.baseTile] : this.island.helipads.map((p) => p.tile);
+    if (mode === 'mission') this.copter.damage = level.startDamage;
     this.bestScore = bestScore;
   }
 
@@ -280,7 +285,8 @@ export class Game {
     // Remake: the bell buoys are required, as the mission text says. In the
     // original they were the only way to reach 500 points on level 1; here
     // chests, gulls and survivors also give points.
-    if (this.padsToVisit.length === 0 && this.allBuoysRung && this.score >= MISSION.level1MinScore) {
+    const scoreOk = this.level.goal !== 'pads-buoys' || this.score >= MISSION.level1MinScore;
+    if (this.padsToVisit.length === 0 && this.goalsDone && scoreOk) {
       this.mission = 'complete';
       this.endTicks = 0;
       const bonus = this.timeBonus;
@@ -424,21 +430,32 @@ export class Game {
     return this.buoys.every((b) => b.rung);
   }
 
-  /** True when the base is the last goal: every buoy rung and every outer pad visited. */
+  /** Everything but the final landing: buoys (level 1) or pickups on board (level 2). */
+  get goalsDone(): boolean {
+    if (this.level.goal === 'pickups') return this.pickups.every((p) => p.state === 'delivered');
+    return this.allBuoysRung;
+  }
+
+  /** True when the base is the last goal: everything else done. */
   baseReady(): boolean {
-    return this.allBuoysRung && this.padsToVisit.length === 1 && this.padsToVisit[0] === this.baseTile;
+    return this.goalsDone && this.padsToVisit.length === 1 && this.padsToVisit[0] === this.baseTile;
   }
 
   /** Target the compass should point at: nearest buoy or pad still needed. */
-  nextTarget(): { x: number; z: number; kind: 'buoy' | 'pad' | 'base' } | null {
+  nextTarget(): { x: number; z: number; kind: TargetKind } | null {
     if (this.mode === 'free') return null;
     const c = this.copter;
-    const options: { x: number; z: number; kind: 'buoy' | 'pad' | 'base' }[] = [];
+    const options: { x: number; z: number; kind: TargetKind }[] = [];
     for (const b of this.buoys) if (!b.rung) options.push({ x: b.x, z: b.z, kind: 'buoy' });
+    if (this.level.goal === 'pickups' && !this.winch.item) {
+      for (const p of this.pickups) if (p.state === 'waiting') options.push({ x: p.x, z: p.z, kind: 'pickup' });
+    }
     for (const p of this.island.helipads) {
       if (!p.isBase && this.padsToVisit.includes(p.tile)) options.push({ x: p.x, z: p.z, kind: 'pad' });
     }
     if (options.length === 0) {
+      // Something still on the cable: wind it in first.
+      if (!this.goalsDone) return null;
       const base = this.island.helipads.find((p) => p.isBase);
       if (base && this.padsToVisit.includes(base.tile)) return { x: base.x, z: base.z, kind: 'base' };
       return null;
