@@ -23,9 +23,26 @@ export interface LevelMap {
   scenery: number[];
 }
 
+/** What a level asks for (Mission.ls, one branch per level). */
+export type LevelGoal = 'pads-buoys' | 'pickups';
+
 export interface LevelDef {
   id: string;
+  /** Level number in the original menu. */
+  number: number;
   name: string;
+  goal: LevelGoal;
+  /** Damage at take-off, in percent (level 2 starts at 50). */
+  startDamage: number;
+  /** Second line of the MISSION COMPLETE text. */
+  completeText: string;
+  /** Explanation under the mission text in the briefing (remake). */
+  briefingHint: string;
+  /** Treasure, fuel and tools from scenery ids 4, 5 and 6 of the map (QuadTileNear.ls). */
+  mapPickups: boolean;
+  /** Remake extras for level 1: test props for the winch and bonus survivors. */
+  testProps: boolean;
+  bonusSurvivors: boolean;
   /** Original "Maps" cast text: three comma separated rows of equal length. */
   map: LevelMap;
   /** Mission text shown at the start (Mission.ls). */
@@ -79,7 +96,17 @@ export const LEVEL1_MAP_TEXT = `0,0,3,4,2,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,4,
 
 export const LEVEL1: LevelDef = {
   id: 'rb1',
-  name: 'RescueBlade - Level 1',
+  number: 1,
+  name: 'Helipads and bell buoys',
+  goal: 'pads-buoys',
+  startDamage: 0,
+  completeText: 'Superb piloting skills!',
+  briefingHint:
+    'Rescue Control asks for <b>500 points</b>: each bell buoy and each helipad is worth 100. ' +
+    'Ring every buoy and touch every pad, following the arrow and the light beams, then land back on the orange base pad.',
+  mapPickups: false,
+  testProps: true,
+  bonusSurvivors: true,
   map: parseMap(LEVEL1_MAP_TEXT),
   missionText: 'Touch down on every HeliPad\nand ring each Bell Buoy.',
   timeBonus: 2200,
@@ -87,3 +114,33 @@ export const LEVEL1: LevelDef = {
   buoyStageX: [1600, 2300, 2600],
   copterStageX: 257,
 };
+
+/** Level 2 map, identical to extracted/rescueblade/assets/texts/6_002__Level2.txt. */
+export const LEVEL2_MAP_TEXT = `0,0,0,0,0,3,1,1,2,0,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,2,0,0,0,0,0,0,0,3,1,1,2,0,0,0,0
+0,0,0,0,0,0,0,10,10,0,0,0,0,0,-20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,10,20,10,0,0,0,0
+5,0,0,0,0,0,4,3,0,0,0,0,0,0,0,0,0,3,0,1,2,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,3,0,0,0,5,0`;
+
+export const LEVEL2: LevelDef = {
+  id: 'rb2',
+  number: 2,
+  name: 'The cable guy',
+  goal: 'pickups',
+  // Mission.ls: gDamagePercent = 50 on level 2, so the toolbox is worth fetching.
+  startDamage: 50,
+  completeText: 'Great winch control!',
+  briefingHint:
+    'Hover over each item, tap the winch key to lower the cable guy onto it, then tap again to wind him in. ' +
+    'You take off with <b>50% damage</b>: the toolbox repairs the copter, the fuel cans fill the tank. ' +
+    'Bring back the treasure, two fuel cans and the toolbox, then land on the base pad.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  map: parseMap(LEVEL2_MAP_TEXT),
+  missionText: 'Use the cable guy to grab every pickup.\nQuickly TAP the winch key to winch UP / DOWN.',
+  timeBonus: 2200,
+  buoyStageX: [],
+  copterStageX: 257,
+};
+
+/** Levels built so far, in menu order. */
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2];

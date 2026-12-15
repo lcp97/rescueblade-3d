@@ -3,7 +3,7 @@ Experimental 3D remake of RescueBlade.
 
 This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 
-**Play it in the browser:** https://lcp97.github.io/rescueblade-3d/ (desktop with keyboard or gamepad for now).
+**Play it in the browser:** https://lcp97.github.io/rescueblade-3d/ (keyboard, gamepad, or on-screen sticks on phones and tablets; add `?touch=1` to force them).
 
 ## What is in this first build
 
@@ -17,12 +17,17 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Terrain with sand, wet sand, grass, dirt and rock blended by slope and noise, dirt footpaths from the base to the buildings and the pier, and beach decor (shells, starfish, driftwood, pebbles).
 - Seagulls as in `SeaGull.ls`: fly into one and it is killed (a burst of feathers, the original hit-gull sound, it drops out of the sky for the rest of the attempt) and the copter takes 20% damage and loses its speed. The winch man can catch a live gull instead, worth 1000 points once wound in.
 - The rescue winch from the original (CableGuy.ls and Pickups.ls): tap F to lower the winch man on a 100 px cable, tap again to wind him in. He swings like a pendulum, lands on the ground, floats on the sea and hooks what he touches with at least half the cable out. Level 1 has no survivors, so a few test props wait around the base: two treasure chests (1234 points each), a fuel can (refills the tank), a toolbox (repairs the copter) and a chest floating off the pier. They are not part of the mission.
-- Bonus survivors (`Survivor.ls`): three people wait far from the base, on a beach, on a hilltop and on a life raft. Hold the winch man on one for a moment and he grabs on (500 points once wound in); land at the base and they walk to Rescue Control (1000 points each). Shown in white on the mini-map, not required by the mission.
+- Bonus survivors (`Survivor.ls`): three people wait far from the base, on a beach, on a hilltop and on a life raft. Hold the winch man on one for a moment and he grabs on (500 points once wound in); land at the base and they climb out one at a time, every 16 ticks as in the original, and walk to Rescue Control (1000 points each). Shown in white on the mini-map, not required by the mission.
 - Remake physics: what hangs on the cable pulls the copter (a chest or a survivor makes it sink and sway), ground effect cushions hovering and touchdowns, and a breeze with gusts slowly turns (windsock on the base pad, wind arrow in the HUD).
 - Rotor wash: spray off the water, sand blown off the beach, palms, trees, bushes, grass and umbrellas bending away from the rotor and swaying in the wind.
 - Landing aids: the skids' suspension compresses on touchdown, and a descent meter turns yellow near the hard-landing limit and red past it ("TOO FAST").
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - Light beams and floating markers over the buoys and pads still to do (the base once it is the last goal), fading out as you get close.
+- Level 2, "The cable guy", from the original map: winch up a treasure chest, two fuel cans floating at sea and a toolbox, starting with 50% damage as in `Mission.ls`, then land at the base.
+- Main menu with the nine levels of the original (levels 1 and 2 playable so far), best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
+- Free flight: the island with no goals, no clock and no fuel use.
+- Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality, first-flight tips. Every keyboard action can be remapped (two keys each).
+- First-flight tips at the bottom of the screen, each shown until you have done what it says.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
 
@@ -41,6 +46,10 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 | H or F1 | show the controls (pauses) |
 | R twice | restart the level during a flight; R or Enter retries at once after a failure |
 | M | sound on / off |
+
+All keys can be changed from Controls in the main menu or the pause panel.
+
+Touch screens: the left stick flies, the right stick turns and climbs, with buttons for the winch, brake, camera and pause.
 
 Gamepad (standard mapping): left stick flies, right stick turns and climbs, triggers climb and descend, B brakes, X works the winch, A starts.
 

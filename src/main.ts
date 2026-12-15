@@ -3,33 +3,46 @@ import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { TICK_SECONDS } from './sim/constants';
-import { Game, GameEvent } from './sim/game';
-import { LEVEL1 } from './sim/level';
+import { Game, GameEvent, GameMode } from './sim/game';
+import { LEVEL1, LEVELS, LevelDef } from './sim/level';
+import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
-
-const BEST_KEY = 'rb3d_best_rb1';
-
-function loadBest(): number {
-  try {
-    return Number(localStorage.getItem(BEST_KEY) ?? 0) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function saveBest(score: number): void {
-  try {
-    localStorage.setItem(BEST_KEY, String(score));
-  } catch {
-    /* private mode: ignore */
-  }
-}
+import { levelRecord, loadRecords, saveCompleted } from './ui/save';
+import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
+import { setHelpBindings } from './ui/hud';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
 
-let game = new Game(LEVEL1, loadBest());
+/** What is on screen besides the flight: the main menu, the controls page, or a level. */
+type Screen = 'menu' | 'controls' | 'options' | 'level';
+let screen: Screen = 'menu';
+let mode: GameMode = 'mission';
+let level: LevelDef = LEVEL1;
+let game = new Game(level, levelRecord(level.id).score, mode);
+const hints = new Hints();
+const settings = loadSettings();
+/** Where Back goes from the controls page: the menu, the options or the pause panel. */
+let controlsFrom: Screen | 'pause' = 'menu';
+
+function applySettings(): void {
+  input.bindings = settings.bindings;
+  input.invertClimb = settings.invertClimb;
+  input.stickSensitivity = settings.stickSensitivity;
+  sound.setVolume(settings.volume);
+  sound.engineVolume = settings.engineVolume;
+  hints.enabled = settings.hints && !input.touch.enabled;
+  game.windScale = settings.wind;
+  view.setQuality(settings.quality);
+  setHelpBindings(settings.bindings);
+  resize();
+}
+
+function changed(): void {
+  saveSettings(settings);
+  applySettings();
+}
 const view = new SceneView(canvas, game);
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
@@ -63,7 +76,107 @@ const DELIVER_SOUND = {
   gull: 'grab-gull',
 } as const;
 
-hud.showBriefing(LEVEL1.missionText, game.bestScore);
+function showMenu(): void {
+  screen = 'menu';
+  if (game.mission !== 'briefing' || game.mode !== 'mission') newGame('mission', level);
+  hud.showMenu(loadRecords());
+}
+
+function openLevel(m: GameMode, def: LevelDef): void {
+  screen = 'level';
+  newGame(m, def);
+}
+
+function onAction(action: string): void {
+  sound.unlock();
+  if (action.startsWith('level:')) openLevel('mission', LEVELS.find((l) => l.id === action.slice(6)) ?? LEVEL1);
+  else if (action === 'free') openLevel('free', LEVEL1);
+  else if (action === 'controls') {
+    controlsFrom = screen === 'level' ? 'pause' : screen;
+    screen = 'controls';
+    hud.showControls(settings.bindings);
+  } else if (action === 'options') {
+    screen = 'options';
+    hud.showOptions(settings);
+  } else if (action === 'back') back();
+  else if (action.startsWith('bind:')) {
+    const [a, i] = action.slice(5).split(':') as [BindAction, string];
+    hud.showControls(settings.bindings, `${a}:${i}`);
+    input.capture = (code) => {
+      const list = [...settings.bindings[a]];
+      if (code === 'Escape') list.splice(Number(i), 1);
+      else {
+        // A key does one thing: take it away from any other action.
+        for (const k of Object.keys(settings.bindings) as BindAction[]) {
+          settings.bindings[k] = settings.bindings[k].filter((c) => c !== code);
+        }
+        const own = settings.bindings[a].filter((c) => c !== code);
+        list.length = 0;
+        list.push(...own);
+        list[Math.min(Number(i), list.length)] = code;
+      }
+      settings.bindings[a] = list.slice(0, 2);
+      changed();
+      hud.showControls(settings.bindings);
+    };
+  } else if (action === 'resetkeys') {
+    settings.bindings = structuredClone(DEFAULT_BINDINGS);
+    changed();
+    hud.showControls(settings.bindings);
+  } else if (action === 'resethints') {
+    hints.reset();
+    settings.hints = true;
+    changed();
+    hud.showOptions(settings);
+    hud.toast('Tips will show again');
+  }
+  else if (action === 'menu') {
+    setPaused(false);
+    showMenu();
+  } else if (action === 'takeoff') handle(game.start());
+  else if (action === 'resume') setPaused(false);
+  else if (action === 'again') restart();
+}
+
+function back(): void {
+  if (screen === 'controls' && controlsFrom === 'options') {
+    screen = 'options';
+    hud.showOptions(settings);
+  } else if (screen === 'controls' && controlsFrom === 'pause') {
+    screen = 'level';
+    hud.showPause(true);
+  } else showMenu();
+}
+
+// Options: sliders, check boxes and the quality list apply at once.
+document.getElementById('panel')!.addEventListener('input', (e) => {
+  const el = e.target as HTMLInputElement | HTMLSelectElement;
+  const key = el.dataset.setting as keyof Settings | undefined;
+  if (!key) return;
+  const rec = settings as unknown as Record<string, unknown>;
+  if (el instanceof HTMLInputElement && el.type === 'checkbox') rec[key] = el.checked;
+  else if (el instanceof HTMLInputElement) rec[key] = Number(el.value);
+  else rec[key] = el.value;
+  changed();
+  const out = el.parentElement?.querySelector('output');
+  if (out && el instanceof HTMLInputElement && el.type === 'range') {
+    const v = Number(el.value);
+    out.textContent = key === 'wind' && v === 0 ? 'calm (original)' : `${Math.round(v * 100)}%`;
+  }
+});
+
+document.getElementById('panel')!.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+  if (b && !b.disabled) onAction(b.dataset.action!);
+});
+
+/** Moves the focus between the panel's buttons (arrows, d-pad). */
+function moveFocus(step: number): void {
+  const list = [...document.querySelectorAll<HTMLButtonElement>('#panel:not([hidden]) button:not([disabled])')];
+  if (list.length === 0) return;
+  const i = list.indexOf(document.activeElement as HTMLButtonElement);
+  list[(i + step + list.length) % list.length].focus();
+}
 
 function resize(): void {
   view.resize(window.innerWidth, window.innerHeight);
@@ -86,18 +199,27 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) autoPause();
 });
 
-function restart(): void {
+function newGame(m: GameMode, def: LevelDef = level): void {
+  mode = m;
+  level = def;
   sound.setPaused(false);
   sound.stopAll();
   restartArmedAt = -Infinity;
   hud.dispose();
-  game = new Game(LEVEL1, loadBest());
+  game = new Game(level, levelRecord(level.id).score, m);
   view.setGame(game);
   hud = new Hud(game);
+  document.getElementById('hud')!.classList.toggle('free', m === 'free');
+  game.windScale = settings.wind;
   prev = cur = snapshot(game);
   paused = false;
   completeShownNext = false;
-  hud.showBriefing(LEVEL1.missionText, game.bestScore);
+  if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
+}
+
+function restart(): void {
+  screen = 'level';
+  newGame(mode);
 }
 
 function handle(events: GameEvent[]): void {
@@ -105,6 +227,7 @@ function handle(events: GameEvent[]): void {
     switch (e.type) {
       case 'start':
         hud.hidePanel();
+        (document.activeElement as HTMLElement | null)?.blur();
         break;
       case 'points':
         hud.addFloating(`+${e.amount}`, e.x, e.y, e.z);
@@ -155,7 +278,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'survivorsHome':
         sound.play('points', 3);
-        hud.toast(e.count > 1 ? `${e.count} survivors safe at Rescue Control!` : 'Survivor safe at Rescue Control!');
+        hud.toast('Survivor safe at Rescue Control!');
         break;
       case 'refuel':
         sound.play('refuel', 3, { ifFree: true, volume: 0.6 });
@@ -165,7 +288,6 @@ function handle(events: GameEvent[]): void {
         break;
       case 'complete':
         sound.play('mission-complete', 1);
-        if (e.newBest) saveBest(game.score);
         hud.showComplete(e.bonus, e.newBest);
         break;
       case 'failed':
@@ -193,8 +315,21 @@ function frame(now: number): void {
     hud.toast(mode === 'chase' ? 'Chase camera' : mode === 'high' ? 'High camera' : 'Side camera (classic)');
   }
 
-  if (game.mission === 'briefing') {
-    if (a.start) handle(game.start());
+  document.getElementById('hud')!.classList.toggle('menu', screen !== 'level');
+  const panelOpen = !document.getElementById('panel')!.hidden;
+  document.body.classList.toggle('panel-open', panelOpen);
+  if (panelOpen && (a.navPrev || a.navNext) && !(game.mission === 'briefing' && screen === 'level' && a.start)) {
+    moveFocus(a.navNext ? 1 : -1);
+  }
+  if (panelOpen && a.confirm) (document.activeElement as HTMLElement | null)?.click();
+
+  if (screen === 'menu') {
+    // Main menu over the idle copter.
+  } else if (screen === 'controls' || screen === 'options') {
+    if (a.back && !input.capture) back();
+  } else if (game.mission === 'briefing') {
+    if (a.start && !a.confirm) handle(game.start());
+    else if (a.back) showMenu();
   } else if (game.mission === 'running') {
     if (a.pause || a.help) setPaused(!paused);
     if (a.restart) {
@@ -207,12 +342,14 @@ function frame(now: number): void {
   } else if (game.mission === 'complete') {
     if (!completeShownNext && game.endTicks >= 180) {
       completeShownNext = true;
-      hud.showCompleteNext(game.score);
+      const old = levelRecord(level.id);
+      const nr = saveCompleted(level.id, game.score, game.stats);
+      hud.showDebrief(game.score, game.stats, old, nr);
     }
-    if (completeShownNext && (a.start || a.restart)) restart();
+    if (completeShownNext && a.restart) restart();
   } else if (game.mission === 'failed') {
-    // Mission.ls restarts the level 200 ticks after a failure.
-    if (a.start || a.restart || game.endTicks >= 200) restart();
+    // Mission.ls goes back to the briefing 200 ticks after a failure.
+    if (a.restart || (a.start && !a.confirm) || game.endTicks >= 200) restart();
   }
 
   if (!paused) {
@@ -230,12 +367,15 @@ function frame(now: number): void {
   const l = view.listener();
   sound.setListener(l.pos, l.forward);
 
+  hints.update(game);
   view.render(prev, cur, paused ? 1 : acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(view.cameraYaw, (x, y, z) => view.project(x, y, z));
 }
 
 document.addEventListener('pointerdown', () => sound.unlock());
 document.getElementById('loading')?.remove();
+applySettings();
+showMenu();
 requestAnimationFrame(frame);
 
 // Handy for debugging from the browser console.

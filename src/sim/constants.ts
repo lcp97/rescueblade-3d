@@ -213,4 +213,6 @@ export const SURVIVOR = {
   grabTicks: 6,
   pickupPoints: 500,
   homePoints: 1000,
+  /** Ticks on the base pad between two survivors climbing out (survivorOutDelay). */
+  unloadTicks: 16,
 } as const;

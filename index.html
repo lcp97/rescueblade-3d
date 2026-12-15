@@ -25,10 +25,11 @@
         <div id="wind"><span id="wind-arrow">➤</span> WIND <span id="wind-speed">0</span></div>
       </div>
       <div class="objectives box">
-        <div><span class="tick"></span>Bell buoys <b id="obj-buoys">0/3</b></div>
-        <div><span class="tick"></span>Helipads <b id="obj-pads">0/2</b></div>
+        <div id="obj-buoys-row"><span class="tick"></span>Bell buoys <b id="obj-buoys">0/3</b></div>
+        <div id="obj-pads-row"><span class="tick"></span>Helipads <b id="obj-pads">0/2</b></div>
+        <div id="obj-pickups-row"><span class="tick"></span>Pickups <b id="obj-pickups">0/4</b></div>
         <div id="obj-base"><span class="tick"></span>Land back at base</div>
-        <div class="bonus"><span class="tick"></span>Bonus: survivors <b id="obj-survivors">0/3</b></div>
+        <div id="obj-survivors-row" class="bonus"><span class="tick"></span>Bonus: survivors <b id="obj-survivors">0/3</b></div>
       </div>
       <div id="compass" hidden>
         <div id="compass-arrow">▲</div>
@@ -37,6 +38,7 @@
       <canvas id="minimap"></canvas>
       <div id="border-warning" hidden>Strong winds: turn back to the island!</div>
       <div id="toast"></div>
+      <div id="hint"></div>
       <div id="panel" class="panel" hidden></div>
     </div>
     <script type="module" src="/src/main.ts"></script>

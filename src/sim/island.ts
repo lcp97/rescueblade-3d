@@ -442,8 +442,9 @@ export class Island {
       return lx > -40 && lx < p.length + 20 && Math.abs(lz) < 40;
     };
 
-    this.placePickups(blocked, pierBlocked, slope, fits, placed);
-    this.placeSurvivors(blocked, pierBlocked, slope, fits, placed);
+    if (this.level.mapPickups) this.placeMapPickups(blocked, pierBlocked, slope, fits, placed);
+    if (this.level.testProps) this.placePickups(blocked, pierBlocked, slope, fits, placed);
+    if (this.level.bonusSurvivors) this.placeSurvivors(blocked, pierBlocked, slope, fits, placed);
 
     // Palm groves where the original map has a palm tree.
     scenery.forEach((s, i) => {
@@ -520,6 +521,47 @@ export class Island {
       if (this.buoys.some((b) => Math.hypot(b.x - x, b.z - z) < 80)) continue;
       add('shoreRock', x, z, y, 1 + rand() * 0.8);
     }
+  }
+
+  /**
+   * Pickups of the original map (QuadTileNear.ls: scenery 4 treasure, 5 fuel,
+   * 6 tools). On a land tile they sit inland from the beach; on a sea tile
+   * they float out in deep water.
+   */
+  private placeMapPickups(
+    blocked: (x: number, z: number, margin: number) => boolean,
+    pierBlocked: (x: number, z: number) => boolean,
+    slope: (x: number, z: number) => number,
+    fits: (x: number, z: number, r: number) => boolean,
+    placed: { x: number; z: number; r: number }[],
+  ): void {
+    const { types, scenery } = this.level.map;
+    const KIND: Record<number, PickupSpot['kind']> = { 4: 'treasure', 5: 'fuel', 6: 'tools' };
+    const rand = rng(31);
+    scenery.forEach((s, i) => {
+      const kind = KIND[s];
+      if (!kind) return;
+      if (types[i] === TileType.Sea) {
+        const t = i + 0.5;
+        const [dx, dz] = this.polar(t, 1);
+        let r = this.coastRadius(t);
+        while (r < this.playRadius && this.terrainHeight(dx * r, dz * r) > -30) r += 10;
+        r += 50;
+        this.pickups.push({ kind, x: dx * r, z: dz * r, y: 0, floating: true });
+        placed.push({ x: dx * r, z: dz * r, r: PICKUP_FOOTPRINT });
+        return;
+      }
+      for (let k = 0; k < 600; k++) {
+        const t = i + 0.15 + rand() * 0.7;
+        const r = this.coastRadius(t) * (0.55 + rand() * 0.3);
+        const [x, z] = this.polar(t, r);
+        const y = this.terrainHeight(x, z);
+        if (y < 3 || slope(x, z) > 0.45 || blocked(x, z, 18) || pierBlocked(x, z) || !fits(x, z, PICKUP_FOOTPRINT + 6)) continue;
+        this.pickups.push({ kind, x, z, y, floating: false });
+        placed.push({ x, z, r: PICKUP_FOOTPRINT });
+        return;
+      }
+    });
   }
 
   /**

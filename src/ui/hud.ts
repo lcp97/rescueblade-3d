@@ -1,6 +1,15 @@
 import { MISSION } from '../sim/constants';
-import { Game } from '../sim/game';
+import { Game, MissionStats } from '../sim/game';
+import { formatTicks, LevelRecord, NewRecords } from './save';
+import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
+
+let bindings: Record<BindAction, string[]> | null = null;
+/** Lets the help tables show the player's own keys. */
+export function setHelpBindings(b: Record<BindAction, string[]>): void {
+  bindings = b;
+}
 import { Island } from '../sim/island';
+import { LEVELS } from '../sim/level';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -58,56 +67,152 @@ export class Hud {
     canvas.width = canvas.height = this.mapSize;
     this.mapCtx = canvas.getContext('2d')!;
     this.displayScore = game.score;
+    // Objective rows that apply to this level.
+    const L = game.level;
+    $('obj-buoys-row').hidden = L.goal !== 'pads-buoys';
+    $('obj-pads-row').hidden = L.goal !== 'pads-buoys';
+    $('obj-pickups-row').hidden = L.goal !== 'pickups';
+    $('obj-survivors-row').hidden = game.survivors.length === 0;
+    this.displayDamage = game.copter.damage;
   }
 
-  showBriefing(text: string, best: number): void {
+  private panel(cls: string, html: string): void {
     const panel = $('panel');
-    panel.className = 'panel briefing';
-    panel.innerHTML = `
-      <h1>RescueBlade <span>3D</span></h1>
-      <h2>Level 1</h2>
-      <p class="mission">${text.replace(/\n/g, '<br>')}</p>
-      <p class="hint">Rescue Control asks for <b>500 points</b>: each bell buoy and each helipad is worth 100.
-      Ring every buoy and touch every pad, following the arrow and the light beams, then land back on the orange base pad.</p>
-      ${best > 0 ? `<p class="best">Best score: ${best}</p>` : ''}
-      <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
-      ${controlsHelp()}`;
+    panel.className = `panel ${cls}`;
+    panel.innerHTML = html;
     panel.hidden = false;
+    focusFirst(panel);
+  }
+
+  showMenu(records: Record<string, LevelRecord>): void {
+    this.panel('menu', menuHtml(records));
+  }
+
+  /** Key remapping: click a key, then press the new one. `waiting` is the slot being changed. */
+  showControls(b: Record<BindAction, string[]>, waiting: string | null = null): void {
+    const rows = (Object.keys(BIND_LABELS) as BindAction[])
+      .map((a) => {
+        const slot = (i: number) => {
+          const id = `${a}:${i}`;
+          const label = waiting === id ? 'press a key…' : b[a][i] ? keyLabel(b[a][i]) : '+';
+          return `<button class="key${waiting === id ? ' waiting' : ''}" data-action="bind:${id}">${label}</button>`;
+        };
+        return `<tr><td>${BIND_LABELS[a]}</td><td>${slot(0)}${slot(1)}</td></tr>`;
+      })
+      .join('');
+    this.panel(
+      'controls-screen',
+      `<h1>Controls</h1>
+      <p class="hint small">Click a key and press the new one. Esc while waiting clears that slot.</p>
+      <table class="bind">${rows}</table>
+      ${GAMEPAD_HELP}
+      ${buttons([['resetkeys', 'Default keys'], ['back', 'Back']])}`,
+    );
+    if (waiting) document.querySelector<HTMLButtonElement>('button.key.waiting')?.focus();
+  }
+
+  showOptions(s: Settings): void {
+    const range = (id: keyof Settings, label: string, min: number, max: number, step: number, fmt: (v: number) => string) =>
+      `<label class="opt"><span>${label}</span><input type="range" data-setting="${id}" min="${min}" max="${max}" step="${step}" value="${s[id]}">
+      <output>${fmt(s[id] as number)}</output></label>`;
+    const check = (id: keyof Settings, label: string) =>
+      `<label class="opt"><span>${label}</span><input type="checkbox" data-setting="${id}" ${s[id] ? 'checked' : ''}><output></output></label>`;
+    const pct = (v: number) => `${Math.round(v * 100)}%`;
+    this.panel(
+      'options',
+      `<h1>Options</h1>
+      <div class="opts">
+        ${range('volume', 'Volume', 0, 1, 0.05, pct)}
+        ${range('engineVolume', 'Engine', 0, 1.5, 0.05, pct)}
+        ${range('wind', 'Wind', 0, 2, 0.1, (v) => (v === 0 ? 'calm (original)' : pct(v)))}
+        ${range('stickSensitivity', 'Stick sensitivity', 0.5, 1.5, 0.1, pct)}
+        ${check('invertClimb', 'Invert climb on the right stick')}
+        <label class="opt"><span>Graphics</span><select data-setting="quality">
+          ${(['low', 'medium', 'high'] as const).map((q) => `<option value="${q}" ${s.quality === q ? 'selected' : ''}>${q}</option>`).join('')}
+        </select><output></output></label>
+        ${check('hints', 'First-flight tips')}
+      </div>
+      ${buttons([['resethints', 'Show tips again'], ['controls', 'Keys'], ['back', 'Back']])}`,
+    );
+  }
+
+  showBriefing(text: string, record: LevelRecord): void {
+    const free = this.game.mode === 'free';
+    this.panel(
+      'briefing',
+      free
+        ? `<h1>Free <span>flight</span></h1>
+      <p class="mission">Fly anywhere you like.</p>
+      <p class="hint">No goals, no clock and a tank that never runs dry. Crashes still count, so mind the landings.
+      The winch, the props and the survivors are all there to play with.</p>
+      <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
+      ${buttons([['takeoff', 'Take off'], ['menu', 'Back']])}`
+        : `<h2>Level ${this.game.level.number}</h2>
+      <p class="mission">${text.replace(/\n/g, '<br>')}</p>
+      <p class="hint">${this.game.level.briefingHint}</p>
+      ${record.score > 0 ? `<p class="best">Best score: ${record.score}${record.ticks ? ` · best time ${formatTicks(record.ticks)}` : ''}</p>` : ''}
+      <p class="go">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>
+      ${buttons([['takeoff', 'Take off'], ['menu', 'Back']])}`,
+    );
   }
 
   showComplete(bonus: number, newBest: boolean): void {
     const panel = $('panel');
     panel.className = 'panel complete';
-    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">Superb piloting skills!<br>TimeBonus = ${bonus}</p>
+    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">${this.game.level.completeText}<br>TimeBonus = ${bonus}</p>
       ${newBest ? '<p class="best">NEW HI-SCORE!</p>' : ''}`;
     panel.hidden = false;
   }
 
-  showCompleteNext(score: number): void {
-    const panel = $('panel');
-    panel.innerHTML = `<h1>MISSION COMPLETE</h1><p class="mission">Score ${score}</p>
-      <p class="hint">More levels are on the way: this is the first playable build of the 3D remake.</p>
-      <p class="go">Press <kbd>Enter</kbd> to fly Level 1 again</p>`;
+  /** Mission debrief: what was done, against the level's records. */
+  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords): void {
+    const g = this.game;
+    const badge = (on: boolean) => (on ? ' <b class="new">NEW RECORD</b>' : '');
+    const rows: [string, string, string][] = [
+      ['Score', String(score) + badge(nr.score), old.score ? String(old.score) : '-'],
+      ['Time', formatTicks(stats.ticks) + badge(nr.ticks), old.ticks ? formatTicks(old.ticks) : '-'],
+      ['Damage taken', `${Math.round(stats.damageTaken)}%` + badge(nr.damage), old.damage >= 0 ? `${old.damage}%` : '-'],
+      ...((g.level.goal === 'pads-buoys'
+        ? [
+            ['Bell buoys', `${g.buoys.filter((b) => b.rung).length}/${g.buoys.length}`, ''],
+            ['Helipads', `${g.island.helipads.length}/${g.island.helipads.length}`, ''],
+          ]
+        : [['Pickups', `${g.pickups.filter((p) => p.state === 'delivered').length}/${g.pickups.length}`, '']]) as [string, string, string][]),
+      ...((g.survivors.length
+        ? [['Survivors saved', `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
+        : []) as [string, string, string][]),
+      ['Treasure chests', String(stats.treasures), ''],
+      ['Seagulls caught / hit', `${stats.gullsCaught} / ${stats.gullsHit}`, ''],
+    ];
+    this.panel(
+      'complete debrief',
+      `<h1>MISSION COMPLETE</h1>
+      <table class="stats"><tr><th></th><th>This flight</th><th>Record</th></tr>
+      ${rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).join('')}</table>
+      <p class="hint">${g.level.number < LEVELS.length ? `Level ${g.level.number + 1} is open in the menu.` : 'More levels are on the way.'}</p>
+      ${buttons([['again', 'Fly again'], ['menu', 'Menu']])}`,
+    );
   }
 
   showFailed(reason: 'damage' | 'fuel' | 'water'): void {
     const text = { damage: 'EXTREME DAMAGE!', fuel: 'OUT OF FUEL!', water: 'DITCHED IN THE SEA!' }[reason];
-    const panel = $('panel');
-    panel.className = 'panel failed';
-    panel.innerHTML = `<h1>MISSION FAILED</h1><p class="mission">${text}</p>
-      <p class="go">Press <kbd>Enter</kbd> or <kbd>R</kbd> to try again</p>`;
-    panel.hidden = false;
+    this.panel(
+      'failed',
+      `<h1>MISSION FAILED</h1><p class="mission">${text}</p>
+      <p class="go">Press <kbd>Enter</kbd> or <kbd>R</kbd> to try again</p>
+      ${buttons([['again', 'Try again'], ['menu', 'Menu']])}`,
+    );
   }
 
   showPause(paused: boolean): void {
-    const panel = $('panel');
     if (!paused) {
-      panel.hidden = true;
+      $('panel').hidden = true;
       return;
     }
-    panel.className = 'panel pause';
-    panel.innerHTML = `<h1>PAUSED</h1><p class="go"><kbd>P</kbd> resume · <kbd>R</kbd> restart</p>${controlsHelp()}`;
-    panel.hidden = false;
+    this.panel(
+      'pause',
+      `<h1>PAUSED</h1>${buttons([['resume', 'Resume'], ['again', 'Restart'], ['controls', 'Keys'], ['menu', 'Menu']])}${controlsHelp()}`,
+    );
   }
 
   hidePanel(): void {
@@ -162,6 +267,9 @@ export class Hud {
     const baseRow = $('obj-base');
     baseRow.classList.toggle('done', g.mission === 'complete');
     const saved = g.survivors.filter((s) => s.state === 'home').length;
+    const got = g.pickups.filter((p) => p.state === 'delivered').length;
+    $('obj-pickups').textContent = `${got}/${g.pickups.length}`;
+    $('obj-pickups-row').classList.toggle('done', got === g.pickups.length);
     $('obj-survivors').textContent = `${saved}/${g.survivors.length}`;
     $('obj-survivors').parentElement!.classList.toggle('done', saved === g.survivors.length);
 
@@ -195,7 +303,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       $('compass-arrow').style.transform = `rotate(${(rel * 180) / Math.PI}deg)`;
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = target.kind === 'buoy' ? 'Bell buoy' : target.kind === 'pad' ? 'Helipad' : 'Back to base';
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base' }[target.kind];
       $('compass-label').textContent = `${label} · ${Math.round(dist / 5)} m`;
       compass.hidden = false;
     } else {
@@ -242,6 +350,22 @@ export class Hud {
       ctx.fill();
       ctx.strokeStyle = '#fff';
       ctx.stroke();
+    }
+    if (g.level.goal === 'pickups') {
+      for (const p of g.pickups) {
+        if (p.state !== 'waiting') continue;
+        const [x, y] = toMap(p.x, p.z);
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 5, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 5, y);
+        ctx.closePath();
+        ctx.fillStyle = '#ffd23f';
+        ctx.fill();
+        ctx.strokeStyle = '#1d1a2b';
+        ctx.stroke();
+      }
     }
     for (const sv of g.survivors) {
       if (sv.state !== 'waiting') continue;
@@ -293,14 +417,63 @@ export class Hud {
   }
 }
 
+function buttons(list: [string, string][]): string {
+  return `<div class="buttons">${list.map(([a, t]) => `<button data-action="${a}">${t}</button>`).join('')}</div>`;
+}
+
+function focusFirst(panel: HTMLElement): void {
+  panel.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true });
+}
+
+/** The nine RescueBlade levels, as in the original menu (ChooseLevelButtons.ls). */
+const LEVEL_NAMES = [
+  'Helipads and bell buoys',
+  'The cable guy',
+  'Fire fighting',
+  'Oil rig',
+  'Storm rescue',
+  'Fuel rods',
+  'Snow fields',
+  'Warheads',
+  'The volcano',
+];
+
+function menuHtml(records: Record<string, LevelRecord>): string {
+  let total = 0;
+  const rows = LEVEL_NAMES.map((name, i) => {
+    const id = `rb${i + 1}`;
+    const rec = records[id];
+    total += rec?.score ?? 0;
+    const ready = i < LEVELS.length;
+    const score = String(rec?.score ?? 0).padStart(7, '0');
+    return `<button class="level" data-action="level:${id}" ${ready ? '' : 'disabled'}>
+      <span class="num">${i + 1}</span><span class="name">${name}</span>
+      <span class="score">${ready ? score : 'coming soon'}</span></button>`;
+  }).join('');
+  return `<h1>RescueBlade <span>3D</span></h1>
+    <div class="levels">${rows}</div>
+    <p class="total">TOTAL <b>${String(total).padStart(7, '0')}</b></p>
+    <p class="hint small">As in the original, levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 after 4 to 6.</p>
+    ${buttons([['free', 'Free flight'], ['options', 'Options'], ['controls', 'Controls']])}`;
+}
+
+const GAMEPAD_HELP = `<p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend,
+  A takes off, B brakes, X works the winch, Y changes camera, Start pauses, Select restarts.</p>`;
+
+function keys(a: BindAction, fallback: string[]): string {
+  const list = (bindings?.[a] ?? fallback).filter(Boolean);
+  return list.length ? list.map((c) => `<kbd>${keyLabel(c)}</kbd>`).join('') : '<kbd>-</kbd>';
+}
+
 function controlsHelp(): string {
+  const k = (a: BindAction) => keys(a, []);
   return `<table class="controls">
-    <tr><td><kbd>W</kbd><kbd>S</kbd></td><td>fly forward / back</td><td><kbd>↑</kbd><kbd>↓</kbd> or <kbd>Space</kbd><kbd>Shift</kbd></td><td>climb / descend</td></tr>
-    <tr><td><kbd>A</kbd><kbd>D</kbd></td><td>slide left / right</td><td><kbd>←</kbd><kbd>→</kbd> or <kbd>Q</kbd><kbd>E</kbd></td><td>turn</td></tr>
-    <tr><td><kbd>B</kbd></td><td>brake</td><td><kbd>C</kbd></td><td>change camera</td></tr>
-    <tr><td><kbd>F</kbd></td><td>winch: tap to lower / wind in</td><td><kbd>P</kbd></td><td>pause</td></tr>
-    <tr><td><kbd>M</kbd></td><td>sound on / off</td><td><kbd>H</kbd> or <kbd>F1</kbd></td><td>this help (pauses)</td></tr>
-    <tr><td><kbd>R</kbd> <kbd>R</kbd></td><td>restart (press twice)</td><td></td><td></td></tr>
+    <tr><td>${k('forward')}${k('back')}</td><td>fly forward / back</td><td>${k('climb')} ${k('descend')}</td><td>climb / descend</td></tr>
+    <tr><td>${k('left')}${k('right')}</td><td>slide left / right</td><td>${k('turnLeft')} ${k('turnRight')}</td><td>turn</td></tr>
+    <tr><td>${k('brake')}</td><td>brake</td><td>${k('camera')}</td><td>change camera</td></tr>
+    <tr><td>${k('winch')}</td><td>winch: tap to lower / wind in</td><td>${k('pause')}</td><td>pause</td></tr>
+    <tr><td>${k('mute')}</td><td>sound on / off</td><td>${k('help')}</td><td>this help (pauses)</td></tr>
+    <tr><td>${k('restart')}${k('restart')}</td><td>restart (press twice)</td><td></td><td></td></tr>
   </table>
-  <p class="pad">Gamepad: left stick flies, right stick turns and climbs, triggers climb / descend, B brakes, X works the winch.</p>`;
+  ${GAMEPAD_HELP}`;
 }
