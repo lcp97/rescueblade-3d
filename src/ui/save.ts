@@ -38,8 +38,33 @@ function write(key: string, value: unknown): void {
 
 export const EMPTY_RECORD: LevelRecord = { score: 0, ticks: 0, damage: -1, survivors: 0, completed: false };
 
+/**
+ * Records read back from storage, checked entry by entry, so a damaged or
+ * hand-edited save shows as "no record" instead of breaking the menu.
+ */
+export function sanitizeRecords(raw: unknown): Record<string, LevelRecord> {
+  const out: Record<string, LevelRecord> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const int = (v: unknown, min: number, def: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.round(v)) : def;
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[a-z0-9_-]{1,16}$/i.test(id) || !value || typeof value !== 'object') continue;
+    const r = value as Record<string, unknown>;
+    const rec: LevelRecord = {
+      score: int(r.score, 0, 0),
+      ticks: int(r.ticks, 0, 0),
+      damage: int(r.damage, -1, -1),
+      survivors: int(r.survivors, 0, 0),
+      completed: r.completed === true,
+    };
+    if (r.medal === 'gold' || r.medal === 'silver' || r.medal === 'bronze') rec.medal = r.medal;
+    out[id] = rec;
+  }
+  return out;
+}
+
 export function loadRecords(): Record<string, LevelRecord> {
-  const all = read<Record<string, LevelRecord>>(RECORDS_KEY, {});
+  const all = sanitizeRecords(read<Record<string, unknown>>(RECORDS_KEY, {}));
   // Builds before the records screen only saved the level 1 best score.
   if (!all.rb1) {
     let old = 0;

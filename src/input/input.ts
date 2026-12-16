@@ -10,9 +10,11 @@ export interface Actions {
   pause: boolean;
   mute: boolean;
   help: boolean;
-  /** Menu navigation: arrows or d-pad, and gamepad A on the focused button. */
+  /** Menu navigation: up / down arrows or d-pad, and gamepad A on the focused button. */
   navPrev: boolean;
   navNext: boolean;
+  /** Left (-1) or right (+1): changes the focused slider or list, else moves the focus. */
+  navSide: number;
   confirm: boolean;
   /** Escape or gamepad B in menus. */
   back: boolean;
@@ -152,8 +154,9 @@ export class Input {
       pause: this.tapped('pause') || btn(9),
       mute: this.tapped('mute'),
       help: this.tapped('help'),
-      navPrev: p.has('ArrowUp') || p.has('ArrowLeft') || btn(12) || btn(14),
-      navNext: p.has('ArrowDown') || p.has('ArrowRight') || btn(13) || btn(15),
+      navPrev: p.has('ArrowUp') || btn(12),
+      navNext: p.has('ArrowDown') || btn(13),
+      navSide: (p.has('ArrowRight') || btn(15) ? 1 : 0) - (p.has('ArrowLeft') || btn(14) ? 1 : 0),
       confirm: btn(0),
       back: p.has('Escape') || btn(1),
     };
