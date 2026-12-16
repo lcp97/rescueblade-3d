@@ -105,7 +105,10 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   const ev: CopterEvents = { splash: false, hit: false, refuel: false };
   const throttle = COPTER.throttle;
 
-  // doKeys
+  // doKeys. Remake: a destroyed copter no longer answers the controls (the
+  // original stopped reading the keys once the mission had failed).
+  const wrecked = c.damage >= 100;
+  if (wrecked) input = NO_CONTROLS;
   c.heading += input.yaw * REMAKE.yawStep * RAD;
   c.pitch = tiltTowards(c.pitch, input.pitch);
   c.roll = tiltTowards(c.roll, input.roll);
@@ -148,7 +151,7 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   const fx = Math.cos(c.heading);
   const fz = Math.sin(c.heading);
   // The cyclic needs a turning rotor.
-  const bite = c.autorotating ? Math.max(0.3, c.rotor) : 1;
+  const bite = wrecked ? 0 : c.autorotating ? Math.max(0.3, c.rotor) : 1;
   const forward = throttle * Math.sin(c.pitch * RAD) * bite;
   const side = throttle * Math.sin(c.roll * RAD) * bite;
   c.vx += fx * forward - fz * side;

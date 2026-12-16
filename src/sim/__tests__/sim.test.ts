@@ -810,3 +810,39 @@ describe('remake flight and medals', () => {
     expect(medalFor(LEVEL1, 400 * 30, 0)).toBe('bronze');
   });
 });
+
+describe('check-up fixes', () => {
+  test('a destroyed copter does not answer the controls', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    const c = g.copter;
+    c.y += 150;
+    c.contact = 'none';
+    c.damage = 100;
+    const heading = c.heading;
+    for (let i = 0; i < 20; i++) g.step({ pitch: 1, roll: 1, yaw: 1, lift: 1, brake: false });
+    expect(g.mission).toBe('failed');
+    expect(c.heading).toBe(heading);
+    expect(Math.hypot(c.vx, c.vz)).toBeLessThan(0.2);
+  });
+
+  test('out of fuel on top of a buoy fails the mission instead of hanging forever', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    g.windScale = 0;
+    const c = g.copter;
+    const b = g.buoys[0];
+    c.x = b.x;
+    c.z = b.z;
+    c.y = 80;
+    c.contact = 'none';
+    c.fuel = 0;
+    let ticks = 0;
+    while (g.mission === 'running' && ticks < 600) {
+      g.step(NO_CONTROLS);
+      ticks++;
+    }
+    expect(g.mission).toBe('failed');
+    expect(g.failReason).toBe('fuel');
+  });
+});
