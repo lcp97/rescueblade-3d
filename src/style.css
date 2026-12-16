@@ -65,6 +65,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #58b6f0; fon
 .panel h1 span { color: var(--orange); }
 .panel h2 { margin: 2px 0 10px; font-size: 18px; opacity: 0.8; }
 .panel.failed h1 { color: #ff7a6b; }
+/* Low on the screen, so the wreck stays in view. */
+.panel.failed { top: auto; bottom: 12vh; transform: translateX(-50%); }
 .panel.complete h1 { color: var(--green); }
 .panel .mission { font-size: 22px; font-weight: bold; margin: 10px 0; }
 .panel .hint { font-size: 15px; opacity: 0.9; }

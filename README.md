@@ -26,6 +26,8 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Survivors run to the copter: land within about 170 px of waiting survivors and they run aboard by themselves (500 points each), as many as there are free seats. Survivors on a raft still need the winch.
 - Medals per level: bronze for finishing, silver and gold for beating the level's time and damage targets. The debrief shows the medal and the targets for the next one, and the menu shows the best medal for each level.
 - Visible damage: soot and dents appear on the hull as damage grows, the windscreen cracks past 45%, grey smoke trails from 40% and thick black smoke from 70% (as in `Smoke.ls`), and the tail fin rattles past 60%.
+- Critical damage: from 80% a cockpit siren whoops until the copter is repaired or lost, and thick black smoke and flames pour out of the exhausts.
+- Destruction: at 100% damage the copter blows up with a flash, a fireball and a shock wave. The hull breaks behind the cabin, the four blades, the tail rotor and the skids fly off with burning debris, and the cabin burns where it lands, with a scorch mark and a column of smoke (the explosion is the original missile blast, `Missile.ls`, and the crackle is the original flames sound). Wrecked in the sea, the turning blades snap on the water and the copter rolls over and sinks in a stream of bubbles. The camera circles the wreck, and the failure panel waits two seconds and sits low on the screen so the wreck stays in view.
 - Knocks are felt: hits, gulls and buoy bumps shake the camera and throw sparks, and rumble the gamepad (or vibrate a phone). Both can be turned off in Options.
 - Landing aids: the skids' suspension compresses on touchdown, and a descent meter turns yellow near the hard-landing limit and red past it ("TOO FAST").
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
@@ -89,6 +91,7 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 - Bell buoys are solid: the copter bounces off them and can ring them by bumping.
 - Wind, ground effect and the pull of the load on the cable are not in the original.
 - Translational lift, the hover penalty out of ground effect, autorotation, the four-seat cabin, survivors running aboard, medals, visible damage marks and the camera shake are remake additions.
+- The explosion and the wreck, the sinking copter and the critical-damage siren are remake additions. The siren replaces the original warning beep for high damage; the beep is kept for low fuel.
 - An empty tank no longer fails the mission at once as in `Mission.ls`: the copter autorotates, and the mission fails only if it ends up on the ground with no fuel and no helipad under it.
 - In the sea the winch man floats; in the original he sank slowly.
 - Staying in the water for 1.5 s, or diving more than 12 px under the surface, wrecks the copter ("DITCHED IN THE SEA!"), on top of the original 1% damage per tick.

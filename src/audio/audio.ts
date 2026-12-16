@@ -18,6 +18,8 @@ export type SoundName =
   | 'hit'
   | 'hit-gull'
   | 'crash'
+  | 'explosion'
+  | 'flames'
   | 'winch-down'
   | 'winch-up'
   | `guy-down-${1 | 2 | 3 | 4 | 5 | 6 | 7}`
@@ -43,6 +45,8 @@ const NAMES: SoundName[] = [
   'hit',
   'hit-gull',
   'crash',
+  'explosion',
+  'flames',
   'winch-down',
   'winch-up',
   'guy-down-1',
@@ -78,6 +82,7 @@ export class Sound {
   private buffers = new Map<SoundName, AudioBuffer>();
   private channels = new Map<number, AudioBufferSourceNode>();
   private engine: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private alarm: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private loading: Promise<void> | null = null;
   muted = false;
   private volume = 0.8;
@@ -180,6 +185,7 @@ export class Sound {
   stopAll(): void {
     for (const s of this.channels.values()) s.stop();
     this.channels.clear();
+    this.setAlarm(false);
   }
 
   /** Looping engine whose pitch and volume follow the rotor load. */
@@ -207,6 +213,31 @@ export class Sound {
     this.engine.src.playbackRate.setTargetAtTime(0.9 + load * 0.25, t, 0.1);
   }
 
+  /**
+   * Remake: a cockpit siren for critical damage, a rising "whoop" every 0.8 s.
+   * Synthesised once into a looping buffer, so pausing the audio context and
+   * muting freeze it like every other sound.
+   */
+  setAlarm(on: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    if (on && !this.alarm) {
+      const src = ctx.createBufferSource();
+      src.buffer = sirenBuffer(ctx);
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.22;
+      src.connect(gain).connect(this.master);
+      src.start();
+      this.alarm = { src, gain };
+    } else if (!on && this.alarm) {
+      const a = this.alarm;
+      this.alarm = null;
+      a.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+      a.src.stop(ctx.currentTime + 0.2);
+    }
+  }
+
   setListener(pos: { x: number; y: number; z: number }, forward: { x: number; y: number; z: number }): void {
     const l = this.ctx?.listener;
     if (!l || !l.positionX) return;
@@ -220,4 +251,27 @@ export class Sound {
     l.upY.value = 1;
     l.upZ.value = 0;
   }
+}
+
+let siren: AudioBuffer | null = null;
+
+/** 0.5 s sweep from 560 to 1120 Hz, then 0.3 s of silence. */
+function sirenBuffer(ctx: AudioContext): AudioBuffer {
+  if (siren && siren.sampleRate === ctx.sampleRate) return siren;
+  const rate = ctx.sampleRate;
+  const on = 0.5;
+  const buf = ctx.createBuffer(1, Math.round(rate * 0.8), rate);
+  const d = buf.getChannelData(0);
+  let phase = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / rate;
+    if (t >= on) break;
+    const f = 560 + 560 * (t / on);
+    phase += (2 * Math.PI * f) / rate;
+    const env = Math.min(1, t / 0.02, (on - t) / 0.06);
+    // A soft square: a siren's buzz without the harshness of a pure square wave.
+    d[i] = Math.tanh(3 * Math.sin(phase)) * 0.8 * env;
+  }
+  siren = buf;
+  return buf;
 }
