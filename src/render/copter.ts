@@ -27,6 +27,8 @@ export interface CopterModel {
   fin: THREE.Mesh;
   /** Soot, dents and cracks, each shown above a damage level (percent). */
   damage: { mesh: THREE.Object3D; from: number }[];
+  /** Flames licking out of the exhausts at critical damage. */
+  exhaustFire: THREE.Mesh[];
 }
 
 const ORANGE = new THREE.Color(0xf0642d);
@@ -237,6 +239,7 @@ export function buildCopter(): CopterModel {
 
   const hull = fuselage();
   body.add(hull);
+  const exhaustFire: THREE.Mesh[] = [];
 
   // Engine deck: fairing, two intakes with grilles, exhausts, mast.
   const deck = mesh(new RoundedBoxGeometry(30, 7, 15, 3, 3), 0xf0642d, -5, 15.6, 0);
@@ -248,6 +251,16 @@ export function buildCopter(): CopterModel {
     const ex = mesh(new THREE.CylinderGeometry(1.6, 2, 5, 14, 1, true).rotateZ(Math.PI / 2 - 0.25), 0x4a4d57, -21, 16.5, side * 4.5);
     body.add(ex);
     body.add(mesh(new THREE.CircleGeometry(1.5, 14).rotateY(-Math.PI / 2), 0x14151a, -23.5, 17.1, side * 4.5));
+    // Flame out of the exhaust, pointing back (cone tip along -x), hidden until critical damage.
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(2.4, 11, 8).translate(0, 5.5, 0).rotateZ(Math.PI / 2 - 0.25),
+      new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    flame.position.set(-23.6, 17.1, side * 4.5);
+    flame.userData.noOutline = true;
+    flame.visible = false;
+    body.add(flame);
+    exhaustFire.push(flame);
   }
   // Panel lines on the deck.
   for (const x of [-12, 2]) body.add(mesh(new THREE.BoxGeometry(0.3, 6.8, 15.2), 0xc84a1e, x, 15.7, 0));
@@ -405,7 +418,7 @@ export function buildCopter(): CopterModel {
   shadows(root, true, false);
   rotorDisc.castShadow = false;
   const damage = damageMarks(body);
-  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, damage };
+  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, damage, exhaustFire };
 }
 
 /** A point on the hull at station x and angle a (0 = starboard, PI/2 = top), with its outward normal. */

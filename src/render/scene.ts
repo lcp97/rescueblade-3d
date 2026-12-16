@@ -5,6 +5,7 @@ import { TileType } from '../sim/level';
 import type { Person } from './people';
 import { TICK_RATE, WINCH } from '../sim/constants';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
+import { Wreck, WreckKind } from './wreck';
 
 /** Light beam and floating marker over a goal still to reach. */
 interface Beacon {
@@ -129,6 +130,10 @@ export class SceneView {
   private pickupBeacons: Beacon[] = [];
   private levelId = '';
   private padBeacons: Beacon[] = [];
+  private wreck: Wreck;
+  /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
+  private wreckHeading = 0;
+  private lastHeading = 0;
 
   constructor(canvas: HTMLCanvasElement, private game: Game) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -136,6 +141,8 @@ export class SceneView {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // The wreck's broken hull is cut with clipping planes.
+    this.renderer.localClippingEnabled = true;
 
     this.camera = new THREE.PerspectiveCamera(60, 1, 2, 12000);
     this.scene.fog = new THREE.Fog(SKY_HORIZON, 1400, 4200);
@@ -159,6 +166,7 @@ export class SceneView {
     this.world = this.buildLevel();
     this.copter = buildCopter();
     this.scene.add(this.copter.root);
+    this.wreck = new Wreck(this.scene, this.copter, () => this.game.island);
 
     // Winch man on his cable, and the props he can hook.
     this.winchMan = buildWinchMan();
@@ -210,12 +218,13 @@ export class SceneView {
     }
 
     const smokeMat = new THREE.MeshLambertMaterial({ color: 0x55535a, transparent: true, opacity: 0.6, flatShading: true });
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 28; i++) {
       const s = new THREE.Mesh(new THREE.IcosahedronGeometry(7, 0), smokeMat.clone());
       s.visible = false;
       this.scene.add(s);
       this.smoke.push(s);
     }
+    this.wreck.warmUp(this.renderer, this.camera, this.scene);
   }
 
   private buildPickups(): void {
@@ -303,6 +312,23 @@ export class SceneView {
     this.buildPickups();
     this.camInit = false;
     this.resetGulls();
+    this.wreck.reset();
+    this.copter.root.visible = true;
+  }
+
+  /** The copter is destroyed: it blows up, or (in the sea) breaks up and sinks. */
+  destroy(kind: WreckKind): void {
+    if (this.wreck.active) return;
+    this.wreckHeading = this.lastHeading;
+    const c = this.game.copter;
+    // Velocity in units per second (the sim moves per 30 Hz tick).
+    const vel = new THREE.Vector3(c.vx, c.vy, c.vz).multiplyScalar(TICK_RATE);
+    if (kind === 'ditch') vel.y = 0;
+    this.wreck.start(kind, vel);
+    if (kind === 'explode') {
+      this.impact(1);
+      if (this.shakeEnabled) this.shakeAmp = Math.max(this.shakeAmp, 16);
+    } else if (this.shakeEnabled) this.shakeAmp = Math.max(this.shakeAmp, 6);
   }
 
   /**
@@ -385,6 +411,8 @@ export class SceneView {
     m.skids.position.y = this.susp;
     m.root.position.set(x, y, z);
     m.root.rotation.y = -heading;
+    m.root.visible = !this.wreck.active;
+    this.lastHeading = heading;
     m.body.rotation.set((roll * Math.PI) / 180, 0, (-pitch * Math.PI) / 180);
     const c = g.copter;
     const engineOn = c.fuel > 0 && c.damage < 100 && g.mission !== 'briefing';
@@ -401,28 +429,45 @@ export class SceneView {
 
     // Blob shadow on whatever is below.
     const agl = y - 16 - c.groundY;
+    this.blob.visible = !this.wreck.active;
     this.blob.position.set(x, c.groundY + 0.8, z);
     const s = THREE.MathUtils.clamp(1 - agl / 400, 0.3, 1);
     this.blob.scale.setScalar(s);
     (this.blob.material as THREE.MeshBasicMaterial).opacity = 0.32 * s;
 
     // Smoke: thin grey wisps from 40% damage, then the thick black smoke of
-    // Smoke.ls above 70% (every 6 ticks).
-    // Timed on the clock rather than on tick multiples, so slow frames still puff.
-    const smokeEvery = c.damage > 70 ? 6 / 30 : 14 / 30;
-    if (c.damage > 40 && this.time - this.lastSmokeTime >= smokeEvery) {
+    // Smoke.ls above 70%; at 80% (critical) it pours out of both exhausts,
+    // with flames. Timed on the clock rather than on tick multiples, so slow
+    // frames still puff.
+    const critical = c.damage >= 80 && !this.wreck.active && g.mission !== 'briefing';
+    const smokeEvery = critical ? 3 / 30 : c.damage > 70 ? 6 / 30 : 14 / 30;
+    if (c.damage > 40 && !this.wreck.active && this.time - this.lastSmokeTime >= smokeEvery) {
       this.lastSmokeTime = this.time;
       const p = this.smoke[this.smokeIndex++ % this.smoke.length];
       p.visible = true;
-      p.position.set(x - Math.cos(heading) * 20, y + 8, z - Math.sin(heading) * 20);
+      if (critical) {
+        m.root.updateMatrixWorld(true);
+        m.exhaustFire[this.smokeIndex % 2].getWorldPosition(p.position);
+        p.position.y += 3;
+      } else {
+        p.position.set(x - Math.cos(heading) * 20, y + 8, z - Math.sin(heading) * 20);
+      }
       p.userData.age = 0;
-      p.scale.setScalar(c.damage > 70 ? 0.6 : 0.4);
-      (p.material as THREE.MeshLambertMaterial).color.set(c.damage > 70 ? 0x3a3840 : 0x9a98a0);
+      p.scale.setScalar(critical ? 0.75 : c.damage > 70 ? 0.6 : 0.4);
+      (p.material as THREE.MeshLambertMaterial).color.set(critical ? 0x2c2a30 : c.damage > 70 ? 0x3a3840 : 0x9a98a0);
+    }
+    for (const f of m.exhaustFire) {
+      f.visible = critical;
+      if (critical) {
+        f.scale.set(0.8 + Math.random() * 0.4, 0.7 + Math.random() * 0.7, 0.8 + Math.random() * 0.4);
+        (f.material as THREE.MeshBasicMaterial).color.setHSL(0.06 + Math.random() * 0.06, 1, 0.55);
+      }
     }
     // Visible damage: marks past their level, a rattling fin when it is bad.
     for (const d of m.damage) d.mesh.visible = c.damage >= d.from;
     m.fin.rotation.x = c.damage > 60 && engineOn ? Math.sin(this.time * 47) * 0.05 * ((c.damage - 60) / 40) : 0;
     this.animateSparks(dt);
+    this.wreck.update(dt);
     for (const p of this.smoke) {
       if (!p.visible) continue;
       p.userData.age += dt;
@@ -462,7 +507,14 @@ export class SceneView {
     this.animateAmbient(dt, alpha, prev, cur);
     this.world.sea.update(this.time);
 
-    this.updateCamera(x, y, z, heading, dt);
+    if (this.wreck.active) {
+      // Circle slowly round the wreck, pulling back a little.
+      const f = this.wreck.focus;
+      const pull = 1 + 0.45 * Math.min(1, this.wreck.t / 2.5);
+      this.updateCamera(f.x, f.y, f.z, this.wreckHeading + this.wreck.t * 0.22, dt, pull);
+    } else {
+      this.updateCamera(x, y, z, heading, dt);
+    }
 
     // Keep the shadow camera centred on the copter.
     this.sun.position.set(x + 500, y + 900, z + 300);
@@ -506,7 +558,7 @@ export class SceneView {
 
   private renderWinch(alpha: number): void {
     const w = this.game.winch;
-    const out = w.length > 0 || w.lowering;
+    const out = (w.length > 0 || w.lowering) && !this.wreck.active;
     const man = this.winchMan;
     man.root.visible = out;
     this.cable.visible = out;
@@ -535,7 +587,7 @@ export class SceneView {
     }
     this.game.pickups.forEach((p, i) => {
       const m = this.pickups[i];
-      m.visible = p.state !== 'delivered';
+      m.visible = p.state !== 'delivered' && !(p.state === 'cable' && this.wreck.active);
       if (p.state === 'cable') {
         m.position.set(gx, gy - WINCH.feet - 12, gz);
         m.rotation.z = Math.sin(this.time * 3 + i) * 0.15;
@@ -560,7 +612,7 @@ export class SceneView {
         v.raft.position.y = bob;
         v.raft.rotation.z = Math.sin(t * 1.1 + i) * 0.06;
       }
-      v.root.visible = s.state !== 'aboard';
+      v.root.visible = s.state !== 'aboard' && !(s.state === 'cable' && this.wreck.active);
       if (s.state === 'waiting' && s.running) {
         // Running to the copter (remake, Choplifter style).
         const c = g.copter;
@@ -721,7 +773,8 @@ export class SceneView {
       } else if (v.state === 'fly' && s.state === 'dead') {
         this.hitGull(v, copterVel);
       } else if (v.state === 'fly' && s.state === 'cable') {
-        // Caught: dangling under the winch man, flapping hard.
+        // Caught: dangling under the winch man, flapping hard (hidden once the copter is wrecked).
+        v.root.visible = !this.wreck.active;
         v.root.position.set(manX, manY - WINCH.feet - 4, manZ);
         v.root.rotation.set(0.4, t * 2, Math.sin(t * 7) * 0.3);
         const flap = Math.sin(t * 24) * 0.9;
@@ -819,7 +872,7 @@ export class SceneView {
     }
   }
 
-  private updateCamera(x: number, y: number, z: number, heading: number, dt: number): void {
+  private updateCamera(x: number, y: number, z: number, heading: number, dt: number, pull = 1): void {
     const fx = Math.cos(heading);
     const fz = Math.sin(heading);
     const want = new THREE.Vector3();
@@ -837,6 +890,11 @@ export class SceneView {
         want.set(x + fz * 260, y + 40, z - fx * 260);
         look.set(x, y, z);
         break;
+    }
+    if (pull !== 1) {
+      // Wreck: look at it, from a little further away.
+      look.set(x, y, z);
+      want.sub(look).multiplyScalar(pull).add(look);
     }
     const ground = this.game.island.terrainHeight(want.x, want.z);
     want.y = Math.max(want.y, Math.max(ground, 0) + 25);

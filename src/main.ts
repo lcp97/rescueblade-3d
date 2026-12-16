@@ -2,7 +2,7 @@ import './style.css';
 import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { SceneView, snapshot, Snapshot } from './render/scene';
-import { TICK_SECONDS } from './sim/constants';
+import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode } from './sim/game';
 import { LEVEL1, LEVELS, LevelDef, medalFor } from './sim/level';
 import { Hints } from './ui/hints';
@@ -56,6 +56,10 @@ let knockedThisTick = false;
 let restartArmedAt = -Infinity;
 const RESTART_WINDOW = 1500;
 let completeShownNext = false;
+/** The failure panel waits a moment, so the explosion can be seen. */
+let failShown = false;
+/** Tick (endTicks) of the next crackle of flames on the burning wreck. */
+let nextFlames = Infinity;
 let oofCount = 0;
 
 const GRAB_TEXT = {
@@ -218,6 +222,8 @@ function newGame(m: GameMode, def: LevelDef = level): void {
   prev = cur = snapshot(game);
   paused = false;
   completeShownNext = false;
+  failShown = false;
+  nextFlames = Infinity;
   if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
 }
 
@@ -306,7 +312,9 @@ function handle(events: GameEvent[]): void {
         sound.play('refuel', 3, { ifFree: true, volume: 0.6 });
         break;
       case 'warning':
-        sound.play('fuel-low', 3, { ifFree: true, volume: 0.7 });
+        // Score&Bars.ls beeps for low fuel and for high damage; the remake has
+        // a siren for critical damage instead, so the beep is for fuel only.
+        if (game.copter.fuel < MISSION.lowFuelPercent) sound.play('fuel-low', 3, { ifFree: true, volume: 0.7 });
         break;
       case 'complete':
         sound.play('mission-complete', 1);
@@ -314,9 +322,24 @@ function handle(events: GameEvent[]): void {
         break;
       case 'failed':
         sound.play('mission-failed', 1);
-        if (e.reason !== 'fuel') knock(1);
-        if (e.reason !== 'fuel') sound.play('crash', 4);
-        hud.showFailed(e.reason);
+        sound.setAlarm(false);
+        if (e.reason === 'damage') {
+          // Remake: the copter blows up.
+          view.destroy('explode');
+          input.rumble(1, 700);
+          sound.play('explosion', 5);
+          sound.play('crash', 4);
+          nextFlames = 12;
+        } else if (e.reason === 'water') {
+          // Remake: the blades snap on the water and the copter rolls over and sinks.
+          view.destroy('ditch');
+          knock(0.8, false);
+          sound.play('crash', 4);
+          sound.play('splash', 5);
+        } else {
+          hud.showFailed(e.reason);
+          failShown = true;
+        }
         break;
     }
   }
@@ -372,6 +395,14 @@ function frame(now: number): void {
     }
     if (completeShownNext && a.restart) restart();
   } else if (game.mission === 'failed') {
+    if (!failShown && game.endTicks >= 60 && game.failReason) {
+      failShown = true;
+      hud.showFailed(game.failReason);
+    }
+    if (game.endTicks >= nextFlames) {
+      sound.play('flames', 6, { volume: 0.55 });
+      nextFlames += 80;
+    }
     // Mission.ls goes back to the briefing 200 ticks after a failure.
     if (a.restart || (a.start && !a.confirm) || game.endTicks >= 200) restart();
   }
@@ -388,6 +419,8 @@ function frame(now: number): void {
   }
 
   const c = game.copter;
+  // Remake: a siren while the damage is critical.
+  sound.setAlarm(screen === 'level' && game.mission === 'running' && c.damage >= MISSION.highDamagePercent && c.damage < 100);
   sound.setEngine(game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
   const l = view.listener();
   sound.setListener(l.pos, l.forward);
