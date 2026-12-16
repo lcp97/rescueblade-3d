@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeRigid } from './merge';
 import { addOutline, shadows, toon } from './toon';
 
 /**
@@ -418,6 +419,11 @@ export function buildCopter(): CopterModel {
   shadows(root, true, false);
   rotorDisc.castShadow = false;
   const damage = damageMarks(body);
+  // Merge what moves together (hull, each blade, tail rotor, skids, fin). The
+  // lights, the rotor disc, the flames and the damage marks stay on their own:
+  // they are switched on and off while flying.
+  const arms = rotor.children.filter((c) => c.children.length > 0);
+  mergeRigid(root, [body, rotor, ...arms, tailRotor, skids, fin], [...strobe, beacon]);
   return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, damage, exhaustFire };
 }
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Island, SceneryItem, rng, valueNoise } from '../sim/island';
+import { mergeInCells, mergeRigid, Part, toPart } from './merge';
 import {
   buildBeachBits,
   buildBoat,
@@ -36,6 +36,8 @@ const PEAK = new THREE.Color(0xd2c9b8);
 
 /** Grid spacing of the terrain mesh, in stage pixels. */
 const TERRAIN_STEP = 6;
+/** Quads along the side of a terrain tile (see buildTerrain). */
+const TERRAIN_TILE = 56;
 
 function smooth01(e0: number, e1: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -118,7 +120,7 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
  * per vertex, with a fine grain added in the fragment shader so close-ups
  * read as grass, sand and rock instead of flat paint.
  */
-export function buildTerrain(island: Island): THREE.Mesh {
+export function buildTerrain(island: Island): THREE.Group {
   const extent = island.radius * 1.35;
   const n = Math.ceil((extent * 2) / TERRAIN_STEP);
   const geo = new THREE.PlaneGeometry(n * TERRAIN_STEP, n * TERRAIN_STEP, n, n).rotateX(-Math.PI / 2);
@@ -175,9 +177,41 @@ export function buildTerrain(island: Island): THREE.Mesh {
         }`,
       );
   };
-  const m = new THREE.Mesh(geo, mat);
-  m.receiveShadow = true;
-  return m;
+  // Cut the grid into square tiles that share the vertex buffers, so the
+  // tiles behind the camera are not drawn.
+  const out = new THREE.Group();
+  const row = n + 1;
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  for (let tz = 0; tz < n; tz += TERRAIN_TILE) {
+    for (let tx = 0; tx < n; tx += TERRAIN_TILE) {
+      const x1 = Math.min(n, tx + TERRAIN_TILE);
+      const z1 = Math.min(n, tz + TERRAIN_TILE);
+      const index: number[] = [];
+      box.makeEmpty();
+      for (let j = tz; j < z1; j++) {
+        for (let i = tx; i < x1; i++) {
+          const a = j * row + i;
+          const b = a + 1;
+          const c = a + row;
+          const d = c + 1;
+          index.push(a, c, b, c, d, b);
+        }
+      }
+      for (let j = tz; j <= z1; j++) for (let i = tx; i <= x1; i++) box.expandByPoint(v.fromBufferAttribute(pos, j * row + i));
+      const tile = new THREE.BufferGeometry();
+      tile.setAttribute('position', pos);
+      tile.setAttribute('normal', nor);
+      tile.setAttribute('color', geo.attributes.color);
+      tile.setIndex(index);
+      tile.boundingBox = box.clone();
+      tile.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      const m = new THREE.Mesh(tile, mat);
+      m.receiveShadow = true;
+      out.add(m);
+    }
+  }
+  return out;
 }
 
 /**
@@ -320,6 +354,8 @@ export interface WorldView {
   floaters: Floater[];
   gulls: Gull[];
   sailboats: Sailboat[];
+  /** Small scenery (grass, flowers, shells) that low quality leaves out. */
+  detail: THREE.Object3D[];
 }
 
 export function buildWorld(island: Island): WorldView {
@@ -352,8 +388,10 @@ export function buildWorld(island: Island): WorldView {
     }
   }
 
-  group.add(buildScenery(island));
-  group.add(buildBeachDecor(island));
+  const scenery = buildScenery(island);
+  const beach = buildBeachDecor(island);
+  group.add(scenery.main, scenery.detail, beach);
+  const detail: THREE.Object3D[] = [scenery.detail, beach];
 
   // Pier with two moored boats.
   const floaters: Floater[] = [];
@@ -405,15 +443,33 @@ export function buildWorld(island: Island): WorldView {
     c.rotation.y = rand() * Math.PI;
     clouds.add(c);
   }
+  // Every cloud drifts together: one mesh for the lot.
+  mergeRigid(clouds);
   group.add(clouds);
-  return { group, sea, pads, clouds, beams, floaters, gulls, sailboats };
+  return { group, sea, pads, clouds, beams, floaters, gulls, sailboats, detail };
+}
+
+/** Size of the square cells the scenery is merged in, in stage pixels. */
+const SCENERY_CELL = 300;
+
+const swayCache = new Map<THREE.Material, THREE.Material>();
+function swayOf(mat: THREE.Material): THREE.Material {
+  let m = swayCache.get(mat);
+  if (!m) {
+    m = swaying(mat);
+    swayCache.set(mat, m);
+  }
+  return m;
 }
 
 /**
- * Vegetation, rocks and beach props merged into one mesh per material: a few
- * draw calls instead of thousands, which matters on phones.
+ * Vegetation, rocks and beach props. Colours are baked into the vertices and
+ * everything is merged per map cell: a handful of draw calls instead of
+ * thousands, and the cells out of view (or out of the shadow map) are skipped.
+ * Returns the main scenery and the small detail (grass, flowers) apart, so
+ * low quality can leave the detail out.
  */
-function buildScenery(island: Island): THREE.Group {
+function buildScenery(island: Island): { main: THREE.Group; detail: THREE.Group } {
   const variants = (make: (seed: number) => THREE.Object3D) => [0, 1, 2, 3].map((v) => make(v + 1));
   const protos: Record<SceneryItem['kind'], THREE.Object3D[]> = {
     palm: variants(buildPalm),
@@ -435,8 +491,9 @@ function buildScenery(island: Island): THREE.Group {
     flower: 1.2,
     umbrella: 1.1,
   };
-  const shadowless = new Set<SceneryItem['kind']>(['grass', 'flower']);
-  const byMaterial = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean; sway: boolean }>();
+  const small = new Set<SceneryItem['kind']>(['grass', 'flower']);
+  const main: CellPart[] = [];
+  const detail: CellPart[] = [];
   const holder = new THREE.Group();
   for (const s of island.scenery) {
     const list = protos[s.kind];
@@ -446,46 +503,42 @@ function buildScenery(island: Island): THREE.Group {
     holder.scale.setScalar(s.scale * scale[s.kind]);
     holder.add(obj);
     holder.updateMatrixWorld(true);
-    const cast = !shadowless.has(s.kind);
     const flex = FLEX[s.kind] ?? 0;
     const height = 30 * s.scale * scale[s.kind];
     obj.traverse((o) => {
       if (!(o instanceof THREE.Mesh) || o.userData.noOutline) return;
-      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-      g.applyMatrix4(o.matrixWorld);
-      // Bend grows with height above the foot, so trunks stay planted.
-      const pos = g.attributes.position;
-      const bend = new Float32Array(pos.count);
-      for (let i = 0; i < pos.count; i++) {
-        const h = Math.max(0, pos.getY(i) - s.y) / height;
-        bend[i] = flex * Math.min(2, Math.pow(h, 1.5));
+      // Grass and flowers are too small to be worth a shadow.
+      o.castShadow = !small.has(s.kind);
+      o.receiveShadow = true;
+      const part = toPart(o, o.matrixWorld);
+      if (flex > 0) {
+        // Bend grows with height above the foot, so trunks stay planted.
+        const pos = part.geo.attributes.position;
+        const bend = new Float32Array(pos.count);
+        for (let i = 0; i < pos.count; i++) {
+          const h = Math.max(0, pos.getY(i) - s.y) / height;
+          bend[i] = flex * Math.min(2, Math.pow(h, 1.5));
+        }
+        part.geo.setAttribute('bend', new THREE.BufferAttribute(bend, 1));
+        part.mat = swayOf(part.mat);
+        part.key += '|sway';
       }
-      g.setAttribute('bend', new THREE.BufferAttribute(bend, 1));
-      const mat = o.material as THREE.Material;
-      const key = `${mat.uuid}|${cast}|${flex > 0}`;
-      const entry = byMaterial.get(key) ?? { mat, geos: [], cast, sway: flex > 0 };
-      entry.geos.push(g);
-      byMaterial.set(key, entry);
+      (small.has(s.kind) ? detail : main).push({ ...part, x: s.x, z: s.z });
     });
     holder.remove(obj);
   }
-  const out = new THREE.Group();
-  for (const { mat, geos, cast, sway } of byMaterial.values()) {
-    const m = new THREE.Mesh(mergeGeometries(geos), sway ? swaying(mat) : mat);
-    m.castShadow = cast;
-    m.receiveShadow = true;
-    out.add(m);
-  }
-  return out;
+  // Leaves swing up to a few tens of pixels in the rotor wash: leave room in the culling spheres.
+  return { main: mergeInCells(main, SCENERY_CELL, 50), detail: mergeInCells(detail, SCENERY_CELL, 50) };
 }
 
-/** Shells, starfish, driftwood and pebbles scattered on the beaches, merged per material. */
+type CellPart = Part & { x: number; z: number };
+
+/** Shells, starfish, driftwood and pebbles scattered on the beaches, merged per map cell. */
 function buildBeachDecor(island: Island): THREE.Group {
   const rand = rng(555);
   const kinds = ['shell', 'star', 'wood', 'pebbles'] as const;
   const protos = kinds.map((k) => [1, 2, 3].map((seed) => buildBeachBits(k, seed)));
-  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const parts: CellPart[] = [];
   const holder = new THREE.Group();
   const pier = island.pier;
   let placed = 0;
@@ -510,21 +563,12 @@ function buildBeachDecor(island: Island): THREE.Group {
     holder.updateMatrixWorld(true);
     obj.traverse((o) => {
       if (!(o instanceof THREE.Mesh) || o.userData.noOutline) return;
-      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-      g.applyMatrix4(o.matrixWorld);
-      const list = byMat.get(o.material as THREE.Material) ?? [];
-      list.push(g);
-      byMat.set(o.material as THREE.Material, list);
+      o.castShadow = false;
+      o.receiveShadow = true;
+      parts.push({ ...toPart(o, o.matrixWorld), x, z });
     });
     holder.remove(obj);
     placed++;
   }
-  const out = new THREE.Group();
-  for (const [mat, geos] of byMat) {
-    const m = new THREE.Mesh(mergeGeometries(geos), mat);
-    m.receiveShadow = true;
-    out.add(m);
-  }
-  return out;
+  return mergeInCells(parts, SCENERY_CELL);
 }

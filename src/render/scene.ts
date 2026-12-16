@@ -129,6 +129,7 @@ export class SceneView {
   private buoyBeacons: Beacon[] = [];
   private pickupBeacons: Beacon[] = [];
   private levelId = '';
+  private quality: 'low' | 'medium' | 'high' = 'high';
   private padBeacons: Beacon[] = [];
   private wreck: Wreck;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
@@ -228,9 +229,14 @@ export class SceneView {
   }
 
   private buildPickups(): void {
+    // Free the old models' geometry (their materials are shared and stay).
+    const drop = (o: THREE.Object3D) => {
+      this.scene.remove(o);
+      o.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
+    };
     for (const sv of this.survivors) {
-      this.scene.remove(sv.root);
-      if (sv.raft) this.scene.remove(sv.raft);
+      drop(sv.root);
+      if (sv.raft) drop(sv.raft);
     }
     const looks: [number, number, number][] = [
       [0xffd23f, 0x5a3a22, 0xf2c29a],
@@ -249,10 +255,14 @@ export class SceneView {
       }
       return { ...m, raft, homeTime: -1 };
     });
-    for (const b of this.pickupBeacons) this.scene.remove(b.root);
+    for (const b of this.pickupBeacons) {
+      drop(b.root);
+      (b.beam.material as THREE.Material).dispose();
+      (b.marker.material as THREE.Material).dispose();
+    }
     this.pickupBeacons = this.game.level.goal === 'pickups' ? this.game.pickups.map(() => buildBeacon(BEACON_YELLOW)) : [];
     for (const b of this.pickupBeacons) this.scene.add(b.root);
-    for (const p of this.pickups) this.scene.remove(p);
+    for (const p of this.pickups) drop(p);
     this.pickups = this.game.pickups.map((p, i) => {
       const m = p.kind === 'treasure' ? buildChest() : p.kind === 'fuel' ? buildFuelCan() : buildToolbox();
       m.rotation.y = i * 2.3 + 0.7;
@@ -273,7 +283,11 @@ export class SceneView {
         const m = n as THREE.Mesh;
         m.geometry?.dispose();
         const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
-        for (const mat of mats) mat.dispose();
+        for (const mat of mats) {
+          // Pad markings and signs are painted per level: free their textures too.
+          (mat as THREE.MeshToonMaterial).map?.dispose();
+          mat.dispose();
+        }
       });
     };
     if (this.world) drop(this.world.group);
@@ -308,8 +322,14 @@ export class SceneView {
   setGame(game: Game): void {
     const newLevel = game.level.id !== this.levelId;
     this.game = game;
-    if (newLevel) this.world = this.buildLevel();
-    this.buildPickups();
+    if (newLevel) {
+      this.world = this.buildLevel();
+      for (const d of this.world.detail) d.visible = this.quality !== 'low';
+      this.buildPickups();
+    } else {
+      // Same level again: the models are still good, only their state starts over.
+      for (const sv of this.survivors) sv.homeTime = -1;
+    }
     this.camInit = false;
     this.resetGulls();
     this.wreck.reset();
@@ -359,8 +379,13 @@ export class SceneView {
     }
   }
 
-  /** Low: no shadows, 3/4 resolution. Medium: smaller shadow map, 1x. High: full. */
+  /**
+   * Low: no shadows, 3/4 resolution, no grass, flowers or shells. Medium:
+   * smaller shadow map, 1x. High: full.
+   */
   setQuality(q: 'low' | 'medium' | 'high'): void {
+    this.quality = q;
+    for (const d of this.world.detail) d.visible = q !== 'low';
     const dpr = window.devicePixelRatio || 1;
     this.renderer.setPixelRatio(q === 'low' ? 0.75 : q === 'medium' ? 1 : Math.min(dpr, 2));
     this.sun.castShadow = q !== 'low';

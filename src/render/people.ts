@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeRigid } from './merge';
 import { addOutline, shadows, toon } from './toon';
 
 /**
@@ -169,5 +170,7 @@ export function buildPerson(style: PersonStyle): Person {
 
   addOutline(root, 0.28);
   shadows(root, true, false);
+  // One mesh per limb instead of fifty-odd parts: people are small on screen.
+  mergeRigid(root, [...arms, ...elbows, ...legs, ...knees, head]);
   return { root, arms, elbows, legs, knees, head };
 }
