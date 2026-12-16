@@ -45,7 +45,49 @@ export interface FloatingText {
   x: number;
   y: number;
   z: number;
+  /** Seconds on screen. */
   age: number;
+}
+
+/**
+ * Writes to the page only when a value really changed. The HUD is refreshed
+ * every frame, and most frames nothing on it moves: skipping the writes
+ * spares the browser the style and layout work, which counts on phones.
+ */
+class Dom {
+  private readonly els = new Map<string, HTMLElement>();
+  private readonly last = new Map<string, string | boolean>();
+
+  private el(id: string): HTMLElement {
+    let e = this.els.get(id);
+    if (!e) {
+      e = $(id);
+      this.els.set(id, e);
+    }
+    return e;
+  }
+
+  private changed(key: string, value: string | boolean): boolean {
+    if (this.last.get(key) === value) return false;
+    this.last.set(key, value);
+    return true;
+  }
+
+  text(id: string, value: string): void {
+    if (this.changed(`t:${id}`, value)) this.el(id).textContent = value;
+  }
+
+  style(id: string, prop: 'width' | 'transform', value: string): void {
+    if (this.changed(`s:${id}:${prop}`, value)) this.el(id).style[prop] = value;
+  }
+
+  cls(id: string, name: string, on: boolean): void {
+    if (this.changed(`c:${id}:${name}`, on)) this.el(id).classList.toggle(name, on);
+  }
+
+  hidden(id: string, hidden: boolean): void {
+    if (this.changed(`h:${id}`, hidden)) this.el(id).hidden = hidden;
+  }
 }
 
 /**
@@ -56,7 +98,10 @@ export class Hud {
   private displayScore = 0;
   private displayFuel = 100;
   private displayDamage = 0;
-  private flashTick = 0;
+  /** Seconds since this HUD was made, for flashing and the mini-map refresh. */
+  private time = 0;
+  private mapDrawn = -1;
+  private readonly dom = new Dom();
   private readonly mapBg: HTMLCanvasElement;
   private readonly mapCtx: CanvasRenderingContext2D;
   private readonly mapSize = 168;
@@ -115,7 +160,8 @@ export class Hud {
     if (waiting) document.querySelector<HTMLButtonElement>('button.key.waiting')?.focus();
   }
 
-  showOptions(s: Settings): void {
+  /** `autoQuality` is what "auto" graphics currently resolve to. */
+  showOptions(s: Settings, autoQuality = ''): void {
     const range = (id: keyof Settings, label: string, min: number, max: number, step: number, fmt: (v: number) => string) =>
       `<label class="opt"><span>${label}</span><input type="range" data-setting="${id}" min="${min}" max="${max}" step="${step}" value="${s[id]}">
       <output>${fmt(s[id] as number)}</output></label>`;
@@ -132,8 +178,8 @@ export class Hud {
         ${range('stickSensitivity', 'Stick sensitivity', 0.5, 1.5, 0.1, pct)}
         ${check('invertClimb', 'Invert climb on the right stick')}
         <label class="opt"><span>Graphics</span><select data-setting="quality">
-          ${(['low', 'medium', 'high'] as const).map((q) => `<option value="${q}" ${s.quality === q ? 'selected' : ''}>${q}</option>`).join('')}
-        </select><output></output></label>
+          ${(['auto', 'low', 'medium', 'high'] as const).map((q) => `<option value="${q}" ${s.quality === q ? 'selected' : ''}>${q}</option>`).join('')}
+        </select><output id="quality-now">${s.quality === 'auto' ? `now: ${autoQuality}` : ''}</output></label>
         ${check('hints', 'First-flight tips')}
         ${check('vibration', 'Vibration (gamepad, phone)')}
         ${check('shake', 'Camera shake on knocks')}
@@ -251,97 +297,100 @@ export class Hud {
     this.floating.push({ el, x, y, z, age: 0 });
   }
 
-  /** Called every frame. `cameraYaw` is the camera's heading on the map, radians. */
-  update(cameraYaw: number, project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean }): void {
+  /**
+   * Called every frame with the frame time in seconds. `cameraYaw` is the
+   * camera's heading on the map, radians. Everything eases by time, not by
+   * frame, so it looks the same at 30, 60 or 144 frames a second.
+   */
+  update(dt: number, cameraYaw: number, project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean }): void {
     const g = this.game;
     const c = g.copter;
-    this.flashTick++;
+    const d = this.dom;
+    this.time += dt;
 
-    this.displayScore += (g.score - this.displayScore) * 0.2;
+    this.displayScore += (g.score - this.displayScore) * (1 - Math.exp(-dt * 13));
     if (Math.abs(g.score - this.displayScore) < 0.5) this.displayScore = g.score;
-    $('score').textContent = String(Math.round(this.displayScore)).padStart(7, '0');
-    $('timebonus').textContent = String(g.timeBonus);
+    d.text('score', String(Math.round(this.displayScore)).padStart(7, '0'));
+    d.text('timebonus', String(g.timeBonus));
 
-    this.displayFuel += (c.fuel - this.displayFuel) * 0.05;
-    this.displayDamage += (c.damage - this.displayDamage) * 0.05;
-    const flash = Math.floor(this.flashTick / 8) % 2 === 0;
-    const fuel = $('fuel');
-    fuel.style.width = `${Math.max(0, this.displayFuel)}%`;
-    fuel.classList.toggle('flash', this.displayFuel < MISSION.lowFuelPercent && flash);
-    const dmg = $('damage');
-    dmg.style.width = `${Math.min(100, this.displayDamage)}%`;
-    dmg.classList.toggle('flash', c.damage > MISSION.highDamagePercent && flash);
+    const ease = 1 - Math.exp(-dt * 3);
+    this.displayFuel += (c.fuel - this.displayFuel) * ease;
+    this.displayDamage += (c.damage - this.displayDamage) * ease;
+    const flash = Math.floor(this.time / 0.13) % 2 === 0;
+    d.style('fuel', 'width', `${Math.max(0, this.displayFuel).toFixed(1)}%`);
+    d.cls('fuel', 'flash', this.displayFuel < MISSION.lowFuelPercent && flash);
+    d.style('damage', 'width', `${Math.min(100, this.displayDamage).toFixed(1)}%`);
+    d.cls('damage', 'flash', c.damage > MISSION.highDamagePercent && flash);
 
     // Objectives.
     const rung = g.buoys.filter((b) => b.rung).length;
     const outer = g.island.helipads.filter((p) => !p.isBase);
     const padsDone = outer.filter((p) => !g.padsToVisit.includes(p.tile)).length;
-    $('obj-buoys').textContent = `${rung}/${g.buoys.length}`;
-    $('obj-pads').textContent = `${padsDone}/${outer.length}`;
-    $('obj-buoys').parentElement!.classList.toggle('done', rung === g.buoys.length);
-    $('obj-pads').parentElement!.classList.toggle('done', padsDone === outer.length);
-    const baseRow = $('obj-base');
-    baseRow.classList.toggle('done', g.mission === 'complete');
+    d.text('obj-buoys', `${rung}/${g.buoys.length}`);
+    d.text('obj-pads', `${padsDone}/${outer.length}`);
+    d.cls('obj-buoys-row', 'done', rung === g.buoys.length);
+    d.cls('obj-pads-row', 'done', padsDone === outer.length);
+    d.cls('obj-base', 'done', g.mission === 'complete');
     const saved = g.survivors.filter((s) => s.state === 'home').length;
     const got = g.pickups.filter((p) => p.state === 'delivered').length;
-    $('obj-pickups').textContent = `${got}/${g.pickups.length}`;
-    $('obj-pickups-row').classList.toggle('done', got === g.pickups.length);
-    $('obj-survivors').textContent = `${saved}/${g.survivors.length}`;
-    $('obj-cabin').textContent = `${g.cabinCount}/${CABIN.capacity}`;
-    $('obj-cabin-row').classList.toggle('full', g.cabinFree <= 0);
+    d.text('obj-pickups', `${got}/${g.pickups.length}`);
+    d.cls('obj-pickups-row', 'done', got === g.pickups.length);
+    d.text('obj-survivors', `${saved}/${g.survivors.length}`);
+    d.cls('obj-survivors-row', 'done', saved === g.survivors.length);
+    d.text('obj-cabin', `${g.cabinCount}/${CABIN.capacity}`);
+    d.cls('obj-cabin-row', 'full', g.cabinFree <= 0);
 
     // Autorotation: engine out, rotor speed and when to flare.
-    const auto = $('autorot');
-    auto.hidden = !(c.autorotating && c.contact === 'none' && g.mission === 'running');
-    if (!auto.hidden) {
-      $('rotor-fill').style.width = `${Math.round(c.rotor * 100)}%`;
+    const auto = c.autorotating && c.contact === 'none' && g.mission === 'running';
+    d.hidden('autorot', !auto);
+    if (auto) {
+      d.style('rotor-fill', 'width', `${Math.round(c.rotor * 100)}%`);
       const aglNow = c.y - 16 - c.groundY;
-      $('autorot-tip').textContent = aglNow < 45 && c.vy < -1.2 ? 'FLARE NOW: hold climb!' : 'Glide to a helipad, flare just before touchdown';
+      d.text('autorot-tip', aglNow < 45 && c.vy < -1.2 ? 'FLARE NOW: hold climb!' : 'Glide to a helipad, flare just before touchdown');
     }
-    $('etl').classList.toggle('on', c.etl > 0.6 && c.contact === 'none' && !c.autorotating);
-    $('obj-survivors').parentElement!.classList.toggle('done', saved === g.survivors.length);
+    d.cls('etl', 'on', c.etl > 0.6 && c.contact === 'none' && !c.autorotating);
 
     // Altitude and vertical speed, coloured when a touchdown would be hard.
     const agl = Math.max(0, c.y - 16 - c.groundY);
-    const alt = $('alt');
-    alt.textContent = `ALT ${Math.round(agl)}  ▼${Math.max(0, -c.vy).toFixed(1)}`;
-    alt.classList.toggle('danger', agl < 40 && (-c.vy > 2 || Math.hypot(c.vx, c.vz) > 2.5));
+    d.text('alt', `ALT ${Math.round(agl)}  ▼${Math.max(0, -c.vy).toFixed(1)}`);
+    d.cls('alt', 'danger', agl < 40 && (-c.vy > 2 || Math.hypot(c.vx, c.vz) > 2.5));
 
     // Descent meter: green is a soft touchdown, yellow close to the limit,
     // red would damage the copter (a hard landing is more than 2 px/tick).
     const sinkRate = Math.max(0, -c.vy);
-    const sink = $('sink');
-    $('sink-fill').style.width = `${Math.min(100, (sinkRate / 4) * 100)}%`;
+    d.style('sink-fill', 'width', `${Math.round(Math.min(100, (sinkRate / 4) * 100))}%`);
     const near = agl < 120 && c.contact === 'none';
-    sink.classList.toggle('danger', near && sinkRate > 2);
-    sink.classList.toggle('caution', near && sinkRate > 1.3 && sinkRate <= 2);
-    sink.classList.toggle('idle', !near);
-    $('sink-label').textContent = near && sinkRate > 2 ? 'TOO FAST' : 'DESCENT';
+    d.cls('sink', 'danger', near && sinkRate > 2);
+    d.cls('sink', 'caution', near && sinkRate > 1.3 && sinkRate <= 2);
+    d.cls('sink', 'idle', !near);
+    d.text('sink-label', near && sinkRate > 2 ? 'TOO FAST' : 'DESCENT');
 
     // Wind: arrow relative to the camera, speed in knots for flavour.
     const w = g.wind;
-    $('wind-arrow').style.transform = `rotate(${((w.angle - cameraYaw - Math.PI / 2) * 180) / Math.PI}deg)`;
-    $('wind-speed').textContent = `${Math.round(4 + w.strength * 14)} kn`;
+    d.style('wind-arrow', 'transform', `rotate(${Math.round(((w.angle - cameraYaw - Math.PI / 2) * 180) / Math.PI)}deg)`);
+    d.text('wind-speed', `${Math.round(4 + w.strength * 14)} kn`);
 
     // Compass arrow towards the next target, relative to the camera.
     const target = g.nextTarget();
-    const compass = $('compass');
-    if (target && g.mission === 'running') {
+    const showCompass = !!target && g.mission === 'running';
+    if (target && showCompass) {
       const bearing = Math.atan2(target.z - c.z, target.x - c.x);
       const rel = bearing - cameraYaw;
-      $('compass-arrow').style.transform = `rotate(${(rel * 180) / Math.PI}deg)`;
+      d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
       const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base' }[target.kind];
-      $('compass-label').textContent = `${label} · ${Math.round(dist / 5)} m`;
-      compass.hidden = false;
-    } else {
-      compass.hidden = true;
+      d.text('compass-label', `${label} · ${Math.round(dist / 5)} m`);
     }
+    d.hidden('compass', !showCompass);
 
-    $('border-warning').hidden = Math.hypot(c.x, c.z) < g.island.playRadius;
+    d.hidden('border-warning', Math.hypot(c.x, c.z) < g.island.playRadius);
 
-    this.drawMap(cameraYaw);
-    this.updateFloating(project);
+    // The mini-map does not need more than 30 redraws a second.
+    if (this.time - this.mapDrawn >= 1 / 30) {
+      this.mapDrawn = this.time;
+      this.drawMap(cameraYaw);
+    }
+    this.updateFloating(dt, project);
   }
 
   private drawMap(cameraYaw: number): void {
@@ -424,15 +473,16 @@ export class Hud {
     ctx.restore();
   }
 
-  private updateFloating(project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean }): void {
+  private updateFloating(dt: number, project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean }): void {
+    const LIFE = 1.5;
     for (let i = this.floating.length - 1; i >= 0; i--) {
       const f = this.floating[i];
-      f.age++;
-      const p = project(f.x, f.y + 30 + f.age * 0.8, f.z);
-      f.el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
-      f.el.style.opacity = String(Math.max(0, 1 - f.age / 90));
+      f.age += dt;
+      const p = project(f.x, f.y + 30 + f.age * 48, f.z);
+      f.el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -50%)`;
+      f.el.style.opacity = String(Math.max(0, 1 - f.age / LIFE).toFixed(2));
       f.el.style.display = p.visible ? '' : 'none';
-      if (f.age > 90) {
+      if (f.age > LIFE) {
         f.el.remove();
         this.floating.splice(i, 1);
       }

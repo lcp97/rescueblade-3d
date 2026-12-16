@@ -67,12 +67,13 @@ export class Hints {
 
   constructor(public enabled = true) {}
 
-  update(g: Game): void {
+  /** `dt` is the time played since the last call, in seconds. */
+  update(g: Game, dt: number): void {
     if (!this.enabled || g.mission !== 'running') return this.show(null);
     if (this.current) {
-      this.shownFor++;
+      this.shownFor += dt;
       // Done, or ignored for 20 s: retire it.
-      if (this.current.done(g) || this.shownFor > 600) {
+      if (this.current.done(g) || this.shownFor > 20) {
         this.flags[`hint_${this.current.id}`] = true;
         setFlag(`hint_${this.current.id}`);
         this.show(null);

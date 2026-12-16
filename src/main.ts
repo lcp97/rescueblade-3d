@@ -3,11 +3,11 @@ import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { MISSION, TICK_SECONDS } from './sim/constants';
-import { Game, GameEvent, GameMode } from './sim/game';
-import { LEVEL1, LEVELS, LevelDef, medalFor } from './sim/level';
+import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
+import { LEVEL1, LEVELS, LevelDef, Medal, medalFor } from './sim/level';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
-import { levelRecord, loadRecords, saveCompleted } from './ui/save';
+import { LevelRecord, levelRecord, loadRecords, NewRecords, saveCompleted } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
 import { setHelpBindings } from './ui/hud';
 
@@ -26,6 +26,42 @@ const settings = loadSettings();
 /** Where Back goes from the controls page: the menu, the options or the pause panel. */
 let controlsFrom: Screen | 'pause' = 'menu';
 
+/**
+ * What "auto" graphics resolve to. It starts from a guess (phones and tablets
+ * at medium) and steps down when the game runs slowly; it never steps back up
+ * by itself, so it cannot flip back and forth.
+ */
+let autoQuality: 'low' | 'medium' | 'high' = input.touch.enabled ? 'medium' : 'high';
+const quality = () => (settings.quality === 'auto' ? autoQuality : settings.quality);
+/** Frame-rate watch for auto graphics: seconds to wait, then seconds and frames measured. */
+const perf = { settle: 2, time: 0, frames: 0 };
+const SLOW_FPS = 27;
+
+function watchFrameRate(rawDt: number): void {
+  if (settings.quality !== 'auto' || autoQuality === 'low') return;
+  // Only a flight in progress says how fast the game runs; a long gap is a tab switch.
+  if (screen !== 'level' || paused || game.mission !== 'running' || rawDt > 0.3) {
+    perf.settle = 1;
+    perf.time = perf.frames = 0;
+    return;
+  }
+  if (perf.settle > 0) {
+    perf.settle -= rawDt;
+    return;
+  }
+  perf.time += rawDt;
+  perf.frames++;
+  if (perf.time < 4) return;
+  const fps = perf.frames / perf.time;
+  perf.time = perf.frames = 0;
+  if (fps >= SLOW_FPS) return;
+  autoQuality = autoQuality === 'high' ? 'medium' : 'low';
+  perf.settle = 2;
+  view.setQuality(autoQuality);
+  resize();
+  hud.toast(`Graphics set to ${autoQuality} for a smoother flight`);
+}
+
 function applySettings(): void {
   input.bindings = settings.bindings;
   input.invertClimb = settings.invertClimb;
@@ -36,7 +72,7 @@ function applySettings(): void {
   input.rumbleEnabled = settings.vibration;
   view.shakeEnabled = settings.shake;
   game.windScale = settings.wind;
-  view.setQuality(settings.quality);
+  view.setQuality(quality());
   setHelpBindings(settings.bindings);
   resize();
 }
@@ -56,6 +92,8 @@ let knockedThisTick = false;
 let restartArmedAt = -Infinity;
 const RESTART_WINDOW = 1500;
 let completeShownNext = false;
+/** Result of the mission just completed, saved at once and shown a little later. */
+let debrief: { score: number; stats: MissionStats; old: LevelRecord; nr: NewRecords; medal: Medal } | null = null;
 /** The failure panel waits a moment, so the explosion can be seen. */
 let failShown = false;
 /** Tick (endTicks) of the next crackle of flames on the burning wreck. */
@@ -105,7 +143,7 @@ function onAction(action: string): void {
     hud.showControls(settings.bindings);
   } else if (action === 'options') {
     screen = 'options';
-    hud.showOptions(settings);
+    hud.showOptions(settings, autoQuality);
   } else if (action === 'back') back();
   else if (action.startsWith('bind:')) {
     const [a, i] = action.slice(5).split(':') as [BindAction, string];
@@ -135,7 +173,7 @@ function onAction(action: string): void {
     hints.reset();
     settings.hints = true;
     changed();
-    hud.showOptions(settings);
+    hud.showOptions(settings, autoQuality);
     hud.toast('Tips will show again');
   }
   else if (action === 'menu') {
@@ -149,7 +187,7 @@ function onAction(action: string): void {
 function back(): void {
   if (screen === 'controls' && controlsFrom === 'options') {
     screen = 'options';
-    hud.showOptions(settings);
+    hud.showOptions(settings, autoQuality);
   } else if (screen === 'controls' && controlsFrom === 'pause') {
     screen = 'level';
     hud.showPause(true);
@@ -171,6 +209,7 @@ document.getElementById('panel')!.addEventListener('input', (e) => {
     const v = Number(el.value);
     out.textContent = key === 'wind' && v === 0 ? 'calm (original)' : `${Math.round(v * 100)}%`;
   }
+  if (key === 'quality' && out) out.textContent = settings.quality === 'auto' ? `now: ${autoQuality}` : '';
 });
 
 document.getElementById('panel')!.addEventListener('click', (e) => {
@@ -178,12 +217,29 @@ document.getElementById('panel')!.addEventListener('click', (e) => {
   if (b && !b.disabled) onAction(b.dataset.action!);
 });
 
-/** Moves the focus between the panel's buttons (arrows, d-pad). */
+/** Moves the focus between the panel's buttons, sliders and lists (arrows, d-pad). */
 function moveFocus(step: number): void {
-  const list = [...document.querySelectorAll<HTMLButtonElement>('#panel:not([hidden]) button:not([disabled])')];
+  const list = [...document.querySelectorAll<HTMLElement>('#panel:not([hidden]) :is(button:not([disabled]), input, select)')];
   if (list.length === 0) return;
-  const i = list.indexOf(document.activeElement as HTMLButtonElement);
+  const i = list.indexOf(document.activeElement as HTMLElement);
   list[(i + step + list.length) % list.length].focus();
+}
+
+/**
+ * Left / right on a focused slider or list changes its value, so the options
+ * work from the keyboard and the gamepad. Returns false when the focus is on
+ * something else.
+ */
+function adjustFocused(step: number): boolean {
+  const el = document.activeElement;
+  if (el instanceof HTMLInputElement && el.type === 'range') {
+    if (step > 0) el.stepUp();
+    else el.stepDown();
+  } else if (el instanceof HTMLSelectElement) {
+    el.selectedIndex = Math.min(el.options.length - 1, Math.max(0, el.selectedIndex + step));
+  } else return false;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
 }
 
 function resize(): void {
@@ -222,6 +278,7 @@ function newGame(m: GameMode, def: LevelDef = level): void {
   prev = cur = snapshot(game);
   paused = false;
   completeShownNext = false;
+  debrief = null;
   failShown = false;
   nextFlames = Infinity;
   if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
@@ -316,10 +373,16 @@ function handle(events: GameEvent[]): void {
         // a siren for critical damage instead, so the beep is for fuel only.
         if (game.copter.fuel < MISSION.lowFuelPercent) sound.play('fuel-low', 3, { ifFree: true, volume: 0.7 });
         break;
-      case 'complete':
+      case 'complete': {
         sound.play('mission-complete', 1);
         hud.showComplete(e.bonus, e.newBest);
+        // Save right away: closing the page during the fanfare must not lose the record.
+        const old = levelRecord(level.id);
+        const medal = medalFor(level, game.stats.ticks, game.stats.damageTaken);
+        const nr = saveCompleted(level.id, game.score, game.stats, medal);
+        debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal };
         break;
+      }
       case 'failed':
         sound.play('mission-failed', 1);
         sound.setAlarm(false);
@@ -347,11 +410,14 @@ function handle(events: GameEvent[]): void {
 
 let last = performance.now();
 let acc = 0;
+let panelWasOpen = false;
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const rawDt = (now - last) / 1000;
+  const dt = Math.min(0.1, rawDt);
   last = now;
+  watchFrameRate(rawDt);
 
   const a = input.actions();
   if (a.start || a.camera || a.pause || a.mute || a.restart) sound.unlock();
@@ -364,6 +430,10 @@ function frame(now: number): void {
   document.getElementById('hud')!.classList.toggle('menu', screen !== 'level');
   const panelOpen = !document.getElementById('panel')!.hidden;
   document.body.classList.toggle('panel-open', panelOpen);
+  // A panel hides the touch controls: let go of the sticks, or they stay pushed.
+  if (panelOpen && !panelWasOpen) input.touch.reset();
+  panelWasOpen = panelOpen;
+  if (panelOpen && a.navSide && !input.capture && !adjustFocused(a.navSide)) moveFocus(a.navSide);
   if (panelOpen && (a.navPrev || a.navNext) && !(game.mission === 'briefing' && screen === 'level' && a.start)) {
     moveFocus(a.navNext ? 1 : -1);
   }
@@ -386,12 +456,9 @@ function frame(now: number): void {
       }
     }
   } else if (game.mission === 'complete') {
-    if (!completeShownNext && game.endTicks >= 180) {
+    if (!completeShownNext && game.endTicks >= MISSION.completeHoldTicks && debrief) {
       completeShownNext = true;
-      const old = levelRecord(level.id);
-      const medal = medalFor(level, game.stats.ticks, game.stats.damageTaken);
-      const nr = saveCompleted(level.id, game.score, game.stats, medal);
-      hud.showDebrief(game.score, game.stats, old, nr, medal);
+      hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal);
     }
     if (completeShownNext && a.restart) restart();
   } else if (game.mission === 'failed') {
@@ -425,9 +492,9 @@ function frame(now: number): void {
   const l = view.listener();
   sound.setListener(l.pos, l.forward);
 
-  hints.update(game);
+  hints.update(game, paused ? 0 : dt);
   view.render(prev, cur, paused ? 1 : acc / TICK_SECONDS, paused ? 0 : dt);
-  hud.update(view.cameraYaw, (x, y, z) => view.project(x, y, z));
+  hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
 }
 
 document.addEventListener('pointerdown', () => sound.unlock());

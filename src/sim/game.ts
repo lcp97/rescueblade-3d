@@ -89,6 +89,8 @@ export class Game {
   /** Survivor.ls survivorOutDelay: one survivor leaves the copter every 16 ticks on the base pad. */
   private unloadDelay = 0;
   private strandedTicks = 0;
+  /** The skids rest on top of a buoy this tick. */
+  private onBuoy = false;
   stats: MissionStats = { ticks: 0, damageTaken: 0, survivors: 0, gullsHit: 0, gullsCaught: 0, treasures: 0 };
 
   constructor(readonly level: LevelDef, bestScore = 0, readonly mode: GameMode = 'mission') {
@@ -361,12 +363,13 @@ export class Game {
 
   /**
    * Out of fuel. The original failed the mission at once; the remake lets the
-   * copter autorotate down, and only fails once it sits on land with an empty
-   * tank (a helipad refuels it, so it can take off again).
+   * copter autorotate down, and only fails once it sits on land (or on top of
+   * a buoy) with an empty tank (a helipad refuels it, so it can take off again).
    */
   private stranded(): boolean {
     const c = this.copter;
-    const still = (c.contact === 'ground' || c.contact === 'pad') && Math.abs(c.vy) < 0.5 && c.fuel <= 0;
+    const resting = c.contact === 'ground' || c.contact === 'pad' || this.onBuoy;
+    const still = resting && Math.abs(c.vy) < 0.5 && c.fuel <= 0;
     this.strandedTicks = still ? this.strandedTicks + 1 : 0;
     return this.strandedTicks >= AUTOROTATION.strandedTicks;
   }
@@ -440,6 +443,7 @@ export class Game {
   private collideBuoys(events: GameEvent[]): void {
     const c = this.copter;
     const B = BUOY_BODY;
+    this.onBuoy = false;
     for (const b of this.buoys) {
       const wl = this.buoyY(b);
       const top = wl + B.top;
@@ -457,6 +461,7 @@ export class Game {
       if (cBottom > top - 10 && c.vy <= 0.5) {
         // From above: the skids land on the lamp cage and tip the buoy over.
         speed = Math.max(0, -c.vy);
+        this.onBuoy = true;
         c.y = top + B.copterBelow;
         c.vy = speed * B.restitution;
         nx = dist > 0.01 ? dx / dist : Math.cos(c.heading);

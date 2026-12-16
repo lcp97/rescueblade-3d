@@ -39,7 +39,8 @@ export const DEFAULT_BINDINGS: Record<BindAction, string[]> = {
   help: ['KeyH', 'F1'],
 };
 
-export type Quality = 'low' | 'medium' | 'high';
+/** 'auto' starts from a guess for the device and steps down if the game runs slowly. */
+export type Quality = 'auto' | 'low' | 'medium' | 'high';
 
 export interface Settings {
   /** 0 to 1. */
@@ -65,7 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   wind: 1,
   invertClimb: false,
   stickSensitivity: 1,
-  quality: 'high',
+  quality: 'auto',
   hints: true,
   vibration: true,
   shake: true,
@@ -74,12 +75,45 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const KEY = 'rb3d_settings';
 
+const QUALITIES: Quality[] = ['auto', 'low', 'medium', 'high'];
+
+/**
+ * Settings read back from storage, checked field by field: anything missing,
+ * of the wrong type or out of range falls back to its default, so a damaged
+ * or hand-edited save can never break the game.
+ */
+export function sanitizeSettings(raw: unknown): Settings {
+  const d = structuredClone(DEFAULT_SETTINGS);
+  if (!raw || typeof raw !== 'object') return d;
+  const s = raw as Record<string, unknown>;
+  const num = (v: unknown, min: number, max: number, def: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
+  const bool = (v: unknown, def: boolean) => (typeof v === 'boolean' ? v : def);
+  const bindings = structuredClone(DEFAULT_BINDINGS);
+  if (s.bindings && typeof s.bindings === 'object') {
+    for (const a of Object.keys(bindings) as BindAction[]) {
+      const list = (s.bindings as Record<string, unknown>)[a];
+      if (Array.isArray(list)) bindings[a] = list.filter((c): c is string => typeof c === 'string' && c.length > 0).slice(0, 2);
+    }
+  }
+  return {
+    volume: num(s.volume, 0, 1, d.volume),
+    engineVolume: num(s.engineVolume, 0, 1.5, d.engineVolume),
+    wind: num(s.wind, 0, 2, d.wind),
+    invertClimb: bool(s.invertClimb, d.invertClimb),
+    stickSensitivity: num(s.stickSensitivity, 0.5, 1.5, d.stickSensitivity),
+    quality: QUALITIES.includes(s.quality as Quality) ? (s.quality as Quality) : d.quality,
+    hints: bool(s.hints, d.hints),
+    vibration: bool(s.vibration, d.vibration),
+    shake: bool(s.shake, d.shake),
+    bindings,
+  };
+}
+
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return structuredClone(DEFAULT_SETTINGS);
-    const s = JSON.parse(raw) as Partial<Settings>;
-    return { ...structuredClone(DEFAULT_SETTINGS), ...s, bindings: { ...DEFAULT_BINDINGS, ...s.bindings } };
+    return sanitizeSettings(raw ? JSON.parse(raw) : null);
   } catch {
     return structuredClone(DEFAULT_SETTINGS);
   }

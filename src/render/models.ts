@@ -3,6 +3,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rng } from '../sim/island';
+import { mergeRigid } from './merge';
 import { addOutline, shadows, toon, toonDouble, toonUnique } from './toon';
 
 /**
@@ -76,6 +77,7 @@ export function buildBuoy(): { root: THREE.Group; tilt: THREE.Group; lamp: THREE
   addOutline(float, 1);
   addOutline(bell, 0.7);
   shadows(root, true, false);
+  mergeRigid(root, [tilt], [lamp]);
   return { root, tilt, lamp };
 }
 
@@ -150,6 +152,7 @@ export function buildHelipad(radius: number, isBase: boolean): PadModel {
     });
     root.add(sockPivot);
   }
+  mergeRigid(root, sockPivot ? [sockPivot] : [], lights);
   return { root, lights, sock: sockPivot };
 }
 
@@ -263,6 +266,7 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
   addOutline(tower, 1);
   hqDetails(root, hw, hd, blockH);
   shadows(root, true, true);
+  mergeRigid(root);
   return root;
 }
 
@@ -606,6 +610,7 @@ export function buildPier(length: number): THREE.Group {
     }
   }
   shadows(root, true, true);
+  mergeRigid(root);
   return root;
 }
 
@@ -644,6 +649,7 @@ export function buildBoat(color: THREE.ColorRepresentation): THREE.Group {
   for (const x of [-8, 4]) root.add(mesh(new THREE.CapsuleGeometry(1.1, 2.4, 4, 8), 0x2f6fd0, x, 2.6, 8.4));
   addOutline(hull, 0.7);
   shadows(root, true, false);
+  mergeRigid(root);
   return root;
 }
 
@@ -689,6 +695,7 @@ export function buildSailboat(): THREE.Group {
   root.add(mesh(new THREE.ConeGeometry(1.2, 3, 3).rotateZ(-Math.PI / 2), 0xe8262b, 2.5, 57, 0));
   addOutline(hull, 0.7);
   shadows(root, true, false);
+  mergeRigid(root);
   return root;
 }
 
@@ -739,6 +746,7 @@ export function buildLighthouse(height: number): { root: THREE.Group; beam: THRE
   root.add(boxes([[28.2, 4.5, -4, 0.8, 9, 5]], 0x2a2d38));
   root.add(boxes([[20, 7, 3.2, 5, 4, 0.6], [20, 7, -11.2, 5, 4, 0.6]], 0x2b4f66));
   shadows(root, true, false);
+  mergeRigid(root);
   // Rotating light beams (two opposite cones), not shadow casters.
   const beam = new THREE.Group();
   beam.position.y = gallery + 7;
@@ -806,14 +814,18 @@ export function buildSeagull(): { root: THREE.Group; wings: THREE.Object3D[] } {
     wings.push(pivot);
   }
   shadows(root, true, false);
+  mergeRigid(root, wings);
   return { root, wings };
 }
 
 /** A soft, puffy cloud. */
+const CLOUD_MATERIAL = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xc8d8e8, emissiveIntensity: 0.55 });
+const CLOUD_PUFF = new THREE.SphereGeometry(1, 20, 14);
+
 export function buildCloud(rand: () => number): THREE.Group {
   const root = new THREE.Group();
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xc8d8e8, emissiveIntensity: 0.55 });
-  const geo = new THREE.SphereGeometry(1, 20, 14);
+  const mat = CLOUD_MATERIAL;
+  const geo = CLOUD_PUFF;
   const n = 4 + Math.floor(rand() * 4);
   for (let i = 0; i < n; i++) {
     const s = 26 + rand() * 34;
@@ -867,6 +879,7 @@ export function buildChest(): THREE.Group {
   root.add(mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.4, 8).rotateX(Math.PI / 2), 0x2a2d38, 0, 6.3, 5.15));
   addOutline(root, 0.35);
   shadows(root, true, false);
+  mergeRigid(root);
   return root;
 }
 
@@ -887,6 +900,7 @@ export function buildFuelCan(): THREE.Group {
   root.add(mesh(new THREE.CylinderGeometry(1.3, 1.3, 0.8, 12), 0x2a2d38, 3.2, 14.1, 0));
   addOutline(root, 0.35);
   shadows(root, true, false);
+  mergeRigid(root);
   return root;
 }
 
@@ -908,6 +922,7 @@ export function buildToolbox(): THREE.Group {
   root.add(mesh(new RoundedBoxGeometry(5, 2, 0.2, 1, 0.1), 0xf7f3ea, 0, 2.8, 3.3));
   addOutline(root, 0.35);
   shadows(root, true, false);
+  mergeRigid(root);
   return root;
 }
 
@@ -933,6 +948,7 @@ export function buildRaft(): THREE.Group {
   root.add(mesh(new RoundedBoxGeometry(4, 0.4, 2.4, 1, 0.2), 0xf0b429, 7, 2.3, 3.6));
   addOutline(root, 0.5);
   shadows(root, true, false);
+  mergeRigid(root);
   return root;
 }
 

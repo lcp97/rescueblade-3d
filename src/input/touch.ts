@@ -13,6 +13,7 @@ export class TouchControls {
   winch = false;
   brake = false;
   private taps = new Set<string>();
+  private releases: (() => void)[] = [];
 
   constructor() {
     const forced = new URLSearchParams(location.search).get('touch');
@@ -52,6 +53,10 @@ export class TouchControls {
       b.addEventListener('pointerup', set(false));
       b.addEventListener('pointercancel', set(false));
       b.addEventListener('pointerleave', set(false));
+      this.releases.push(() => {
+        this[key] = false;
+        b.classList.remove('on');
+      });
     }
     for (const b of root.querySelectorAll<HTMLButtonElement>('button[data-tap]')) {
       b.addEventListener('pointerdown', (e) => {
@@ -59,6 +64,16 @@ export class TouchControls {
         this.taps.add(b.dataset.tap!);
       });
     }
+  }
+
+  /**
+   * Lets go of every stick and button. Called when a panel covers the
+   * controls: a hidden element gets no pointerup, and the stick would
+   * otherwise stay pushed when the flight starts again.
+   */
+  reset(): void {
+    for (const r of this.releases) r();
+    this.taps.clear();
   }
 
   /** One-shot buttons pressed since the last call. */
@@ -105,5 +120,11 @@ export class TouchControls {
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
+    el.addEventListener('lostpointercapture', end);
+    this.releases.push(() => {
+      id = -1;
+      knob.style.transform = '';
+      out(0, 0);
+    });
   }
 }

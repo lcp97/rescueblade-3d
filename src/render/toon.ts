@@ -38,7 +38,25 @@ export function toon(color: THREE.ColorRepresentation, opts: { flat?: boolean; e
 
 /** A fresh (not shared) toon material, for things whose colour changes at runtime. */
 export function toonUnique(color: THREE.ColorRepresentation): THREE.MeshToonMaterial {
-  return new THREE.MeshToonMaterial({ color: new THREE.Color(color), gradientMap: gradientMap() });
+  const m = new THREE.MeshToonMaterial({ color: new THREE.Color(color), gradientMap: gradientMap() });
+  // Its colour changes while playing: never bake it into a merged mesh (see merge.ts).
+  m.userData.dynamic = true;
+  return m;
+}
+
+const baked = new Map<THREE.Side, THREE.MeshToonMaterial>();
+
+/**
+ * Shared toon material that takes its colour from the vertices. Meshes merged
+ * by merge.ts use it, so any number of colours draw in one call.
+ */
+export function bakedToon(side: THREE.Side = THREE.FrontSide): THREE.MeshToonMaterial {
+  let m = baked.get(side);
+  if (!m) {
+    m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: gradientMap(), side });
+    baked.set(side, m);
+  }
+  return m;
 }
 
 /** Toon material drawn on both faces, for thin leaves and sails. */

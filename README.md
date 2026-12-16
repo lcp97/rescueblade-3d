@@ -35,7 +35,7 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Level 2, "The cable guy", from the original map: winch up a treasure chest, two fuel cans floating at sea and a toolbox, starting with 50% damage as in `Mission.ls`, then land at the base.
 - Main menu with the nine levels of the original (levels 1 and 2 playable so far), best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Free flight: the island with no goals, no clock and no fuel use.
-- Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality, vibration, camera shake, first-flight tips. Every keyboard action can be remapped (two keys each).
+- Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality (auto by default: it starts from a guess for the device and steps down by itself if the game runs slowly), vibration, camera shake, first-flight tips. Every keyboard action can be remapped (two keys each).
 - First-flight tips at the bottom of the screen, each shown until you have done what it says.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
@@ -69,7 +69,7 @@ Needs Node 20 or newer.
 ```sh
 npm install
 npm run dev        # local server with hot reload
-npm test           # simulation tests (Vitest)
+npm test           # simulation, merging and saved-data tests (Vitest)
 npm run build      # production build in dist/
 ```
 
@@ -78,10 +78,21 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 ## Layout
 
 - `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors. Tested in `src/sim/__tests__/`.
-- `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models.ts` everything else), faceted animated sea, chase camera.
+- `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models.ts` everything else), faceted animated sea, chase camera. `merge.ts` keeps the drawing cheap: see Performance below.
 - `src/ui/`: HTML HUD and mini-map.
 - `src/audio/`, `src/input/`: Web Audio and keyboard/gamepad input.
 - `public/sounds/`, `public/levels/`: sounds and the Level 1 map taken from the original game via [rescueblade-recomp](https://github.com/lcp97/rescueblade-recomp).
+
+## Performance
+
+The models are detailed and built from many small parts, so the renderer works to keep the cost down:
+
+- Parts that never move against each other are merged when a model is built (`mergeRigid` in `src/render/merge.ts`), with their toon colours baked into vertex colours. The helicopter, the people, the buildings, the boats and the props are a few meshes each instead of dozens.
+- Vegetation, rocks and beach clutter are merged per map cell, and the terrain is cut into tiles, so what is behind the camera or outside the shadow map is not drawn.
+- The HUD only touches the page when a value changes.
+- Graphics quality: `high` is everything, `medium` has a smaller shadow map and 1x resolution, `low` has no shadows, 3/4 resolution and no grass, flowers or shells. `auto` picks for you.
+
+A flight draws roughly 170 to 400 calls a frame, down from 400 to 1200 before the merging. `window.rb3d.view.renderer.info` shows the live numbers in the browser console.
 
 ## Differences from the original, on purpose
 
