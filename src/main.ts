@@ -4,7 +4,7 @@ import { Input } from './input/input';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode } from './sim/game';
-import { LEVEL1, LEVELS, LevelDef } from './sim/level';
+import { LEVEL1, LEVELS, LevelDef, medalFor } from './sim/level';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
 import { levelRecord, loadRecords, saveCompleted } from './ui/save';
@@ -33,6 +33,8 @@ function applySettings(): void {
   sound.setVolume(settings.volume);
   sound.engineVolume = settings.engineVolume;
   hints.enabled = settings.hints && !input.touch.enabled;
+  input.rumbleEnabled = settings.vibration;
+  view.shakeEnabled = settings.shake;
   game.windScale = settings.wind;
   view.setQuality(settings.quality);
   setHelpBindings(settings.bindings);
@@ -48,6 +50,8 @@ let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
 let cur: Snapshot = snapshot(game);
 let paused = false;
+/** Hard-landing hits repeat every tick the skids are on the ground: knock once. */
+let knockedThisTick = false;
 /** Time of the last restart press during a flight: a second press within RESTART_WINDOW restarts. */
 let restartArmedAt = -Infinity;
 const RESTART_WINDOW = 1500;
@@ -222,6 +226,13 @@ function restart(): void {
   newGame(mode);
 }
 
+/** Camera shake, sparks and vibration for a knock (0 nudge .. 1 crash). */
+function knock(strength: number, sparks = true): void {
+  if (sparks) view.impact(strength);
+  else if (settings.shake) view.impact(strength * 0.5);
+  input.rumble(strength);
+}
+
 function handle(events: GameEvent[]): void {
   for (const e of events) {
     switch (e.type) {
@@ -242,12 +253,15 @@ function handle(events: GameEvent[]): void {
         break;
       case 'buoyBump':
         sound.play('hit', 3, { ifFree: true, volume: Math.min(1, 0.3 + e.speed / 6) });
+        knock(Math.min(0.6, e.speed / 8), e.speed > 2);
         break;
       case 'splash':
         sound.play('splash', 3, { ifFree: true });
         break;
       case 'hit':
         sound.play('hit', 3, { ifFree: true });
+        if (!knockedThisTick) knock(Math.min(1, 0.25 + game.copter.impact / 4));
+        knockedThisTick = true;
         break;
       case 'winchDown':
         sound.play('winch-down', 3);
@@ -274,7 +288,15 @@ function handle(events: GameEvent[]): void {
         break;
       case 'gullHit':
         sound.play('hit-gull', 3, { pan: { x: e.x, y: e.y, z: e.z } });
+        knock(0.6);
         hud.toast('Seagull strike! −20% damage');
+        break;
+      case 'boarded':
+        sound.play('points', 3);
+        hud.toast(game.cabinFree > 0 ? 'Survivor on board!' : 'Cabin full: back to base!');
+        break;
+      case 'cabinFull':
+        hud.toast(`Cabin full (${game.cabinCount}/4): land at the base first`);
         break;
       case 'survivorsHome':
         sound.play('points', 3);
@@ -292,6 +314,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'failed':
         sound.play('mission-failed', 1);
+        if (e.reason !== 'fuel') knock(1);
         if (e.reason !== 'fuel') sound.play('crash', 4);
         hud.showFailed(e.reason);
         break;
@@ -343,8 +366,9 @@ function frame(now: number): void {
     if (!completeShownNext && game.endTicks >= 180) {
       completeShownNext = true;
       const old = levelRecord(level.id);
-      const nr = saveCompleted(level.id, game.score, game.stats);
-      hud.showDebrief(game.score, game.stats, old, nr);
+      const medal = medalFor(level, game.stats.ticks, game.stats.damageTaken);
+      const nr = saveCompleted(level.id, game.score, game.stats, medal);
+      hud.showDebrief(game.score, game.stats, old, nr, medal);
     }
     if (completeShownNext && a.restart) restart();
   } else if (game.mission === 'failed') {
@@ -357,6 +381,7 @@ function frame(now: number): void {
     while (acc >= TICK_SECONDS) {
       acc -= TICK_SECONDS;
       prev = cur;
+      knockedThisTick = false;
       handle(game.step(input.controls()));
       cur = snapshot(game);
     }

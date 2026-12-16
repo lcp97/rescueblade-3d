@@ -85,6 +85,25 @@ export class Input {
     return null;
   }
 
+  /** Vibration on/off (options). */
+  rumbleEnabled = true;
+
+  /**
+   * Shakes the gamepad (dual-rumble where the browser supports it) or, on a
+   * phone, vibrates. `strength` from 0 to 1.
+   */
+  rumble(strength: number, ms = 120 + strength * 250): void {
+    if (!this.rumbleEnabled) return;
+    const pad = this.gamepad() as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null;
+    if (pad?.vibrationActuator?.playEffect) {
+      void pad.vibrationActuator
+        .playEffect('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strength), weakMagnitude: Math.min(1, 0.3 + strength * 0.7) })
+        .catch(() => undefined);
+    } else if (this.touch.enabled && navigator.vibrate) {
+      navigator.vibrate(Math.round(ms * 0.6));
+    }
+  }
+
   controls(): Controls {
     let pitch = this.held('forward') - this.held('back');
     let roll = this.held('right') - this.held('left');

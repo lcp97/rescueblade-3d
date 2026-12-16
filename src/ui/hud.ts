@@ -1,4 +1,4 @@
-import { MISSION } from '../sim/constants';
+import { CABIN, MISSION } from '../sim/constants';
 import { Game, MissionStats } from '../sim/game';
 import { formatTicks, LevelRecord, NewRecords } from './save';
 import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
@@ -9,7 +9,10 @@ export function setHelpBindings(b: Record<BindAction, string[]>): void {
   bindings = b;
 }
 import { Island } from '../sim/island';
-import { LEVELS } from '../sim/level';
+import { LEVELS, Medal } from '../sim/level';
+
+const MEDAL_ICON: Record<Medal, string> = { gold: '🥇', silver: '🥈', bronze: '🥉' };
+const MEDAL_NAME: Record<Medal, string> = { gold: 'GOLD', silver: 'SILVER', bronze: 'BRONZE' };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -73,6 +76,7 @@ export class Hud {
     $('obj-pads-row').hidden = L.goal !== 'pads-buoys';
     $('obj-pickups-row').hidden = L.goal !== 'pickups';
     $('obj-survivors-row').hidden = game.survivors.length === 0;
+    $('obj-cabin-row').hidden = game.survivors.length === 0;
     this.displayDamage = game.copter.damage;
   }
 
@@ -131,6 +135,8 @@ export class Hud {
           ${(['low', 'medium', 'high'] as const).map((q) => `<option value="${q}" ${s.quality === q ? 'selected' : ''}>${q}</option>`).join('')}
         </select><output></output></label>
         ${check('hints', 'First-flight tips')}
+        ${check('vibration', 'Vibration (gamepad, phone)')}
+        ${check('shake', 'Camera shake on knocks')}
       </div>
       ${buttons([['resethints', 'Show tips again'], ['controls', 'Keys'], ['back', 'Back']])}`,
     );
@@ -165,8 +171,16 @@ export class Hud {
   }
 
   /** Mission debrief: what was done, against the level's records. */
-  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords): void {
+  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords, medal: Medal): void {
     const g = this.game;
+    const m = g.level.medals;
+    const target = (t: { ticks: number; damage: number }) => `${formatTicks(t.ticks)} and ${t.damage}% damage or less`;
+    const next =
+      medal === 'gold'
+        ? 'Top marks!'
+        : medal === 'silver'
+          ? `Gold: ${target(m.gold)}.`
+          : `Silver: ${target(m.silver)} · Gold: ${target(m.gold)}.`;
     const badge = (on: boolean) => (on ? ' <b class="new">NEW RECORD</b>' : '');
     const rows: [string, string, string][] = [
       ['Score', String(score) + badge(nr.score), old.score ? String(old.score) : '-'],
@@ -187,6 +201,8 @@ export class Hud {
     this.panel(
       'complete debrief',
       `<h1>MISSION COMPLETE</h1>
+      <p class="medal ${medal}">${MEDAL_ICON[medal]} ${MEDAL_NAME[medal]} MEDAL${nr.medal && old.medal ? ' <b class="new">NEW BEST</b>' : ''}</p>
+      <p class="hint small">${next}</p>
       <table class="stats"><tr><th></th><th>This flight</th><th>Record</th></tr>
       ${rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).join('')}</table>
       <p class="hint">${g.level.number < LEVELS.length ? `Level ${g.level.number + 1} is open in the menu.` : 'More levels are on the way.'}</p>
@@ -271,6 +287,18 @@ export class Hud {
     $('obj-pickups').textContent = `${got}/${g.pickups.length}`;
     $('obj-pickups-row').classList.toggle('done', got === g.pickups.length);
     $('obj-survivors').textContent = `${saved}/${g.survivors.length}`;
+    $('obj-cabin').textContent = `${g.cabinCount}/${CABIN.capacity}`;
+    $('obj-cabin-row').classList.toggle('full', g.cabinFree <= 0);
+
+    // Autorotation: engine out, rotor speed and when to flare.
+    const auto = $('autorot');
+    auto.hidden = !(c.autorotating && c.contact === 'none' && g.mission === 'running');
+    if (!auto.hidden) {
+      $('rotor-fill').style.width = `${Math.round(c.rotor * 100)}%`;
+      const aglNow = c.y - 16 - c.groundY;
+      $('autorot-tip').textContent = aglNow < 45 && c.vy < -1.2 ? 'FLARE NOW: hold climb!' : 'Glide to a helipad, flare just before touchdown';
+    }
+    $('etl').classList.toggle('on', c.etl > 0.6 && c.contact === 'none' && !c.autorotating);
     $('obj-survivors').parentElement!.classList.toggle('done', saved === g.survivors.length);
 
     // Altitude and vertical speed, coloured when a touchdown would be hard.
@@ -448,6 +476,7 @@ function menuHtml(records: Record<string, LevelRecord>): string {
     const score = String(rec?.score ?? 0).padStart(7, '0');
     return `<button class="level" data-action="level:${id}" ${ready ? '' : 'disabled'}>
       <span class="num">${i + 1}</span><span class="name">${name}</span>
+      <span class="medal-slot">${rec?.medal ? MEDAL_ICON[rec.medal] : ''}</span>
       <span class="score">${ready ? score : 'coming soon'}</span></button>`;
   }).join('');
   return `<h1>RescueBlade <span>3D</span></h1>

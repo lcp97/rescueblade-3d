@@ -23,6 +23,19 @@ export interface LevelMap {
   scenery: number[];
 }
 
+export interface MedalTarget {
+  ticks: number;
+  damage: number;
+}
+
+export type Medal = 'gold' | 'silver' | 'bronze';
+
+/** Medal for a completed mission: bronze for finishing, silver and gold for speed and care. */
+export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Medal {
+  const ok = (m: MedalTarget) => ticks <= m.ticks && damageTaken <= m.damage;
+  return ok(def.medals.gold) ? 'gold' : ok(def.medals.silver) ? 'silver' : 'bronze';
+}
+
 /** What a level asks for (Mission.ls, one branch per level). */
 export type LevelGoal = 'pads-buoys' | 'pickups';
 
@@ -43,6 +56,8 @@ export interface LevelDef {
   /** Remake extras for level 1: test props for the winch and bonus survivors. */
   testProps: boolean;
   bonusSurvivors: boolean;
+  /** Remake (Pilotwings-style medals): best time in ticks and most damage taken for gold and silver. */
+  medals: { gold: MedalTarget; silver: MedalTarget };
   /** Original "Maps" cast text: three comma separated rows of equal length. */
   map: LevelMap;
   /** Mission text shown at the start (Mission.ls). */
@@ -107,6 +122,7 @@ export const LEVEL1: LevelDef = {
   mapPickups: false,
   testProps: true,
   bonusSurvivors: true,
+  medals: { gold: { ticks: 105 * 30, damage: 5 }, silver: { ticks: 180 * 30, damage: 25 } },
   map: parseMap(LEVEL1_MAP_TEXT),
   missionText: 'Touch down on every HeliPad\nand ring each Bell Buoy.',
   timeBonus: 2200,
@@ -135,6 +151,7 @@ export const LEVEL2: LevelDef = {
   mapPickups: true,
   testProps: false,
   bonusSurvivors: false,
+  medals: { gold: { ticks: 180 * 30, damage: 5 }, silver: { ticks: 300 * 30, damage: 25 } },
   map: parseMap(LEVEL2_MAP_TEXT),
   missionText: 'Use the cable guy to grab every pickup.\nQuickly TAP the winch key to winch UP / DOWN.',
   timeBonus: 2200,

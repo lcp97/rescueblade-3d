@@ -119,6 +119,12 @@ export class SceneView {
   private susp = 0;
   private suspVel = 0;
   private lastTick = -1;
+  private lastSmokeTime = -1;
+  private sparks: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number }[] = [];
+  private sparkIndex = 0;
+  private shakeAmp = 0;
+  /** Camera shake on/off (options). */
+  shakeEnabled = true;
   private buoyBeacons: Beacon[] = [];
   private pickupBeacons: Beacon[] = [];
   private levelId = '';
@@ -194,6 +200,14 @@ export class SceneView {
       this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
     }
 
+
+    const sparkGeo = new THREE.SphereGeometry(0.7, 5, 3);
+    for (let i = 0; i < 40; i++) {
+      const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffd23f : 0xff8a2a }));
+      m.visible = false;
+      this.scene.add(m);
+      this.sparks.push({ mesh: m, vel: new THREE.Vector3(), age: 0 });
+    }
 
     const smokeMat = new THREE.MeshLambertMaterial({ color: 0x55535a, transparent: true, opacity: 0.6, flatShading: true });
     for (let i = 0; i < 16; i++) {
@@ -291,6 +305,34 @@ export class SceneView {
     this.resetGulls();
   }
 
+  /**
+   * A knock: shakes the camera and throws sparks off the copter. `strength`
+   * goes from 0 (a nudge) to 1 (a crash).
+   */
+  impact(strength: number): void {
+    if (this.shakeEnabled) this.shakeAmp = Math.max(this.shakeAmp, 1.5 + strength * 7);
+    const c = this.game.copter;
+    const n = Math.round(4 + strength * 14);
+    for (let i = 0; i < n; i++) {
+      const s = this.sparks[this.sparkIndex++ % this.sparks.length];
+      s.mesh.visible = true;
+      s.mesh.position.set(c.x + (Math.random() - 0.5) * 20, c.y - 8 + Math.random() * 10, c.z + (Math.random() - 0.5) * 20);
+      s.vel.set((Math.random() - 0.5) * 90, 30 + Math.random() * 70, (Math.random() - 0.5) * 90);
+      s.age = 0;
+    }
+  }
+
+  private animateSparks(dt: number): void {
+    for (const s of this.sparks) {
+      if (!s.mesh.visible) continue;
+      s.age += dt;
+      s.vel.y -= 220 * dt;
+      s.mesh.position.addScaledVector(s.vel, dt);
+      s.mesh.scale.setScalar(Math.max(0.1, 1 - s.age * 1.6));
+      if (s.age > 0.6) s.mesh.visible = false;
+    }
+  }
+
   /** Low: no shadows, 3/4 resolution. Medium: smaller shadow map, 1x. High: full. */
   setQuality(q: 'low' | 'medium' | 'high'): void {
     const dpr = window.devicePixelRatio || 1;
@@ -346,11 +388,11 @@ export class SceneView {
     m.body.rotation.set((roll * Math.PI) / 180, 0, (-pitch * Math.PI) / 180);
     const c = g.copter;
     const engineOn = c.fuel > 0 && c.damage < 100 && g.mission !== 'briefing';
-    const spin = engineOn ? 38 : g.mission === 'briefing' ? 6 : 10;
+    const spin = g.mission === 'briefing' ? 6 : engineOn ? 38 : 4 + 34 * c.rotor;
     this.rotorAngle += spin * dt;
     m.rotor.rotation.y = this.rotorAngle;
     m.tailRotor.rotation.z = this.rotorAngle * 1.7;
-    (m.rotorDisc.material as THREE.MeshBasicMaterial).opacity = engineOn ? 0.2 : 0.05;
+    (m.rotorDisc.material as THREE.MeshBasicMaterial).opacity = engineOn ? 0.2 : 0.05 + 0.15 * c.rotor;
     // Anti-collision lights: double strobe and a slow red beacon while the engine runs.
     const ph = this.time % 1.2;
     const strobeOn = engineOn && (ph < 0.05 || (ph > 0.15 && ph < 0.2));
@@ -364,14 +406,23 @@ export class SceneView {
     this.blob.scale.setScalar(s);
     (this.blob.material as THREE.MeshBasicMaterial).opacity = 0.32 * s;
 
-    // Smoke above 70% damage (Smoke.ls).
-    if (c.damage > 70 && Math.floor(this.time * 30) % 6 === 0) {
+    // Smoke: thin grey wisps from 40% damage, then the thick black smoke of
+    // Smoke.ls above 70% (every 6 ticks).
+    // Timed on the clock rather than on tick multiples, so slow frames still puff.
+    const smokeEvery = c.damage > 70 ? 6 / 30 : 14 / 30;
+    if (c.damage > 40 && this.time - this.lastSmokeTime >= smokeEvery) {
+      this.lastSmokeTime = this.time;
       const p = this.smoke[this.smokeIndex++ % this.smoke.length];
       p.visible = true;
       p.position.set(x - Math.cos(heading) * 20, y + 8, z - Math.sin(heading) * 20);
       p.userData.age = 0;
-      p.scale.setScalar(0.6);
+      p.scale.setScalar(c.damage > 70 ? 0.6 : 0.4);
+      (p.material as THREE.MeshLambertMaterial).color.set(c.damage > 70 ? 0x3a3840 : 0x9a98a0);
     }
+    // Visible damage: marks past their level, a rattling fin when it is bad.
+    for (const d of m.damage) d.mesh.visible = c.damage >= d.from;
+    m.fin.rotation.x = c.damage > 60 && engineOn ? Math.sin(this.time * 47) * 0.05 * ((c.damage - 60) / 40) : 0;
+    this.animateSparks(dt);
     for (const p of this.smoke) {
       if (!p.visible) continue;
       p.userData.age += dt;
@@ -510,7 +561,21 @@ export class SceneView {
         v.raft.rotation.z = Math.sin(t * 1.1 + i) * 0.06;
       }
       v.root.visible = s.state !== 'aboard';
-      if (s.state === 'waiting') {
+      if (s.state === 'waiting' && s.running) {
+        // Running to the copter (remake, Choplifter style).
+        const c = g.copter;
+        const step = Math.sin(t * 14 + i);
+        v.root.position.set(s.x, s.y + Math.abs(step) * 1.5, s.z);
+        v.root.rotation.set(0.15, Math.atan2(c.x - s.x, c.z - s.z), 0);
+        v.arms[0].rotation.set(step * 0.9, 0, -0.15);
+        v.arms[1].rotation.set(-step * 0.9, 0, 0.15);
+        v.elbows[0].rotation.set(-1.1, 0, 0);
+        v.elbows[1].rotation.set(-1.1, 0, 0);
+        v.legs[0].rotation.x = -step * 0.9;
+        v.legs[1].rotation.x = step * 0.9;
+        v.knees[0].rotation.x = Math.max(0, step) * 1.1;
+        v.knees[1].rotation.x = Math.max(0, -step) * 1.1;
+      } else if (s.state === 'waiting') {
         v.root.position.set(s.x, s.y + bob, s.z);
         // Face the copter and wave both arms.
         const c = g.copter;
@@ -785,6 +850,14 @@ export class SceneView {
     this.camLook.lerp(look, 1 - Math.exp(-dt * 8));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    if (this.shakeAmp > 0.05) {
+      const a = this.shakeAmp;
+      this.camera.position.x += (Math.random() - 0.5) * a;
+      this.camera.position.y += (Math.random() - 0.5) * a;
+      this.camera.position.z += (Math.random() - 0.5) * a;
+      this.camera.rotateZ((Math.random() - 0.5) * a * 0.004);
+      this.shakeAmp *= Math.exp(-dt * 9);
+    } else this.shakeAmp = 0;
     this.cameraYaw = Math.atan2(this.camLook.z - this.camPos.z, this.camLook.x - this.camPos.x);
   }
 

@@ -22,6 +22,7 @@
         <div class="bar"><span class="label">DAMAGE</span><div class="track"><div id="damage" class="fill damage"></div></div></div>
         <div id="alt">ALT 0</div>
         <div id="sink"><div id="sink-fill"></div><span id="sink-label">DESCENT</span></div>
+        <div id="etl">TRANSLATIONAL LIFT</div>
         <div id="wind"><span id="wind-arrow">➤</span> WIND <span id="wind-speed">0</span></div>
       </div>
       <div class="objectives box">
@@ -30,12 +31,18 @@
         <div id="obj-pickups-row"><span class="tick"></span>Pickups <b id="obj-pickups">0/4</b></div>
         <div id="obj-base"><span class="tick"></span>Land back at base</div>
         <div id="obj-survivors-row" class="bonus"><span class="tick"></span>Bonus: survivors <b id="obj-survivors">0/3</b></div>
+        <div id="obj-cabin-row" class="cabin">Cabin <b id="obj-cabin">0/4</b></div>
       </div>
       <div id="compass" hidden>
         <div id="compass-arrow">▲</div>
         <div id="compass-label"></div>
       </div>
       <canvas id="minimap"></canvas>
+      <div id="autorot" hidden>
+        <div class="title">ENGINE OUT · AUTOROTATION</div>
+        <div class="rotor"><span>ROTOR</span><div class="track"><div id="rotor-fill"></div></div></div>
+        <div id="autorot-tip"></div>
+      </div>
       <div id="border-warning" hidden>Strong winds: turn back to the island!</div>
       <div id="toast"></div>
       <div id="hint"></div>

@@ -53,6 +53,9 @@ export interface Settings {
   stickSensitivity: number;
   quality: Quality;
   hints: boolean;
+  /** Gamepad / phone vibration and camera shake on knocks. */
+  vibration: boolean;
+  shake: boolean;
   bindings: Record<BindAction, string[]>;
 }
 
@@ -64,6 +67,8 @@ export const DEFAULT_SETTINGS: Settings = {
   stickSensitivity: 1,
   quality: 'high',
   hints: true,
+  vibration: true,
+  shake: true,
   bindings: DEFAULT_BINDINGS,
 };
 

@@ -23,6 +23,10 @@ export interface CopterModel {
   navLights: { strobe: THREE.Mesh[]; beacon: THREE.Mesh };
   /** Where the winch cable leaves the hoist arm, in body coordinates. */
   hoistTip: THREE.Vector3;
+  /** Tail fin, which rattles when the copter is badly damaged. */
+  fin: THREE.Mesh;
+  /** Soot, dents and cracks, each shown above a damage level (percent). */
+  damage: { mesh: THREE.Object3D; from: number }[];
 }
 
 const ORANGE = new THREE.Color(0xf0642d);
@@ -400,7 +404,71 @@ export function buildCopter(): CopterModel {
   addOutline(stab, 0.5);
   shadows(root, true, false);
   rotorDisc.castShadow = false;
-  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip };
+  const damage = damageMarks(body);
+  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, damage };
+}
+
+/** A point on the hull at station x and angle a (0 = starboard, PI/2 = top), with its outward normal. */
+function hullPoint(x: number, a: number): { p: THREE.Vector3; n: THREE.Vector3 } {
+  const [hw, top, bot] = sampleStations(x);
+  const n = 3.2;
+  const cy = (top + bot) / 2;
+  const hh = Math.max(0.3, (top - bot) / 2);
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const z = hw * Math.sign(c) * Math.pow(Math.abs(c), 2 / n);
+  const y = cy + hh * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
+  const normal = new THREE.Vector3(0, s / Math.max(0.3, hh), c / Math.max(0.3, hw)).normalize();
+  return { p: new THREE.Vector3(x, y, z).addScaledVector(normal, 0.15), n: normal };
+}
+
+/**
+ * Visible damage (remake): soot patches and dents spread over the hull, then
+ * cracks across the windscreen. Each mark appears past its own damage level
+ * and all of them go away when the toolbox repairs the copter.
+ */
+function damageMarks(body: THREE.Group): { mesh: THREE.Object3D; from: number }[] {
+  const marks: { mesh: THREE.Object3D; from: number }[] = [];
+  const soot = new THREE.MeshBasicMaterial({ color: 0x2a2420, transparent: true, opacity: 0.55, depthWrite: false });
+  const dent = new THREE.MeshBasicMaterial({ color: 0x8a3a1a, transparent: true, opacity: 0.5, depthWrite: false });
+  const crack = new THREE.MeshBasicMaterial({ color: 0xe8f6ff });
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const spots: [number, number, number, THREE.Material][] = [];
+  for (let i = 0; i < 14; i++) {
+    const x = -50 + rand() * 72;
+    const side = rand() < 0.5 ? 0 : Math.PI;
+    const a = side + (rand() - 0.5) * 1.6;
+    spots.push([x, a, 1.4 + rand() * 2.4, i % 3 === 0 ? dent : soot]);
+  }
+  spots.forEach(([x, a, r, mat], i) => {
+    const { p, n } = hullPoint(x, a);
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 10), mat);
+    m.position.copy(p);
+    m.lookAt(p.clone().add(n));
+    m.scale.set(1, 0.6 + (i % 4) * 0.15, 1);
+    m.userData.noOutline = true;
+    body.add(m);
+    marks.push({ mesh: m, from: 12 + i * 5 });
+  });
+  // Cracks across the windscreen, on both sides of the nose.
+  for (const side of [1, -1]) {
+    const g = new THREE.Group();
+    const origin = hullPoint(20, side > 0 ? 0.45 : Math.PI - 0.45);
+    for (let k = 0; k < 5; k++) {
+      const len = 2.5 + k * 0.8;
+      const line = new THREE.Mesh(new THREE.BoxGeometry(len, 0.18, 0.18).translate(len / 2, 0, 0), crack);
+      line.rotation.set(0, 0, (k / 5) * Math.PI * 2 + 0.3);
+      line.userData.noOutline = true;
+      g.add(line);
+    }
+    g.position.copy(origin.p);
+    g.lookAt(origin.p.clone().add(origin.n));
+    body.add(g);
+    marks.push({ mesh: g, from: 45 });
+  }
+  for (const m of marks) m.mesh.visible = false;
+  return marks;
 }
 
 /** A flat text label just off a side of the hull (side +1 starboard, -1 port). */
