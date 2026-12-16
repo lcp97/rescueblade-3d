@@ -1,4 +1,4 @@
-import { BUOY, BUOY_BODY, GULL, MISSION, REMAKE, SURVIVOR, TICK_RATE, WIND } from './constants';
+import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, GULL, MISSION, REMAKE, SURVIVOR, TICK_RATE, WIND } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -55,6 +55,7 @@ export type GameEvent =
   | { type: 'failed'; reason: FailReason }
   | { type: 'gullHit'; index: number; x: number; y: number; z: number }
   | { type: 'survivorsHome'; count: number; x: number; z: number }
+  | { type: 'boarded'; x: number; y: number; z: number }
   | WinchEvent;
 
 /**
@@ -87,6 +88,7 @@ export class Game {
   private warnDelay = 0;
   /** Survivor.ls survivorOutDelay: one survivor leaves the copter every 16 ticks on the base pad. */
   private unloadDelay = 0;
+  private strandedTicks = 0;
   stats: MissionStats = { ticks: 0, damageTaken: 0, survivors: 0, gullsHit: 0, gullsCaught: 0, treasures: 0 };
 
   constructor(readonly level: LevelDef, bestScore = 0, readonly mode: GameMode = 'mission') {
@@ -155,6 +157,7 @@ export class Game {
     this.collideBuoys(events);
     this.collideGulls(events);
     this.stepWinch(input, events);
+    this.runToCopter(events);
     this.landSurvivors(events);
     if (this.mission === 'running') {
       this.stats.ticks++;
@@ -179,7 +182,7 @@ export class Game {
   private stepWinch(input: Controls, events: GameEvent[]): void {
     const c = this.copter;
     const alive = this.mission === 'running' || this.mission === 'complete';
-    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind: this.wind };
+    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind: this.wind, cabinFree: this.cabinFree };
     for (const e of stepWinch(this.winch, c, alive && !!input.winch, this.island, world)) {
       events.push(e);
       if (e.type === 'deliver' && this.mission === 'running') {
@@ -227,6 +230,61 @@ export class Game {
       c.vz *= GULL.speedKept;
       events.push({ type: 'gullHit', index: i, x: g.x, y: g.y, z: g.z });
     });
+  }
+
+  /** Survivors in the cabin, counting one on the cable. */
+  get cabinCount(): number {
+    const onCable = this.winch.item?.kind === 'survivor' ? 1 : 0;
+    return this.survivors.filter((s) => s.state === 'aboard').length + onCable;
+  }
+
+  get cabinFree(): number {
+    return CABIN.capacity - this.cabinCount;
+  }
+
+  /**
+   * Remake (Choplifter): survivors on land run to a copter that has landed
+   * near them and climb in, as long as there are seats. They stop when it
+   * takes off again.
+   */
+  private runToCopter(events: GameEvent[]): void {
+    const c = this.copter;
+    const landed = (c.contact === 'ground' || c.contact === 'pad') && Math.abs(c.vy) < 1;
+    let free = this.cabinFree;
+    const near = this.survivors
+      .filter((s) => s.state === 'waiting' && !s.raft && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
+      .sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
+    for (const s of this.survivors) if (!near.includes(s)) s.running = false;
+    for (const s of near) {
+      if (!landed || free <= 0) {
+        if (landed && free <= 0 && !s.running && this.tick % 60 === 0) events.push({ type: 'cabinFull' });
+        s.running = false;
+        continue;
+      }
+      free--;
+      const dx = c.x - s.x;
+      const dz = c.z - s.z;
+      const d = Math.hypot(dx, dz);
+      if (d < CABIN.boardRadius) {
+        s.running = false;
+        s.state = 'aboard';
+        events.push({ type: 'boarded', x: s.x, y: s.y, z: s.z });
+        if (this.mission === 'running') this.addPoints(SURVIVOR.pickupPoints, s.x, s.y + 20, s.z, events);
+        continue;
+      }
+      const nx = s.x + (dx / d) * CABIN.runSpeed;
+      const nz = s.z + (dz / d) * CABIN.runSpeed;
+      const ny = this.island.terrainHeight(nx, nz);
+      // They will not wade into the sea.
+      if (ny < 1) {
+        s.running = false;
+        continue;
+      }
+      s.running = true;
+      s.x = nx;
+      s.z = nz;
+      s.y = Math.max(ny, this.island.surfaceAt(nx, nz).height);
+    }
   }
 
   /**
@@ -298,7 +356,19 @@ export class Game {
     }
     if (c.ditched) this.fail('water', events);
     else if (c.damage >= 100) this.fail('damage', events);
-    else if (c.fuel <= 0) this.fail('fuel', events);
+    else if (this.stranded()) this.fail('fuel', events);
+  }
+
+  /**
+   * Out of fuel. The original failed the mission at once; the remake lets the
+   * copter autorotate down, and only fails once it sits on land with an empty
+   * tank (a helipad refuels it, so it can take off again).
+   */
+  private stranded(): boolean {
+    const c = this.copter;
+    const still = (c.contact === 'ground' || c.contact === 'pad') && Math.abs(c.vy) < 0.5 && c.fuel <= 0;
+    this.strandedTicks = still ? this.strandedTicks + 1 : 0;
+    return this.strandedTicks >= AUTOROTATION.strandedTicks;
   }
 
   private fail(reason: FailReason, events: GameEvent[]): void {

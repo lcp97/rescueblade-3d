@@ -216,3 +216,54 @@ export const SURVIVOR = {
   /** Ticks on the base pad between two survivors climbing out (survivorOutDelay). */
   unloadTicks: 16,
 } as const;
+
+/**
+ * Remake: effective translational lift. Above a walking pace the rotor bites
+ * into clean air, so the copter climbs better and burns less fuel; a hover
+ * well above the ground costs a little more.
+ */
+export const ETL = {
+  /** Horizontal speed (px/tick) where the effect starts and where it is full. */
+  start: 1.5,
+  full: 4.5,
+  /** Extra climb, as a share of the climb input, at full effect. */
+  climbBonus: 0.35,
+  /** Extra lift per tick at full effect. */
+  lift: 0.012,
+  /** Share of fuel saved at full effect. */
+  fuelSaving: 0.3,
+  /** Hover out of ground effect: extra sink per tick and extra fuel share. */
+  hoverSink: 0.006,
+  hoverFuel: 0.15,
+} as const;
+
+/**
+ * Remake: autorotation. With the engine stopped (empty tank) the rotor keeps
+ * turning in the air rushing up through it. Rotor speed builds up while
+ * descending; pulling up (climb) trades it for lift, to flare before touchdown.
+ */
+export const AUTOROTATION = {
+  /** Downward pull per tick; less with forward speed (ETL). */
+  sink: 0.13,
+  glideShare: 0.35,
+  /** Rotor speed gained per px/tick of descent, and lost per tick. */
+  spinUp: 0.006,
+  decay: 0.004,
+  /** Lift per tick at full climb input and full rotor speed, and rotor speed it costs. */
+  flareLift: 0.3,
+  flareDrain: 0.025,
+  /** Below this rotor speed the blades give no more lift. */
+  minRotor: 0.15,
+  /** Ticks stopped on the ground with an empty tank before the mission fails. */
+  strandedTicks: 45,
+} as const;
+
+/** Remake: Choplifter-style cabin and survivors who run to a landed copter. */
+export const CABIN = {
+  capacity: 4,
+  /** Survivors on land run to a copter that lands within this distance (px). */
+  callRadius: 170,
+  /** Running speed (px/tick) and distance at which they climb in. */
+  runSpeed: 1.6,
+  boardRadius: 26,
+} as const;

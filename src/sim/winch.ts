@@ -43,6 +43,8 @@ export interface SurvivorState extends SurvivorSpot {
   state: 'waiting' | 'cable' | 'aboard' | 'home';
   /** Consecutive ticks the man has been on him (grabCount). */
   grab: number;
+  /** Remake: running to a copter that landed nearby. */
+  running?: boolean;
 }
 
 export interface GullState {
@@ -61,6 +63,8 @@ export interface WinchWorld {
   survivors: SurvivorState[];
   gulls: GullState[];
   wind: { x: number; z: number };
+  /** Remake: seats left in the cabin; survivors are not hooked when there are none. */
+  cabinFree?: number;
 }
 
 export type WinchEvent =
@@ -68,6 +72,7 @@ export type WinchEvent =
   | { type: 'winchUp' }
   | { type: 'guySplash'; x: number; z: number }
   | { type: 'guyOof'; heavy: boolean }
+  | { type: 'cabinFull' }
   | { type: 'grab'; kind: PickupSpot['kind'] | 'survivor' | 'gull'; speech: number }
   | { type: 'deliver'; kind: PickupSpot['kind'] | 'survivor' | 'gull'; x: number; y: number; z: number };
 
@@ -202,6 +207,10 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
       if (s.state !== 'waiting') continue;
       const gap = feet - (s.y + 12);
       if (Math.hypot(s.x - w.x, s.z - w.z) <= SURVIVOR.grabRadius && Math.abs(gap) < SURVIVOR.grabHeight) {
+        if ((world.cabinFree ?? 1) <= 0) {
+          if (s.grab++ % 60 === 0) ev.push({ type: 'cabinFull' });
+          continue;
+        }
         if (++s.grab >= SURVIVOR.grabTicks) {
           s.state = 'cable';
           w.item = { kind: 'survivor', index: i };

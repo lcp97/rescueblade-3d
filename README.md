@@ -10,7 +10,7 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 
 - The original 34-tile level strip is wrapped into an island: every tile becomes a stretch of coastline, sea tiles become bays, and the base helipad sits on the strip's middle tile as in the original.
-- Mission as in `Mission.ls`: touch down on every helipad and ring each bell buoy (all three buoys are required, since chests, gulls and survivors also give points here), 500 points needed, time bonus from 2200, fail on 100% damage or empty fuel tank.
+- Mission as in `Mission.ls`: touch down on every helipad and ring each bell buoy (all three buoys are required, since chests, gulls and survivors also give points here), 500 points needed, time bonus from 2200, fail on 100% damage or when stranded on the ground with an empty tank.
 - Flight at a fixed 30 ticks per second with the per-tick coefficients of `Copter.ls` (tilt 1.2° per tick up to 30°, damping 0.95, fuel use, hard landings, sea and shore damage, refuelling on helipads), extended from one horizontal axis to two.
 - Bell buoys rock under the rotor wash and ring past 20°, as in `Bell Buoy.ls`.
 - Detailed cartoon models built in code: a rescue helicopter with a lofted fuselage, painted livery, windscreen and cabin windows, sliding door, engine deck, tapered rotor blades, hoist, searchlight and blinking navigation lights; jointed people (winch man in a suit with helmet and harness, survivors with faces and hands); Rescue Control with windows, entrance, roof railing and solar panels; a lighthouse with a keeper's cottage; feathery palms, lumpy trees and flowering bushes; boats with cabins, rails and outboards; seagulls, chests, fuel cans and toolboxes with small details.
@@ -20,13 +20,20 @@ Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
 - Bonus survivors (`Survivor.ls`): three people wait far from the base, on a beach, on a hilltop and on a life raft. Hold the winch man on one for a moment and he grabs on (500 points once wound in); land at the base and they climb out one at a time, every 16 ticks as in the original, and walk to Rescue Control (1000 points each). Shown in white on the mini-map, not required by the mission.
 - Remake physics: what hangs on the cable pulls the copter (a chest or a survivor makes it sink and sway), ground effect cushions hovering and touchdowns, and a breeze with gusts slowly turns (windsock on the base pad, wind arrow in the HUD).
 - Rotor wash: spray off the water, sand blown off the beach, palms, trees, bushes, grass and umbrellas bending away from the rotor and swaying in the wind.
+- Translational lift: past about 1.5 px per tick of forward speed the rotor bites clean air, so the copter climbs better and burns less fuel ("TRANSLATIONAL LIFT" in the HUD); hovering high above the ground, out of ground effect, sinks slowly and costs a little more fuel.
+- Autorotation: when the tank runs dry the engine stops but the rotor keeps turning in the airflow. The copter glides down (gliding forward sinks slower), the HUD shows the rotor speed, and holding climb just before touchdown flares the landing by trading the rotor's spin for lift. Land on a helipad to refuel and carry on; stranded on the ground with an empty tank, the mission fails.
+- Cabin with four seats: survivors on the cable and aboard count against it ("Cabin x/4" in the objectives); with a full cabin the winch man cannot grab anyone until you unload at the base.
+- Survivors run to the copter: land within about 170 px of waiting survivors and they run aboard by themselves (500 points each), as many as there are free seats. Survivors on a raft still need the winch.
+- Medals per level: bronze for finishing, silver and gold for beating the level's time and damage targets. The debrief shows the medal and the targets for the next one, and the menu shows the best medal for each level.
+- Visible damage: soot and dents appear on the hull as damage grows, the windscreen cracks past 45%, grey smoke trails from 40% and thick black smoke from 70% (as in `Smoke.ls`), and the tail fin rattles past 60%.
+- Knocks are felt: hits, gulls and buoy bumps shake the camera and throw sparks, and rumble the gamepad (or vibrate a phone). Both can be turned off in Options.
 - Landing aids: the skids' suspension compresses on touchdown, and a descent meter turns yellow near the hard-landing limit and red past it ("TOO FAST").
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - Light beams and floating markers over the buoys and pads still to do (the base once it is the last goal), fading out as you get close.
 - Level 2, "The cable guy", from the original map: winch up a treasure chest, two fuel cans floating at sea and a toolbox, starting with 50% damage as in `Mission.ls`, then land at the base.
 - Main menu with the nine levels of the original (levels 1 and 2 playable so far), best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Free flight: the island with no goals, no clock and no fuel use.
-- Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality, first-flight tips. Every keyboard action can be remapped (two keys each).
+- Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality, vibration, camera shake, first-flight tips. Every keyboard action can be remapped (two keys each).
 - First-flight tips at the bottom of the screen, each shown until you have done what it says.
 - HUD with rolling score, flashing fuel and damage bars, compass arrow to the next goal and a mini-map.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
@@ -81,6 +88,8 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 - Only the Simplified controls of the original are implemented.
 - Bell buoys are solid: the copter bounces off them and can ring them by bumping.
 - Wind, ground effect and the pull of the load on the cable are not in the original.
+- Translational lift, the hover penalty out of ground effect, autorotation, the four-seat cabin, survivors running aboard, medals, visible damage marks and the camera shake are remake additions.
+- An empty tank no longer fails the mission at once as in `Mission.ls`: the copter autorotates, and the mission fails only if it ends up on the ground with no fuel and no helipad under it.
 - In the sea the winch man floats; in the original he sank slowly.
 - Staying in the water for 1.5 s, or diving more than 12 px under the surface, wrecks the copter ("DITCHED IN THE SEA!"), on top of the original 1% damage per tick.
 

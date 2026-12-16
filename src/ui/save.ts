@@ -1,4 +1,7 @@
 import { MissionStats } from '../sim/game';
+import { Medal } from '../sim/level';
+
+const MEDAL_RANK: Record<Medal, number> = { bronze: 1, silver: 2, gold: 3 };
 
 /** Best results of one level, kept in localStorage. */
 export interface LevelRecord {
@@ -9,6 +12,7 @@ export interface LevelRecord {
   damage: number;
   survivors: number;
   completed: boolean;
+  medal?: Medal;
 }
 
 const RECORDS_KEY = 'rb3d_records';
@@ -59,10 +63,11 @@ export interface NewRecords {
   ticks: boolean;
   damage: boolean;
   survivors: boolean;
+  medal: boolean;
 }
 
 /** Saves a completed mission; returns which records it broke. */
-export function saveCompleted(id: string, score: number, stats: MissionStats): NewRecords {
+export function saveCompleted(id: string, score: number, stats: MissionStats, medal: Medal): NewRecords {
   const all = loadRecords();
   const old = { ...EMPTY_RECORD, ...all[id] };
   const damage = Math.round(stats.damageTaken);
@@ -71,6 +76,7 @@ export function saveCompleted(id: string, score: number, stats: MissionStats): N
     ticks: !old.ticks || stats.ticks < old.ticks,
     damage: old.damage < 0 || damage < old.damage,
     survivors: stats.survivors > old.survivors,
+    medal: !old.medal || MEDAL_RANK[medal] > MEDAL_RANK[old.medal],
   };
   all[id] = {
     score: Math.max(old.score, score),
@@ -78,6 +84,7 @@ export function saveCompleted(id: string, score: number, stats: MissionStats): N
     damage: nr.damage ? damage : old.damage,
     survivors: Math.max(old.survivors, stats.survivors),
     completed: true,
+    medal: nr.medal ? medal : old.medal,
   };
   write(RECORDS_KEY, all);
   return nr;

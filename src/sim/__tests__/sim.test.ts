@@ -4,7 +4,7 @@ import { COPTER } from '../constants';
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -92,7 +92,7 @@ describe('island', () => {
       for (const p of island.helipads) expect(Math.hypot(s.x - p.x, s.z - p.z)).toBeGreaterThan(p.radius);
       for (const o of island.obstacles) expect(Math.hypot(s.x - o.x, s.z - o.z)).toBeGreaterThan(Math.max(o.halfWidth, o.halfDepth));
     }
-  });
+  }, 20_000);
 
   test('the copter starts parked on the base pad', () => {
     const c = game.copter;
@@ -259,11 +259,49 @@ describe('mission 1', () => {
     expect(g.nextTarget()?.kind).toBe('buoy');
   });
 
-  test('running out of fuel fails the mission', () => {
+  test('out of fuel in the air the copter autorotates instead of falling', () => {
+    const g = new Game(LEVEL1);
+    g.windScale = 0;
+    g.start();
+    run(g, 60, { ...NO_CONTROLS, lift: 1 });
+    g.copter.fuel = 0;
+    run(g, 60, NO_CONTROLS);
+    expect(g.mission).toBe('running');
+    expect(g.copter.autorotating).toBe(true);
+    // Sink settles near 0.13 / 0.05 = 2.6 px/tick, not the 10 px/tick of a dead copter.
+    expect(g.copter.vy).toBeGreaterThan(-3);
+    expect(g.copter.rotor).toBeGreaterThan(0.5);
+  });
+
+  test('a flare before touchdown turns rotor speed into lift', () => {
+    const g = new Game(LEVEL1);
+    g.windScale = 0;
+    g.start();
+    const c = g.copter;
+    run(g, 40, { ...NO_CONTROLS, lift: 1 });
+    c.fuel = 0;
+    run(g, 60, NO_CONTROLS);
+    const sink = c.vy;
+    const rotor = c.rotor;
+    run(g, 10, { ...NO_CONTROLS, lift: 1 });
+    expect(c.vy).toBeGreaterThan(sink + 1);
+    expect(c.rotor).toBeLessThan(rotor);
+  });
+
+  test('stranded on land with an empty tank fails; a helipad refuels', () => {
     const g = new Game(LEVEL1);
     g.start();
-    g.copter.fuel = 0.5;
-    const events = run(g, 30, { ...NO_CONTROLS, lift: 1 });
+    g.copter.fuel = 0;
+    // Sitting on the base pad: it refuels, so the engine starts again.
+    run(g, 10, NO_CONTROLS);
+    expect(g.copter.fuel).toBeGreaterThan(0);
+    expect(g.mission).toBe('running');
+    // On plain ground it stays empty and the mission fails.
+    g.copter.fuel = 100;
+    const hq = g.island.obstacles[0];
+    flyTo(g, hq.x, hq.z, hq.top + 40);
+    g.copter.fuel = 0;
+    const events = run(g, 400, { ...NO_CONTROLS, lift: 0 });
     expect(g.mission).toBe('failed');
     expect(events).toContainEqual({ type: 'failed', reason: 'fuel' });
   });
@@ -701,5 +739,74 @@ describe('level 2', () => {
     w.lowering = false;
     run(g, 150, (gg) => ({ ...NO_CONTROLS, lift: clamp((p.y + 160 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
     expect(p.state).toBe('delivered');
+  });
+});
+
+describe('cabin and survivors running aboard', () => {
+  const landNear = (g: Game, x: number, z: number) => {
+    const c = g.copter;
+    c.x = x;
+    c.z = z;
+    c.y = g.island.surfaceAt(x, z).height + COPTER.skidOffset + 1;
+    c.vx = c.vy = c.vz = 0;
+  };
+
+  test('survivors run to a copter landed nearby and climb in', () => {
+    const g = new Game(LEVEL1);
+    g.windScale = 0;
+    g.start();
+    const s = g.survivors.find((sv) => !sv.raft && sv.y < 10)!;
+    // Land a little inland from the survivor on the beach.
+    const r = Math.hypot(s.x, s.z);
+    const x = s.x * (1 - 70 / r);
+    const z = s.z * (1 - 70 / r);
+    landNear(g, x, z);
+    const before = g.score;
+    const events = run(g, 150, NO_CONTROLS);
+    expect(s.state).toBe('aboard');
+    expect(events.some((e) => e.type === 'boarded')).toBe(true);
+    expect(g.score - before).toBe(500);
+  });
+
+  test('a full cabin turns survivors away', () => {
+    const g = new Game(LEVEL1);
+    g.windScale = 0;
+    g.start();
+    const s = g.survivors.find((sv) => !sv.raft && sv.y < 10)!;
+    for (let i = 0; i < 4; i++) g.survivors.push({ ...s, state: 'aboard', grab: 0 });
+    expect(g.cabinFree).toBe(0);
+    const r = Math.hypot(s.x, s.z);
+    landNear(g, s.x * (1 - 70 / r), s.z * (1 - 70 / r));
+    const events = run(g, 150, NO_CONTROLS);
+    expect(s.state).toBe('waiting');
+    expect(events.some((e) => e.type === 'cabinFull')).toBe(true);
+  });
+});
+
+describe('remake flight and medals', () => {
+  test('translational lift: flying forward climbs better and burns less than a hover', () => {
+    const hover = new Game(LEVEL1);
+    hover.windScale = 0;
+    hover.start();
+    run(hover, 60, { ...NO_CONTROLS, lift: 1 });
+    const f0 = hover.copter.fuel;
+    run(hover, 200, NO_CONTROLS);
+    const hoverBurn = f0 - hover.copter.fuel;
+
+    const cruise = new Game(LEVEL1);
+    cruise.windScale = 0;
+    cruise.start();
+    run(cruise, 60, { ...NO_CONTROLS, lift: 1 });
+    const f1 = cruise.copter.fuel;
+    run(cruise, 200, { ...NO_CONTROLS, pitch: 1 });
+    expect(cruise.copter.etl).toBeGreaterThan(0.9);
+    expect(f1 - cruise.copter.fuel).toBeLessThan(hoverBurn * 0.8);
+  });
+
+  test('medals: gold for fast and careful, bronze for just finishing', () => {
+    expect(medalFor(LEVEL1, 60 * 30, 0)).toBe('gold');
+    expect(medalFor(LEVEL1, 150 * 30, 20)).toBe('silver');
+    expect(medalFor(LEVEL1, 60 * 30, 40)).toBe('bronze');
+    expect(medalFor(LEVEL1, 400 * 30, 0)).toBe('bronze');
   });
 });

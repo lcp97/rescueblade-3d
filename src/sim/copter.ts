@@ -1,4 +1,4 @@
-import { COPTER, GROUND_EFFECT, REMAKE } from './constants';
+import { AUTOROTATION, COPTER, ETL, GROUND_EFFECT, REMAKE } from './constants';
 import { Island } from './island';
 import { TileType } from './level';
 
@@ -47,6 +47,12 @@ export interface CopterState {
   ditched: boolean;
   /** How hard the skids hit the ground or a pad this tick (px), for the suspension. */
   impact: number;
+  /** Rotor speed, 0 to 1 (1 with the engine running). */
+  rotor: number;
+  /** Translational lift, 0 (hover) to 1 (full). */
+  etl: number;
+  /** Engine stopped by an empty tank while the copter is still in one piece. */
+  autorotating: boolean;
 }
 
 export interface CopterEvents {
@@ -77,6 +83,9 @@ export function createCopter(island: Island): CopterState {
     waterTicks: 0,
     ditched: false,
     impact: 0,
+    rotor: 1,
+    etl: 0,
+    autorotating: false,
   };
 }
 
@@ -108,16 +117,40 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   }
 
   const alive = c.fuel > 0 && c.damage < 100;
+  const hs0 = Math.hypot(c.vx, c.vz);
+  c.etl = smooth(ETL.start, ETL.full, hs0);
+  const agl0 = c.y - COPTER.skidOffset - c.groundY;
+  // Holding a hover well above the ground (not climbing): no ground cushion, no clean air.
+  const highHover = c.contact === 'none' && agl0 > GROUND_EFFECT.height && input.lift <= 0 ? 1 - c.etl : 0;
+  c.autorotating = !alive && c.damage < 100;
   if (alive) {
-    c.vy += COPTER.liftStep * input.lift;
+    c.rotor += (1 - c.rotor) * 0.1;
+    c.vy += COPTER.liftStep * input.lift * (1 + (input.lift > 0 ? ETL.climbBonus * c.etl : 0));
     c.vy -= COPTER.idleSink;
+    // Remake: translational lift, and the cost of hovering high.
+    c.vy += ETL.lift * c.etl - ETL.hoverSink * highHover;
+  } else if (c.autorotating) {
+    // Remake: autorotation instead of a fall like a stone.
+    if (c.contact === 'none') {
+      c.rotor += Math.max(0, -c.vy) * AUTOROTATION.spinUp;
+    }
+    c.rotor -= AUTOROTATION.decay;
+    c.vy -= AUTOROTATION.sink * (1 - AUTOROTATION.glideShare * c.etl);
+    if (input.lift > 0 && c.rotor > AUTOROTATION.minRotor) {
+      c.vy += AUTOROTATION.flareLift * input.lift * c.rotor;
+      c.rotor -= AUTOROTATION.flareDrain * input.lift;
+    }
+    c.rotor = Math.max(0, Math.min(1, c.rotor));
   } else {
+    c.rotor = Math.max(0, c.rotor - 0.01);
     c.vy -= COPTER.deadSink;
   }
   const fx = Math.cos(c.heading);
   const fz = Math.sin(c.heading);
-  const forward = throttle * Math.sin(c.pitch * RAD);
-  const side = throttle * Math.sin(c.roll * RAD);
+  // The cyclic needs a turning rotor.
+  const bite = c.autorotating ? Math.max(0.3, c.rotor) : 1;
+  const forward = throttle * Math.sin(c.pitch * RAD) * bite;
+  const side = throttle * Math.sin(c.roll * RAD) * bite;
   c.vx += fx * forward - fz * side;
   c.vz += fz * forward + fx * side;
   c.vx *= COPTER.damping;
@@ -145,7 +178,10 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   }
 
   // DoFly
-  if (c.fuel > 0) c.fuel = Math.max(0, c.fuel - throttle * COPTER.fuelRate);
+  if (c.fuel > 0) {
+    const use = 1 - ETL.fuelSaving * c.etl + ETL.hoverFuel * highHover;
+    c.fuel = Math.max(0, c.fuel - throttle * COPTER.fuelRate * use);
+  }
   c.y += c.vy;
 
   // doGroundHeight: diff is how far the skids would be below the surface next tick.
@@ -224,6 +260,11 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   c.x += c.vx;
   c.z += c.vz;
   return ev;
+}
+
+function smooth(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
 }
 
 function tiltDamp(c: CopterState): void {
