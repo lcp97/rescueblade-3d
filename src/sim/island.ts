@@ -1,4 +1,4 @@
-import { FUEL_ROD, STEAM_VALVE, SWELL, TILE_WIDTH, TRAFFIC, TRANSFORMER, WRECK } from './constants';
+import { FUEL_ROD, ICEBERG, STEAM_VALVE, SWELL, TILE_WIDTH, TRAFFIC, TRANSFORMER, WRECK } from './constants';
 import { LevelDef, TileType, Scenery, baseTileIndex, stripPosition } from './level';
 
 /**
@@ -21,11 +21,13 @@ export interface Helipad {
   /** Height of the pad's surface. */
   top: number;
   radius: number;
+  /** Level 8: the helideck of the ship, out at sea (no ground under it). */
+  ship?: boolean;
 }
 
 export interface Obstacle {
   /** 'rigPart': a taller block on the rig (derrick, quarters), solid but drawn with the rig. */
-  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck' | 'cooling' | 'reactor' | 'rodLab' | 'stack' | 'transformer' | 'valve' | 'rodPod' | 'cabin' | 'mastFoot';
+  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck' | 'cooling' | 'reactor' | 'rodLab' | 'stack' | 'transformer' | 'valve' | 'rodPod' | 'cabin' | 'mastFoot' | 'ship' | 'shipPart' | 'sub' | 'subTower' | 'berg';
   x: number;
   z: number;
   halfWidth: number;
@@ -97,6 +99,40 @@ export interface TowerSpot {
   z: number;
   base: number;
   lean: number;
+}
+
+/** Level 8: a hull lying along the ring of the open sea, `angle` along its length (bow at +along). */
+export interface HullSpot {
+  x: number;
+  z: number;
+  angle: number;
+  /** Deck height above the sea. */
+  deck: number;
+}
+
+/** WarHead.ls: a warhead screwed onto the submarine's deck. */
+export interface WarheadSpot {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** IceBerg.ls: a floating berg; its soldiers (BergEnemy.ls) stand on its flat top. */
+export interface BergSpot {
+  x: number;
+  z: number;
+  /** Direction along the ring, for the soldiers' starting offsets. */
+  angle: number;
+  top: number;
+  radius: number;
+}
+
+export interface BergEnemySpot {
+  berg: number;
+  /** Starting offset along the berg (xSlide = targetOffset.locH). */
+  along: number;
+  /** Member 201: the one with the missile launcher. */
+  gunner: boolean;
 }
 
 /** A wrecked ship listing in the swell (ShipWreck.ls). */
@@ -283,6 +319,14 @@ export class Island {
   /** Level 7 SnowBall.ls start. */
   snowball: { x: number; z: number } | null = null;
   wreck: WreckSpot | null = null;
+  /** Level 8: the ship (base), the submarine, warheads, icebergs, soldiers, whale and black helicopter. */
+  ship: HullSpot | null = null;
+  sub: HullSpot | null = null;
+  readonly warheads: WarheadSpot[] = [];
+  readonly bergs: BergSpot[] = [];
+  readonly bergEnemies: BergEnemySpot[] = [];
+  whale: { x: number; z: number; angle: number } | null = null;
+  blackCopter: { x: number; z: number } | null = null;
   /** Current tick, set by the game each step: the swell moves with it. */
   tick = 0;
   /** SeaSwell.ls swellHeight. */
@@ -372,6 +416,7 @@ export class Island {
       this.buoys.push({ x, z });
     }
 
+    this.placeShip();
     const base = this.helipads.find((p) => p.isBase) ?? this.helipads[0];
     this.start = {
       x: base.x,
@@ -384,6 +429,7 @@ export class Island {
     this.placeWreck();
     this.placePlant();
     this.placeSnow();
+    this.placeSea();
     this.placeScenery();
     this.placeRafts();
     this.placeTraffic();
@@ -448,6 +494,8 @@ export class Island {
 
   /** Terrain before helipads are flattened in. */
   rawHeight(x: number, z: number): number {
+    // Level 8: open sea to the horizon.
+    if (this.level.sea) return -150 + valueNoise(x, z, 90, 7) * 8;
     const r = Math.hypot(x, z);
     const t = this.stripAt(x, z);
     const rc = this.coastRadius(t);
@@ -468,6 +516,7 @@ export class Island {
   terrainHeight(x: number, z: number): number {
     let h = this.rawHeight(x, z);
     for (const p of this.helipads) {
+      if (p.ship) continue;
       const d = Math.hypot(x - p.x, z - p.z);
       const flat = p.top - PAD_RAISE;
       if (d < p.radius + 6) return flat;
@@ -589,6 +638,67 @@ export class Island {
   }
 
   /** LifeRaft.ls with the survivors that ride it (targetSprite), pushed out to sea. */
+  /** Level 8: where things float, on a ring around the empty middle. */
+  seaRing(stageX: number, out = 0): { x: number; z: number; angle: number; t: number } {
+    const t = stripPosition(this.level, stageX);
+    const [x, z] = this.polar(t, this.radius * 0.72 + out);
+    return { x, z, angle: this.tangentAngle(t), t };
+  }
+
+  /** ShipGreenPace.ls: the ship is the base. Bridge aft, the hold amidships, the helideck at the bow. */
+  private placeShip(): void {
+    const sea = this.level.sea;
+    if (!sea) return;
+    const r = this.seaRing(sea.ship);
+    const deck = 34;
+    const ship = { x: r.x, z: r.z, angle: r.angle, deck };
+    this.ship = ship;
+    this.obstacles.push({ kind: 'ship', x: r.x, z: r.z, halfWidth: 132, halfDepth: 34, angle: r.angle, base: -30, top: deck });
+    const [bx, bz] = this.offset(ship, -86, 0);
+    this.obstacles.push({ kind: 'shipPart', x: bx, z: bz, halfWidth: 34, halfDepth: 26, angle: r.angle, base: deck, top: deck + 62 });
+    const [px, pz] = this.offset(ship, 80, 0);
+    this.helipads.push({ tile: this.baseTile, isBase: true, x: px, z: pz, top: deck + 2, radius: 46, ship: true });
+  }
+
+  /** Where the ship's hold is: warheads dropped here are safe. */
+  holdPoint(): [number, number, number] {
+    const ship = this.ship!;
+    const [x, z] = this.offset(ship, -8, 0);
+    return [x, ship.deck, z];
+  }
+
+  /** Level 8: the submarine, its sailors and warheads, the icebergs, the whale and the black helicopter. */
+  private placeSea(): void {
+    const sea = this.level.sea;
+    if (!sea) return;
+    const r = this.seaRing(sea.sub);
+    const deck = 12;
+    const sub = { x: r.x, z: r.z, angle: r.angle, deck };
+    this.sub = sub;
+    this.obstacles.push({ kind: 'sub', x: r.x, z: r.z, halfWidth: 120, halfDepth: 15, angle: r.angle, base: -30, top: deck });
+    // The sprite's conning tower stands 60 px aft of its middle.
+    const [tx, tz] = this.offset(sub, -62, 0);
+    this.obstacles.push({ kind: 'subTower', x: tx, z: tz, halfWidth: 16, halfDepth: 8, angle: r.angle, base: deck, top: deck + 34 });
+    for (const [along] of sea.subSailors) {
+      const [x, z] = this.offset(sub, along, 0);
+      this.survivors.push({ x, z, y: deck, raft: false, roof: true });
+    }
+    for (const stageX of sea.warheads) {
+      const [x, z] = this.offset(sub, stageX - sea.sub, 0);
+      this.warheads.push({ x, y: deck, z });
+    }
+    sea.bergs.forEach((b, i) => {
+      const br = this.seaRing(b.stageX, i % 2 ? 90 : -60);
+      this.bergs.push({ x: br.x, z: br.z, angle: br.angle, top: ICEBERG.top, radius: ICEBERG.radius });
+      this.obstacles.push({ kind: 'berg', x: br.x, z: br.z, halfWidth: ICEBERG.radius * 0.8, halfDepth: ICEBERG.radius * 0.8, angle: br.angle, base: -60, top: ICEBERG.top - 6 });
+      b.enemies.forEach((along, k) => this.bergEnemies.push({ berg: i, along, gunner: k === 0 }));
+    });
+    const w = this.seaRing(sea.whale, 120);
+    this.whale = { x: w.x, z: w.z, angle: w.angle };
+    const c = this.seaRing(sea.blackCopter, 40);
+    this.blackCopter = { x: c.x, z: c.z };
+  }
+
   private placeRafts(): void {
     for (const def of this.level.rafts ?? []) {
       const t = stripPosition(this.level, def.stageX);

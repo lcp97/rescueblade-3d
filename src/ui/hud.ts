@@ -130,12 +130,13 @@ export class Hud {
     $('obj-fires-row').hidden = L.goal !== 'fires' && L.goal !== 'plant' && L.goal !== 'snow';
     $('obj-rods-row').hidden = L.goal !== 'plant';
     $('obj-masts-row').hidden = L.goal !== 'snow';
+    $('obj-warheads-row').hidden = L.goal !== 'warheads';
     $('obj-hazards-row').hidden = L.goal !== 'plant' && L.goal !== 'snow';
     $('obj-hazards-label').textContent = L.goal === 'snow' ? 'Mission tasks' : 'Fires out + rods cooled';
     $('obj-survivors-row').hidden = game.survivors.length === 0;
     $('obj-cabin-row').hidden = game.survivors.length === 0;
     // A rescue level: the survivors are the mission, not a bonus, and it ends at Rescue Control.
-    const rescue = L.goal === 'rescue' || L.goal === 'plant' || L.goal === 'snow';
+    const rescue = L.goal === 'rescue' || L.goal === 'plant' || L.goal === 'snow' || L.goal === 'warheads';
     $('obj-base').hidden = rescue || L.goal === 'fires';
     $('obj-survivors-row').classList.toggle('bonus', !rescue);
     $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
@@ -264,7 +265,9 @@ export class Hud {
                   ['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, ''],
                   ['Fuel rods cooled', `${g.rods.filter((r) => r.state === 'cooled').length}/${g.rods.length}`, ''],
                 ]
-              : g.level.goal === 'snow'
+              : g.level.goal === 'warheads'
+                ? [['Warheads in the hold', `${g.warheadsHome}/${g.warheads.length}`, '']]
+                : g.level.goal === 'snow'
                 ? [
                     ['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, ''],
                     ['Radio masts up', `${g.towers.filter((t) => t.state === 'up').length}/${g.towers.length}`, ''],
@@ -371,6 +374,8 @@ export class Hud {
     const cooled = g.rods.filter((r) => r.state === 'cooled').length;
     d.text('obj-rods', `${cooled}/${g.rods.length}`);
     d.cls('obj-rods-row', 'done', cooled === g.rods.length);
+    d.text('obj-warheads', `${g.warheadsHome}/${g.warheads.length}`);
+    d.cls('obj-warheads-row', 'done', g.warheadsHome === g.warheads.length);
     const masts = g.towers.filter((t) => t.state === 'up').length;
     d.text('obj-masts', `${masts}/${g.towers.length}`);
     d.cls('obj-masts-row', 'done', masts === g.towers.length);
@@ -380,7 +385,7 @@ export class Hud {
     d.text('obj-pickups', `${got}/${g.pickups.length}`);
     d.cls('obj-pickups-row', 'done', got === g.pickups.length);
     const snow = g.level.goal === 'snow';
-    const savedOf = g.level.goal === 'rescue' || g.level.goal === 'plant' ? g.rescueTarget : g.survivors.length;
+    const savedOf = g.level.goal === 'rescue' || g.level.goal === 'plant' || g.level.goal === 'warheads' ? g.rescueTarget : g.survivors.length;
     // On the snow fields a researcher counts once lifted aboard (Mission.ls level 7).
     const savedNow = snow ? g.survivors.filter((s) => s.state === 'aboard' || s.state === 'home').length : saved;
     d.text('obj-survivors', `${savedNow}/${savedOf}`);
@@ -426,7 +431,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod', tower: 'Radio mast' }[target.kind];
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod', tower: 'Radio mast', warhead: 'Warhead', hold: "Ship's hold", claw: 'Stolen warhead' }[target.kind];
       d.text('compass-label', `${label} · ${Math.round(dist / 5)} m`);
     }
     d.hidden('compass', !showCompass);
@@ -542,12 +547,63 @@ export class Hud {
         ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
         continue;
       }
+      if (o.kind === 'ship' || o.kind === 'sub') {
+        // Level 8: the hulls drawn to scale along their length.
+        const [x0, y0] = toMap(o.x - Math.cos(o.angle) * o.halfWidth, o.z - Math.sin(o.angle) * o.halfWidth);
+        const [x1, y1] = toMap(o.x + Math.cos(o.angle) * o.halfWidth, o.z + Math.sin(o.angle) * o.halfWidth);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.lineCap = 'round';
+        ctx.lineWidth = o.kind === 'ship' ? 6 : 4;
+        ctx.strokeStyle = o.kind === 'ship' ? '#c9ccd3' : '#4a4658';
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.lineCap = 'butt';
+        continue;
+      }
+      if (o.kind === 'berg') {
+        const [x, y] = toMap(o.x, o.z);
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#e4f7fa';
+        ctx.fill();
+        continue;
+      }
       if (o.kind !== 'oilrig') continue;
       const [x, y] = toMap(o.x, o.z);
       ctx.fillStyle = '#8f97a3';
       ctx.fillRect(x - 5, y - 5, 10, 10);
       ctx.strokeStyle = '#f2b51c';
       ctx.strokeRect(x - 5, y - 5, 10, 10);
+    }
+    for (const h of g.warheads) {
+      if (h.state === 'home') continue;
+      const [x, y] = toMap(h.x, h.z);
+      ctx.beginPath();
+      ctx.moveTo(x, y - 5);
+      ctx.lineTo(x + 4, y + 3);
+      ctx.lineTo(x - 4, y + 3);
+      ctx.closePath();
+      ctx.fillStyle = '#7dff6a';
+      ctx.fill();
+      ctx.strokeStyle = '#1d1a2b';
+      ctx.stroke();
+    }
+    const bc = g.blackCopter;
+    if (bc) {
+      const [x, y] = toMap(bc.x, bc.z);
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#1d1a2b';
+      ctx.fill();
+      ctx.strokeStyle = '#ff4d4d';
+      ctx.stroke();
+    }
+    if (g.missile.state === 'fly') {
+      const [x, y] = toMap(g.missile.x, g.missile.z);
+      ctx.fillStyle = '#ff4d4d';
+      ctx.fillRect(x - 2, y - 2, 4, 4);
     }
     for (const t of g.traffic) {
       if (t.state !== 'fly') continue;

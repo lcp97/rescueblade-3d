@@ -363,6 +363,43 @@ function handle(events: GameEvent[]): void {
       case 'snowballLost':
         hud.toast('The SnowBall rolled into the sea');
         break;
+      // Level 8 (WarHead.ls, BlackCopter.ls, BergEnemy.ls, Missile.ls, Whale.ls channels).
+      case 'warheadHooked':
+        hud.toast('Climb to unscrew the warhead');
+        break;
+      case 'warheadLoose':
+        sound.play('unscrewed', 4);
+        hud.toast("Warhead loose! Drop it in the ship's hold");
+        break;
+      case 'warheadHome':
+        sound.play('points', 3);
+        hud.toast('Warhead in the hold!');
+        break;
+      case 'warheadStolen':
+        sound.play('claw-steal', 4);
+        hud.toast('The black helicopter grabbed the warhead!');
+        break;
+      case 'warheadBack':
+        sound.play('claw-back', 4);
+        hud.toast('Got it back!');
+        break;
+      case 'enemyPlop':
+        sound.play('enemy-plop', 4, { ifFree: true, pan: { x: e.x, y: 0, z: e.z } });
+        break;
+      case 'missileLaunch':
+        sound.play(e.voice ? 'missile-2' : 'missile-1', 4, { ifFree: true, pan: { x: e.x, y: e.y, z: e.z } });
+        break;
+      case 'missileHit':
+        sound.play('missile-hit', 2);
+        knock(1);
+        hud.toast('Missile hit! −19% damage');
+        break;
+      case 'whaleSlap':
+        sound.play(e.voice ? 'slap-2' : 'slap-1', 4);
+        break;
+      case 'whaleSpout':
+        sound.play('whale', 2, { ifFree: true, pan: { x: e.x, y: 0, z: e.z } });
+        break;
       case 'start':
         hud.hidePanel();
         (document.activeElement as HTMLElement | null)?.blur();
@@ -572,6 +609,7 @@ function frame(now: number): void {
     else sound.stop(12);
     // A rod on the cable strains (HEAVEP_1 while #GRABBED).
     const strain = game.winch.item?.kind;
+    if (strain === 'warhead' && game.warheads[game.winch.item!.index].state === 'stuck') sound.play('unscrew', 4, { ifFree: true });
     if (strain === 'rod' || strain === 'stuck' || strain === 'tower') sound.play('heave', 4, { ifFree: true, volume: 0.8 });
     if (near && Math.hypot(near.x - c.x, near.z - c.z) < 700) {
       sound.play('flames', 7, { ifFree: true, volume: 0.8, pan: { x: near.x, y: near.y + 40, z: near.z } });
