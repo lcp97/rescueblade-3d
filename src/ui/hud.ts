@@ -120,11 +120,13 @@ export class Hud {
     $('obj-buoys-row').hidden = L.goal !== 'pads-buoys';
     $('obj-pads-row').hidden = L.goal !== 'pads-buoys';
     $('obj-pickups-row').hidden = L.goal !== 'pickups';
-    $('obj-fires-row').hidden = L.goal !== 'fires';
+    $('obj-fires-row').hidden = L.goal !== 'fires' && L.goal !== 'plant';
+    $('obj-rods-row').hidden = L.goal !== 'plant';
+    $('obj-hazards-row').hidden = L.goal !== 'plant';
     $('obj-survivors-row').hidden = game.survivors.length === 0;
     $('obj-cabin-row').hidden = game.survivors.length === 0;
     // A rescue level: the survivors are the mission, not a bonus, and it ends at Rescue Control.
-    const rescue = L.goal === 'rescue';
+    const rescue = L.goal === 'rescue' || L.goal === 'plant';
     $('obj-base').hidden = rescue || L.goal === 'fires';
     $('obj-survivors-row').classList.toggle('bonus', !rescue);
     $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
@@ -247,7 +249,12 @@ export class Hud {
           ? [['Pickups', `${g.pickups.filter((p) => p.state === 'delivered').length}/${g.pickups.length}`, '']]
           : g.level.goal === 'fires'
             ? [['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, '']]
-            : []) as [string, string, string][]),
+            : g.level.goal === 'plant'
+              ? [
+                  ['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, ''],
+                  ['Fuel rods cooled', `${g.rods.filter((r) => r.state === 'cooled').length}/${g.rods.length}`, ''],
+                ]
+              : []) as [string, string, string][]),
       ...((g.survivors.length
         ? [[`${g.level.peopleName ?? 'Survivors'} saved`, `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
         : []) as [string, string, string][]),
@@ -346,9 +353,14 @@ export class Hud {
     const out = g.fires.filter((f) => f.state !== 'burning').length;
     d.text('obj-fires', `${out}/${g.fires.length}`);
     d.cls('obj-fires-row', 'done', out === g.fires.length);
+    const cooled = g.rods.filter((r) => r.state === 'cooled').length;
+    d.text('obj-rods', `${cooled}/${g.rods.length}`);
+    d.cls('obj-rods-row', 'done', cooled === g.rods.length);
+    d.text('obj-hazards', `${Math.min(g.hazardsDone, g.hazardTarget)}/${g.hazardTarget}`);
+    d.cls('obj-hazards-row', 'done', g.hazardsDone >= g.hazardTarget);
     d.text('obj-pickups', `${got}/${g.pickups.length}`);
     d.cls('obj-pickups-row', 'done', got === g.pickups.length);
-    const savedOf = g.level.goal === 'rescue' ? g.rescueTarget : g.survivors.length;
+    const savedOf = g.level.goal === 'rescue' || g.level.goal === 'plant' ? g.rescueTarget : g.survivors.length;
     d.text('obj-survivors', `${saved}/${savedOf}`);
     d.cls('obj-survivors-row', 'done', saved >= savedOf);
     d.text('obj-cabin', `${g.cabinCount}/${CABIN.capacity}`);
@@ -392,7 +404,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire' }[target.kind];
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod' }[target.kind];
       d.text('compass-label', `${label} · ${Math.round(dist / 5)} m`);
     }
     d.hidden('compass', !showCompass);
@@ -458,6 +470,14 @@ export class Hud {
         ctx.stroke();
       }
     }
+    for (const r of g.rods) {
+      if (r.state === 'cooled') continue;
+      const [x, y] = toMap(r.x, r.z);
+      ctx.fillStyle = r.state === 'out' ? '#ff9a2a' : '#d8ff3a';
+      ctx.fillRect(x - 2, y - 5, 4, 10);
+      ctx.strokeStyle = '#1d1a2b';
+      ctx.strokeRect(x - 2, y - 5, 4, 10);
+    }
     for (const f of g.fires) {
       if (f.state !== 'burning') continue;
       const [x, y] = toMap(f.x, f.z);
@@ -471,6 +491,12 @@ export class Hud {
       ctx.stroke();
     }
     for (const o of g.island.obstacles) {
+      if (o.kind === 'cooling' || o.kind === 'reactor' || o.kind === 'rodLab') {
+        const [x, y] = toMap(o.x, o.z);
+        ctx.fillStyle = '#b9b29a';
+        ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+        continue;
+      }
       if (o.kind !== 'oilrig') continue;
       const [x, y] = toMap(o.x, o.z);
       ctx.fillStyle = '#8f97a3';

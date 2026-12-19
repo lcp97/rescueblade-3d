@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { COPTER, FIRE } from '../constants';
+import { COPTER, FIRE, FUEL_ROD } from '../constants';
 
 const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -1144,6 +1144,144 @@ describe('level 5: storm rescue', () => {
     g.survivors[11].state = 'aboard';
     run(g, 60, { ...NO_CONTROLS, lift: -1 });
     expect(g.rescued).toBe(12);
+    expect(g.mission).toBe('complete');
+  });
+});
+
+describe('level 6: fuel rods', () => {
+  test('the plant of score frame 30: eight workers, seven fires, three rods, four transformers, two valves', () => {
+    const g = new Game(LEVEL6);
+    expect(g.survivors.length).toBe(8);
+    expect(g.survivors.filter((s) => s.roof).length).toBe(5);
+    expect(g.fires.length).toBe(7);
+    expect(g.fires.every((f) => f.bare)).toBe(true);
+    expect(g.rods.length).toBe(3);
+    expect(g.transformers.length).toBe(4);
+    expect(g.valves.length).toBe(2);
+    // A building on every scenery 8, 9 and 10 tile of the original map.
+    const kinds = g.island.obstacles.map((o) => o.kind);
+    expect(kinds.filter((k) => k === 'cooling').length).toBe(8);
+    expect(kinds.filter((k) => k === 'reactor').length).toBe(2);
+    expect(kinds.filter((k) => k === 'rodLab').length).toBe(1);
+    // Roof workers stand on top of their building; the remake adds a base pad.
+    for (const s of g.survivors.filter((v) => v.roof)) expect(s.y).toBeGreaterThan(90);
+    expect(g.island.helipads.some((p) => p.isBase)).toBe(true);
+    expect(g.padsToVisit).toEqual([]);
+  });
+
+  test('a hooked rod rises as the copter climbs, and is out after 65 px (FuelRod.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const r = g.rods[0];
+    const c = g.copter;
+    c.x = r.x;
+    c.z = r.z;
+    c.y = r.y + FUEL_ROD.length + 75;
+    c.vx = c.vy = c.vz = 0;
+    g.winch.lowering = true;
+    const target = c.y;
+    const ev = run(g, 400, (gg) => {
+      gg.copter.x = r.x;
+      gg.copter.z = r.z;
+      if (r.state === 'out') return NO_CONTROLS;
+      return { ...NO_CONTROLS, lift: gg.tick > 60 ? 1 : clamp((target - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    });
+    expect(ev.some((e) => e.type === 'rodHooked')).toBe(true);
+    expect(ev.some((e) => e.type === 'rodOut')).toBe(true);
+    expect(r.state).toBe('out');
+    expect(r.y - r.startY).toBeGreaterThanOrEqual(FUEL_ROD.pullOut);
+    expect(g.winch.item).toBeNull();
+  });
+
+  test('spraying a rod that is out cools it (500 points), one it is in does nothing', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const [a, b] = g.rods;
+    a.state = 'out';
+    a.glow = 10;
+    // Every tick a drop lands on each rod (the hose step is replaced to inject the splashes).
+    (g as unknown as { stepHose: () => void }).stepHose = function () {
+      (this as unknown as Game).hose.splashes = [
+        { x: a.x, y: a.y, z: a.z },
+        { x: b.x, y: b.y, z: b.z },
+      ];
+    };
+    const cooled = run(g, 10, NO_CONTROLS).some((e) => e.type === 'rodCooled');
+    expect(cooled).toBe(true);
+    expect(a.state).toBe('cooled');
+    expect(b.state).toBe('in');
+    expect(g.score).toBeGreaterThanOrEqual(FUEL_ROD.points);
+  });
+
+  test('a transformer arcs at a cable guy that comes near: 0.5% a tick (Transformer.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const t = g.island.transformers[0];
+    const c = g.copter;
+    c.x = t.x + 60;
+    c.z = t.z;
+    c.y = t.top + 80;
+    c.vx = c.vy = c.vz = 0;
+    const ev = run(g, 10, (gg) => {
+      gg.copter.x = t.x + 60;
+      gg.copter.z = t.z;
+      gg.copter.y = t.top + 80;
+      gg.copter.vy = 0;
+      return NO_CONTROLS;
+    });
+    expect(ev.some((e) => e.type === 'arc' && e.on)).toBe(true);
+    expect(g.transformers[0].arc).not.toBeNull();
+    expect(c.damage).toBeCloseTo(5, 0);
+  });
+
+  test('steam scalds a cable guy over the valve; splashes shut it for 70 ticks (SteamValve.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const v = g.island.valves[0];
+    const c = g.copter;
+    const hold = (gg: Game) => {
+      gg.copter.x = v.x;
+      gg.copter.z = v.z;
+      gg.copter.y = v.top + 100;
+      gg.copter.vy = 0;
+      return NO_CONTROLS;
+    };
+    run(g, 5, hold);
+    expect(g.valves[0].scalding).toBe(true);
+    expect(c.damage).toBeGreaterThan(5);
+    // Splashes on the valve knock the wheel shut.
+    (g as unknown as { stepHose: () => void }).stepHose = function () {
+      (this as unknown as Game).hose.splashes = [{ x: v.x, y: v.top, z: v.z }];
+    };
+    const ev = run(g, 40, NO_CONTROLS);
+    expect(ev.some((e) => e.type === 'valveShut')).toBe(true);
+    expect(g.valves[0].state).toBe('shut');
+    (g as unknown as { stepHose: () => void }).stepHose = function () {
+      (this as unknown as Game).hose.splashes = [];
+    };
+    const more = run(g, 75, NO_CONTROLS);
+    expect(more.some((e) => e.type === 'steamOn')).toBe(true);
+  });
+
+  test('completes with eight workers home and seven fires out or rods cooled (Mission.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    const c = g.copter;
+    c.x = base.x;
+    c.z = base.z;
+    c.y = base.top + COPTER.skidOffset + 2;
+    c.vx = c.vy = c.vz = 0;
+    g.survivors.slice(0, 7).forEach((s) => (s.state = 'home'));
+    g.survivors[7].state = 'aboard';
+    g.fires.slice(0, 5).forEach((f) => (f.state = 'out'));
+    g.rods[0].state = 'cooled';
+    run(g, 60, { ...NO_CONTROLS, lift: -1 });
+    expect(g.rescued).toBe(8);
+    expect(g.hazardsDone).toBe(6);
+    expect(g.mission).toBe('running');
+    g.rods[1].state = 'cooled';
+    run(g, 2, NO_CONTROLS);
     expect(g.mission).toBe('complete');
   });
 });

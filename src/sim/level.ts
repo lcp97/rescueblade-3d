@@ -17,6 +17,10 @@ export enum Scenery {
   Palm = 3,
   /** Burning palm tree (member 139, PALMTR_2): Flames.ls sits on it. */
   BurningPalm = 7,
+  /** Level 6 power plant (members 148, 153 and 156): cooling tower, reactor and fuel rod test lab. */
+  CoolingTower = 8,
+  Reactor = 9,
+  RodLab = 10,
 }
 
 export interface LevelMap {
@@ -39,7 +43,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant';
 
 /** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
 export interface RaftDef {
@@ -101,6 +105,27 @@ export interface LevelDef {
   storm?: boolean;
   /** ShipWreck.ls, with the survivors on it (Survivor sprites targeting the wreck: offsets from its centre). */
   wreck?: { stageX: number; people: [number, number][] };
+  /** Look of the island: grass and palms, or a power plant on scrub and concrete. */
+  theme?: 'tropical' | 'industrial';
+  /** Night sky with a red moon (the REDMOON backdrop of level 6). */
+  night?: boolean;
+  /** Remake: how tall the hill in the middle of the island is (1 = as on levels 1-5). */
+  hills?: number;
+  /**
+   * Level 6 sprites from the score: Flames and Survivor sprites as stage (x, y), so a low y
+   * (high on the stage) stands on a building's roof; Transformer, SteamValve and FuelRodPods
+   * stage x, and the x offsets of the three FuelRod sprites from their pods.
+   */
+  plant?: {
+    fires: [number, number][];
+    workers: [number, number][];
+    transformers: number[];
+    valves: number[];
+    rodPods: number;
+    rods: number[];
+  };
+  /** 'plant' goal (Mission.ls level 6): fires out plus fuel rods cooled needed (gRescueCount). */
+  hazardTarget?: number;
 }
 
 /** Parses the original map text. Throws when the three rows differ in length. */
@@ -299,7 +324,68 @@ export const LEVEL4: LevelDef = {
 };
 
 /** Levels built so far, in menu order. */
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5];
+/** Level 6 map, identical to extracted/rescueblade/assets/texts/6_006__Level6.txt. */
+export const LEVEL6_MAP_TEXT = `1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,9,8,5,0,8,0,6,5,9,8,8,5,0,0,6,0,5,8,0,5,0,0,8,8,0,0,0,5,8,6,0,5,10`;
+
+/**
+ * The original level 6 has no helipad: the workers stay on board and the
+ * mission ends with all eight in the cabin (gRescuedList). The remake's cabin
+ * holds four, so it adds the base pad and Rescue Control in the middle of the
+ * strip, where the HQ sprite of score frame 30 stands (the tools on tile 15 go).
+ */
+function withBase(map: LevelMap): LevelMap {
+  const base = baseTileIndex(map);
+  const types = [...map.types];
+  const scenery = [...map.scenery];
+  types[base - 1] = 5;
+  types[base] = TileType.Helipad;
+  scenery[base - 2] = Scenery.HqLeft;
+  scenery[base - 1] = Scenery.HqRight;
+  return { types, heights: [...map.heights], scenery };
+}
+
+export const LEVEL6: LevelDef = {
+  id: 'rb6',
+  number: 6,
+  name: 'Fuel rods',
+  goal: 'plant',
+  startDamage: 0,
+  completeText: 'Incredible bravery!',
+  briefingHint:
+    'The power plant is on fire. Winch the <b>eight workers</b> off the roofs and bring them to Rescue Control. ' +
+    'Hook each of the <b>three fuel rods</b> with the cable guy and climb to pull it out of its pod, then ' +
+    '<b>hold the winch key</b> to spray it until it stops glowing. Fires out and rods cooled: <b>seven</b> are needed. ' +
+    'Keep the cable guy away from transformers (they arc) and steam valves (spray them shut).',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 420 * 30, damage: 15 }, silver: { ticks: 720 * 30, damage: 40 } },
+  map: withBase(parseMap(LEVEL6_MAP_TEXT)),
+  missionText: 'Save the workers.\nPULL UP the three fuel rods,\nand SPRAY to cool them down!',
+  timeBonus: 7000,
+  buoyStageX: [],
+  copterStageX: 256,
+  rescueTarget: 8,
+  hazardTarget: 7,
+  peopleName: 'Workers',
+  hose: true,
+  theme: 'industrial',
+  night: true,
+  hills: 0.3,
+  // score.json frame 30.
+  plant: {
+    fires: [[-1907, 204], [-640, 200], [508, 268], [1031, 270], [-1139, 262], [-500, 270], [-1664, 194]],
+    workers: [[-1964, 165], [-1894, 242], [503, 114], [-1161, 272], [-1170, 271], [542, 115], [-517, 115], [-687, 115]],
+    transformers: [1000, -114, -1010, -1306],
+    valves: [1600, -2200],
+    rodPods: -1785,
+    rods: [0, 25, -25],
+  },
+};
+
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6];
 
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have

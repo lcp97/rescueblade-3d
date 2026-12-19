@@ -1182,3 +1182,215 @@ export function buildBeachBits(kind: 'shell' | 'star' | 'wood' | 'pebbles', seed
   }
   return root;
 }
+
+// ---------------------------------------------------------------------------
+// Level 6 power plant (members 141-162 of the original Gfx cast).
+
+const CONCRETE = 0xcfc39a;
+const CONCRETE_DARK = 0xa89c78;
+const STEEL = 0x8a96a6;
+const STEEL_DARK = 0x5d6672;
+const HAZARD = 0xf2c21b;
+
+/** Cooling tower (COOLIN_1): a concrete hyperboloid with a ladder and a grated deck on top to stand on. */
+export function buildCoolingTower(radius: number, height: number): THREE.Group {
+  const root = new THREE.Group();
+  const shell = latheY(
+    [
+      [radius, 0],
+      [radius * 0.86, height * 0.3],
+      [radius * 0.66, height * 0.72],
+      [radius * 0.7, height * 0.95],
+      [radius * 0.74, height],
+    ],
+    36,
+    32,
+  );
+  const m = new THREE.Mesh(shell, toonDouble(CONCRETE));
+  root.add(m);
+  // Stained bands near the top.
+  root.add(mesh(new THREE.CylinderGeometry(radius * 0.745, radius * 0.72, 8, 36, 1, true), CONCRETE_DARK, 0, height - 6, 0));
+  (root.children[1] as THREE.Mesh).material = toonDouble(CONCRETE_DARK);
+  // Deck across the top, and its railing.
+  root.add(mesh(new THREE.CylinderGeometry(radius * 0.72, radius * 0.72, 2, 36), STEEL_DARK, 0, height - 1, 0));
+  const rail = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.73, 0.8, 6, 48).rotateX(Math.PI / 2), toon(HAZARD));
+  rail.position.y = height + 7;
+  root.add(rail);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    root.add(mesh(new THREE.CylinderGeometry(0.6, 0.6, 7, 6), HAZARD, Math.cos(a) * radius * 0.73, height + 3.5, Math.sin(a) * radius * 0.73));
+  }
+  // Ladder up the side facing the sea (+z).
+  const steps = 26;
+  for (let i = 0; i < steps; i++) {
+    const y = (i / steps) * height;
+    const r = radius * (1 - 0.34 * Math.sin((i / steps) * Math.PI * 0.62)) + 1.5;
+    root.add(mesh(new THREE.BoxGeometry(8, 1, 1), STEEL_DARK, 0, y, r));
+  }
+  return root;
+}
+
+/** Reactor building (NUCLEA_1): a block with a big white dome and a side annex. */
+export function buildReactor(hw: number, hd: number, height: number): THREE.Group {
+  const root = new THREE.Group();
+  const baseH = height * 0.42;
+  root.add(mesh(new RoundedBoxGeometry(hw * 2, baseH, hd * 2, 3, 3), CONCRETE, 0, baseH / 2, 0));
+  root.add(mesh(new RoundedBoxGeometry(hw * 2 + 2, 5, hd * 2 + 2, 2, 1.5), CONCRETE_DARK, 0, baseH - 2, 0));
+  const r = Math.min(hw, hd) * 0.92;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), toon(0xeeeeea));
+  dome.position.y = baseH;
+  dome.scale.y = (height - baseH) / r;
+  root.add(dome);
+  root.add(mesh(new THREE.CylinderGeometry(r * 1.01, r * 1.01, 6, 32), 0xd9d9d2, 0, baseH + 3, 0));
+  // Dark window panels on the dome (scorched in the original bitmap).
+  for (let i = 0; i < 5; i++) {
+    const p = mesh(new THREE.BoxGeometry(7, 7, 2), DARK, r * 0.55 + (i % 3) * 6, baseH + 14 + Math.floor(i / 3) * 9, r * 0.66);
+    p.lookAt(0, baseH + 10, 0);
+    root.add(p);
+  }
+  root.add(mesh(new RoundedBoxGeometry(26, baseH + 18, 22, 2, 2), CONCRETE_DARK, -hw + 10, (baseH + 18) / 2, -hd + 14));
+  root.add(mesh(new RoundedBoxGeometry(14, 18, 2, 2, 0.8), 0x2a2d38, 0, 9, hd + 0.6));
+  return root;
+}
+
+/** Danger sign texture for the fuel rod test lab. */
+function dangerTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 128;
+  cv.height = 128;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#f2c21b';
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#222';
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, 122, 122);
+  g.fillStyle = '#c4261d';
+  g.font = 'bold 22px sans-serif';
+  g.textAlign = 'center';
+  g.fillText('DANGER', 64, 28);
+  g.fillStyle = '#222';
+  g.beginPath();
+  g.arc(64, 74, 9, 0, Math.PI * 2);
+  g.fill();
+  for (let k = 0; k < 3; k++) {
+    const a = -Math.PI / 2 + (k * Math.PI * 2) / 3;
+    g.beginPath();
+    g.moveTo(64, 74);
+    g.arc(64, 74, 36, a - 0.5, a + 0.5);
+    g.closePath();
+    g.fill();
+  }
+  g.fillStyle = '#f2c21b';
+  g.beginPath();
+  g.arc(64, 74, 13, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#222';
+  g.beginPath();
+  g.arc(64, 74, 8, 0, Math.PI * 2);
+  g.fill();
+  g.font = 'bold 11px sans-serif';
+  g.fillText('FUEL ROD TEST', 64, 122);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Fuel rod test lab (NUCLEA_2): a block with a danger sign and two tall chimneys. */
+export function buildRodLab(hw: number, hd: number, height: number, stacks: [number, number, number][]): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new RoundedBoxGeometry(hw * 2, height, hd * 2, 3, 3), 0xe2ded2, 0, height / 2, 0));
+  root.add(mesh(new RoundedBoxGeometry(hw * 2 + 3, 6, hd * 2 + 3, 2, 2), CONCRETE_DARK, 0, height - 2, 0));
+  root.add(mesh(new RoundedBoxGeometry(hw * 2 + 8, 14, hd + 10, 2, 2), CONCRETE, 0, 7, hd * 0.5 + 6));
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshToonMaterial({ map: dangerTexture() }));
+  sign.position.set(-8, height * 0.55, hd + 1.6);
+  sign.userData.noOutline = true;
+  root.add(sign);
+  for (const [x, z, h] of stacks) {
+    root.add(mesh(new THREE.CylinderGeometry(7, 9, h, 16), CONCRETE, x, height + h / 2, z));
+    root.add(mesh(new THREE.CylinderGeometry(7.6, 7.6, 5, 16), 0x4a4440, x, height + h - 2, z));
+  }
+  return root;
+}
+
+/** Transformer (TRANSF_1): a steel tank with cooling fins and three red insulators. */
+export function buildTransformer(hw: number, hd: number, height: number): THREE.Group {
+  const root = new THREE.Group();
+  const bodyH = height * 0.62;
+  root.add(mesh(new RoundedBoxGeometry(hw * 2, bodyH, hd * 2, 2, 2), STEEL, 0, bodyH / 2, 0));
+  for (let i = 0; i < 9; i++) {
+    root.add(mesh(new THREE.BoxGeometry(2, bodyH * 0.8, 6), STEEL_DARK, -hw + 6 + i * ((hw * 2 - 12) / 8), bodyH * 0.45, hd + 2));
+  }
+  for (const x of [-hw * 0.65, 0, hw * 0.65]) {
+    for (let k = 0; k < 4; k++) root.add(mesh(new THREE.CylinderGeometry(3.4, 3.4, 2.4, 12), 0xb8322a, x, bodyH + 2 + k * 3.4, 0));
+    root.add(mesh(new THREE.CylinderGeometry(1, 1, height - bodyH - 12, 6), 0xdfe3ea, x, bodyH + 14 + (height - bodyH - 12) / 2, 0));
+    root.add(mesh(new THREE.SphereGeometry(2.4, 10, 8), 0xdfe3ea, x, height, 0));
+  }
+  // Fence posts with yellow warning plates.
+  for (const [x, z] of [
+    [-hw - 8, hd + 8],
+    [hw + 8, hd + 8],
+  ]) {
+    root.add(mesh(new THREE.CylinderGeometry(0.8, 0.8, 18, 6), STEEL_DARK, x, 9, z));
+    root.add(mesh(new THREE.BoxGeometry(8, 6, 0.6), HAZARD, x, 15, z + 0.6));
+  }
+  return root;
+}
+
+/** Steam valve (STEAMV_1): a fat pipe junction coming out of the ground; the wheel is returned to turn it. */
+export function buildSteamValve(hw: number, height: number): { root: THREE.Group; wheel: THREE.Group; nozzle: THREE.Vector3 } {
+  const root = new THREE.Group();
+  const pipe = 0x6d9aa0;
+  root.add(mesh(new THREE.CylinderGeometry(7, 7, hw * 2, 16).rotateZ(Math.PI / 2), pipe, 0, 8, 0));
+  for (const x of [-hw, hw]) {
+    root.add(mesh(new THREE.CylinderGeometry(8, 8, 8, 16), pipe, x, 4, 0));
+    root.add(mesh(new THREE.CylinderGeometry(9.5, 9.5, 2, 16).rotateZ(Math.PI / 2), 0x55777c, x * 0.8, 8, 0));
+  }
+  root.add(mesh(new THREE.CylinderGeometry(9, 9, height - 6, 16), pipe, 0, (height - 6) / 2, 0));
+  root.add(mesh(new THREE.CylinderGeometry(10.5, 10.5, 3, 16), 0x55777c, 0, height - 6, 0));
+  root.add(mesh(new THREE.CylinderGeometry(4, 6, 6, 12), 0x55777c, 0, height - 2, 0));
+  const wheel = new THREE.Group();
+  wheel.position.set(0, height - 12, 11);
+  wheel.add(new THREE.Mesh(new THREE.TorusGeometry(7, 1, 6, 20), toon(0xc4261d)));
+  for (let k = 0; k < 3; k++) {
+    const s = new THREE.Mesh(new THREE.BoxGeometry(14, 1, 1), toon(0xc4261d));
+    s.rotation.z = (k * Math.PI) / 3;
+    wheel.add(s);
+  }
+  root.add(wheel);
+  return { root, wheel, nozzle: new THREE.Vector3(0, height, 0) };
+}
+
+/** Fuel rod pods (FUELRO_4): two concrete wells with steel lids, side by side. */
+export function buildRodPod(hw: number, hd: number, height: number): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new RoundedBoxGeometry(hw * 2, height, hd * 2, 3, 3), CONCRETE_DARK, 0, height / 2, 0));
+  for (const x of [-hw * 0.5, hw * 0.5]) {
+    root.add(mesh(new THREE.CylinderGeometry(hd * 0.95, hd, 6, 24), 0xb6bccb, x, height + 2, 0));
+  }
+  // Hazard stripes round the base.
+  for (let i = 0; i < 8; i++) root.add(mesh(new THREE.BoxGeometry(6, 4, 0.8), i % 2 ? DARK : HAZARD, -hw + 6 + i * ((hw * 2 - 12) / 7), 4, hd + 0.4));
+  return root;
+}
+
+/** A fuel rod (FUELRO_1): a steel cradle with a radiation badge; the glowing core is a separate mesh. */
+export function buildFuelRod(length: number): { root: THREE.Group; core: THREE.Mesh } {
+  const root = new THREE.Group();
+  for (const [x, z] of [
+    [-2.6, -1.5],
+    [2.6, -1.5],
+    [0, 3],
+  ]) {
+    root.add(mesh(new THREE.CylinderGeometry(0.9, 0.9, length - 10, 8), STEEL_DARK, x, (length - 10) / 2, z));
+  }
+  root.add(mesh(new RoundedBoxGeometry(9, 12, 9, 2, 2), STEEL, 0, length - 8, 0));
+  root.add(mesh(new THREE.CylinderGeometry(3, 3, 0.8, 16).rotateX(Math.PI / 2), HAZARD, 0, length - 8, 4.7));
+  root.add(mesh(new THREE.TorusGeometry(2.4, 0.6, 6, 12), STEEL_DARK, 0, length + 1, 0));
+  const core = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.2, 3.2, length - 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xd8ff3a, transparent: true, opacity: 0.9 }),
+  );
+  core.position.y = (length - 16) / 2 + 1;
+  core.userData.noOutline = true;
+  root.add(core);
+  return { root, core };
+}

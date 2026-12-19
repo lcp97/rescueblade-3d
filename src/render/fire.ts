@@ -3,6 +3,22 @@ import { FIRE } from '../sim/constants';
 import type { FireState, HoseState } from '../sim/game';
 import { buildBurntPalm } from './models';
 
+/** Blackened patch and a few charred beams where a level 6 fire burns. */
+function buildScorch(seed: number): THREE.Group {
+  const g = new THREE.Group();
+  const mark = new THREE.Mesh(new THREE.CircleGeometry(26, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1d1a18, transparent: true, opacity: 0.75, depthWrite: false }));
+  mark.position.y = 0.6;
+  mark.userData.noOutline = true;
+  g.add(mark);
+  for (let k = 0; k < 4; k++) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(22, 3, 3), new THREE.MeshLambertMaterial({ color: 0x2a2320 }));
+    b.position.set(Math.sin(seed + k * 1.9) * 8, 2 + k * 1.2, Math.cos(seed * 2 + k) * 8);
+    b.rotation.set(0, k * 1.3 + seed, 0.2 * Math.sin(k + seed));
+    g.add(b);
+  }
+  return g;
+}
+
 /**
  * Burning palms (Flames.ls) and the water hose (WaterNozzle.ls, WaterPlosh.ls).
  *
@@ -103,8 +119,9 @@ export class FireLayer {
     this.fires = fires.map((f, i) => {
       const root = new THREE.Group();
       root.position.set(f.x, f.y, f.z);
-      const palm = buildBurntPalm(i + 3);
-      palm.scale.setScalar(1.5);
+      // Level 6 flames burn on roofs and bare ground: a scorch mark instead of a palm.
+      const palm = f.bare ? buildScorch(i) : buildBurntPalm(i + 3);
+      if (!f.bare) palm.scale.setScalar(1.5);
       palm.rotation.y = i * 1.7;
       root.add(palm);
       const flames = TONGUES.map((tg) => {

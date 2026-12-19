@@ -27,7 +27,9 @@ export class StormLayer {
   private on = false;
   private wreck: THREE.Group | null = null;
   private spray: THREE.Mesh[] = [];
-  private readonly base: { hemi: number; sun: number; fog: THREE.Color; bg: THREE.Color; near: number; far: number };
+  private readonly base: { hemi: number; sun: number; fog: THREE.Color; bg: THREE.Color; near: number; far: number; sky: THREE.Color; ground: THREE.Color; sunColor: THREE.Color };
+  /** The red moon of level 6's night sky (REDMOON backdrop). */
+  private moon: THREE.Group;
 
   constructor(private readonly l: Lights) {
     const fog = l.scene.fog as THREE.Fog;
@@ -38,7 +40,26 @@ export class StormLayer {
       bg: (l.scene.background as THREE.Color).clone(),
       near: fog.near,
       far: fog.far,
+      sky: l.hemi.color.clone(),
+      ground: l.hemi.groundColor.clone(),
+      sunColor: l.sun.color.clone(),
     };
+    this.moon = new THREE.Group();
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(260, 48), new THREE.MeshBasicMaterial({ color: 0xf1ecd6, fog: false }));
+    const halo = new THREE.Mesh(
+      new THREE.CircleGeometry(520, 48),
+      new THREE.MeshBasicMaterial({ color: 0xb0603a, transparent: true, opacity: 0.25, fog: false, depthWrite: false }),
+    );
+    halo.position.z = -2;
+    for (let k = 0; k < 7; k++) {
+      const crater = new THREE.Mesh(new THREE.CircleGeometry(20 + (k % 3) * 18, 20), new THREE.MeshBasicMaterial({ color: 0xc9c3a8, fog: false }));
+      crater.position.set(Math.sin(k * 2.4) * 150, Math.cos(k * 1.7) * 140, 1);
+      this.moon.add(crater);
+    }
+    this.moon.add(disc, halo);
+    this.moon.visible = false;
+    this.moon.renderOrder = -1;
+    l.scene.add(this.moon);
     this.rainPos = new Float32Array(RAIN_COUNT * 6);
     for (let i = 0; i < RAIN_COUNT; i++) {
       const x = (Math.random() - 0.5) * RAIN_BOX;
@@ -65,7 +86,21 @@ export class StormLayer {
     this.on = !!game.level.storm;
     const fog = this.l.scene.fog as THREE.Fog;
     const skyMat = this.l.sky.material as THREE.MeshBasicMaterial;
-    if (this.on) {
+    const night = !!game.level.night;
+    this.moon.visible = night;
+    this.l.hemi.color.copy(night ? new THREE.Color(0x8d86c8) : this.base.sky);
+    this.l.hemi.groundColor.copy(night ? new THREE.Color(0x5a3a3a) : this.base.ground);
+    this.l.sun.color.copy(night ? new THREE.Color(0xc8d4ff) : this.base.sunColor);
+    if (night) {
+      // Dark purple sky turning red at the horizon, under a big moon.
+      skyMat.color.set(0x3d2a5a);
+      fog.color.set(0x3a2232);
+      (this.l.scene.background as THREE.Color).set(0x3a2232);
+      fog.near = 900;
+      fog.far = 3600;
+      this.l.hemi.intensity = this.base.hemi * 0.5;
+      this.l.sun.intensity = this.base.sun * 0.3;
+    } else if (this.on) {
       skyMat.color.set(0x59616c);
       fog.color.set(0x4e5862);
       (this.l.scene.background as THREE.Color).set(0x4e5862);
@@ -103,6 +138,11 @@ export class StormLayer {
   }
 
   update(game: Game, cam: THREE.Vector3, time: number, dt: number): void {
+    if (this.moon.visible) {
+      // Far away above the horizon, always facing the camera.
+      this.moon.position.set(cam.x - 5200, cam.y + 2300, cam.z - 4200);
+      this.moon.lookAt(cam);
+    }
     // The wreck rocks in the swell; the spray of a breaking wave climbs its side.
     const spot = game.island.wreck;
     const w = game.wreck;

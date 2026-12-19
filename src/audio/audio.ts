@@ -35,7 +35,13 @@ export type SoundName =
   | 'hose'
   | 'thunder'
   | 'storm-wind'
-  | 'crumpus';
+  | 'crumpus'
+  | `ouch-${1 | 2 | 3 | 4}`
+  | 'zap'
+  | 'heave'
+  | 'heave-out'
+  | 'valve-shut'
+  | 'steam';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -82,6 +88,15 @@ const NAMES: SoundName[] = [
   'thunder',
   'storm-wind',
   'crumpus',
+  'ouch-1',
+  'ouch-2',
+  'ouch-3',
+  'ouch-4',
+  'zap',
+  'heave',
+  'heave-out',
+  'valve-shut',
+  'steam',
 ];
 
 export class Sound {
