@@ -267,3 +267,20 @@ export const CABIN = {
   runSpeed: 1.6,
   boardRadius: 26,
 } as const;
+
+/** YellowCopter.ls: other aircraft crossing the level. */
+export const TRAFFIC = {
+  /** Ground speed, px per tick (Xpos + 2 on top of the scroll). */
+  speed: 2,
+  /** Collision box against the copter: horizontal and vertical reach (40 x 20). */
+  hitRadius: 40,
+  hitHeight: 20,
+  /** A collision is a write-off: gDamagePercent = 100. */
+  damage: 100,
+  /** Bob of the original's swellList: 5 px. */
+  bobAmplitude: 5,
+  /** Falling speed after a collision, px per tick (Ypos + 1). */
+  fallSpeed: 1,
+  /** Remake: the survivor hangs this far under the skids, on a rope ladder. */
+  riderBelow: 56,
+} as const;

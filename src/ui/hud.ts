@@ -1,6 +1,6 @@
 import { CABIN, MISSION } from '../sim/constants';
 import { Game, MissionStats } from '../sim/game';
-import { formatTicks, LevelRecord, NewRecords } from './save';
+import { formatTicks, LevelRecord, loadRecords, NewRecords } from './save';
 import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
 
 let bindings: Record<BindAction, string[]> | null = null;
@@ -9,7 +9,7 @@ export function setHelpBindings(b: Record<BindAction, string[]>): void {
   bindings = b;
 }
 import { Island } from '../sim/island';
-import { LEVELS, Medal } from '../sim/level';
+import { LEVELS, levelUnlocked, Medal } from '../sim/level';
 
 const MEDAL_ICON: Record<Medal, string> = { gold: '🥇', silver: '🥈', bronze: '🥉' };
 const MEDAL_NAME: Record<Medal, string> = { gold: 'GOLD', silver: 'SILVER', bronze: 'BRONZE' };
@@ -122,6 +122,11 @@ export class Hud {
     $('obj-pickups-row').hidden = L.goal !== 'pickups';
     $('obj-survivors-row').hidden = game.survivors.length === 0;
     $('obj-cabin-row').hidden = game.survivors.length === 0;
+    // A rescue level: the survivors are the mission, not a bonus, and it ends at Rescue Control.
+    const rescue = L.goal === 'rescue';
+    $('obj-base').hidden = rescue;
+    $('obj-survivors-row').classList.toggle('bonus', !rescue);
+    $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
     this.displayDamage = game.copter.damage;
   }
 
@@ -237,9 +242,11 @@ export class Hud {
             ['Bell buoys', `${g.buoys.filter((b) => b.rung).length}/${g.buoys.length}`, ''],
             ['Helipads', `${g.island.helipads.length}/${g.island.helipads.length}`, ''],
           ]
-        : [['Pickups', `${g.pickups.filter((p) => p.state === 'delivered').length}/${g.pickups.length}`, '']]) as [string, string, string][]),
+        : g.level.goal === 'pickups'
+          ? [['Pickups', `${g.pickups.filter((p) => p.state === 'delivered').length}/${g.pickups.length}`, '']]
+          : []) as [string, string, string][]),
       ...((g.survivors.length
-        ? [['Survivors saved', `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
+        ? [[`${g.level.peopleName ?? 'Survivors'} saved`, `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
         : []) as [string, string, string][]),
       ['Treasure chests', String(stats.treasures), ''],
       ['Seagulls caught / hit', `${stats.gullsCaught} / ${stats.gullsHit}`, ''],
@@ -251,7 +258,7 @@ export class Hud {
       <p class="hint small">${next}</p>
       <table class="stats"><tr><th></th><th>This flight</th><th>Record</th></tr>
       ${rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).join('')}</table>
-      <p class="hint">${g.level.number < LEVELS.length ? `Level ${g.level.number + 1} is open in the menu.` : 'More levels are on the way.'}</p>
+      <p class="hint">${nextLevelHint(g.level.number)}</p>
       ${buttons([['again', 'Fly again'], ['menu', 'Menu']])}`,
     );
   }
@@ -335,8 +342,9 @@ export class Hud {
     const got = g.pickups.filter((p) => p.state === 'delivered').length;
     d.text('obj-pickups', `${got}/${g.pickups.length}`);
     d.cls('obj-pickups-row', 'done', got === g.pickups.length);
-    d.text('obj-survivors', `${saved}/${g.survivors.length}`);
-    d.cls('obj-survivors-row', 'done', saved === g.survivors.length);
+    const savedOf = g.level.goal === 'rescue' ? g.rescueTarget : g.survivors.length;
+    d.text('obj-survivors', `${saved}/${savedOf}`);
+    d.cls('obj-survivors-row', 'done', saved >= savedOf);
     d.text('obj-cabin', `${g.cabinCount}/${CABIN.capacity}`);
     d.cls('obj-cabin-row', 'full', g.cabinFree <= 0);
 
@@ -378,7 +386,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base' }[target.kind];
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor' }[target.kind];
       d.text('compass-label', `${label} · ${Math.round(dist / 5)} m`);
     }
     d.hidden('compass', !showCompass);
@@ -443,6 +451,24 @@ export class Hud {
         ctx.strokeStyle = '#1d1a2b';
         ctx.stroke();
       }
+    }
+    for (const o of g.island.obstacles) {
+      if (o.kind !== 'oilrig') continue;
+      const [x, y] = toMap(o.x, o.z);
+      ctx.fillStyle = '#8f97a3';
+      ctx.fillRect(x - 5, y - 5, 10, 10);
+      ctx.strokeStyle = '#f2b51c';
+      ctx.strokeRect(x - 5, y - 5, 10, 10);
+    }
+    for (const t of g.traffic) {
+      if (t.state !== 'fly') continue;
+      const [x, y] = toMap(t.x, t.z);
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#f2c21b';
+      ctx.fill();
+      ctx.strokeStyle = '#1d1a2b';
+      ctx.stroke();
     }
     for (const sv of g.survivors) {
       if (sv.state !== 'waiting') continue;
@@ -516,18 +542,28 @@ const LEVEL_NAMES = [
   'The volcano',
 ];
 
+/** Debrief line about the next level: open, still locked, or not built yet. */
+function nextLevelHint(number: number): string {
+  const next = LEVELS.find((l) => l.number > number);
+  if (!next) return 'More levels are on the way.';
+  const records = loadRecords();
+  if (levelUnlocked(next.number, (id) => (records[id]?.score ?? 0) > 0)) return `Level ${next.number} is open in the menu.`;
+  return `Complete levels 1 to ${Math.floor((next.number - 1) / 3) * 3} to open level ${next.number}.`;
+}
+
 function menuHtml(records: Record<string, LevelRecord>): string {
   let total = 0;
   const rows = LEVEL_NAMES.map((name, i) => {
     const id = `rb${i + 1}`;
     const rec = records[id];
     total += rec?.score ?? 0;
-    const ready = i < LEVELS.length;
+    const built = LEVELS.some((l) => l.number === i + 1);
+    const open = built && levelUnlocked(i + 1, (lid) => (records[lid]?.score ?? 0) > 0);
     const score = String(rec?.score ?? 0).padStart(7, '0');
-    return `<button class="level" data-action="level:${id}" ${ready ? '' : 'disabled'}>
+    return `<button class="level" data-action="level:${id}" ${open ? '' : 'disabled'}>
       <span class="num">${i + 1}</span><span class="name">${name}</span>
       <span class="medal-slot">${rec?.medal ? MEDAL_ICON[rec.medal] : ''}</span>
-      <span class="score">${ready ? score : 'coming soon'}</span></button>`;
+      <span class="score">${!built ? 'coming soon' : open ? score : 'locked'}</span></button>`;
   }).join('');
   return `<h1>RescueBlade <span>3D</span></h1>
     <div class="levels">${rows}</div>

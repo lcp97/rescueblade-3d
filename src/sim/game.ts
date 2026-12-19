@@ -1,4 +1,4 @@
-import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, GULL, MISSION, REMAKE, SURVIVOR, TICK_RATE, WIND } from './constants';
+import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, GULL, MISSION, REMAKE, SURVIVOR, TICK_RATE, TRAFFIC, WIND } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -19,7 +19,21 @@ export interface MissionStats {
   treasures: number;
 }
 
-export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup';
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor';
+
+/** YellowCopter.ls: #FLY, then #HIT, falling into the sea and sinking. */
+export interface TrafficState {
+  state: 'fly' | 'hit' | 'sunk';
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  /** Spin and roll after the collision (hitRot), degrees. */
+  spin: number;
+  roll: number;
+  /** Ticks into its lap: it stops lapping once hit. */
+  lapTick: number;
+}
 
 export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
 export type FailReason = 'damage' | 'fuel' | 'water';
@@ -56,6 +70,7 @@ export type GameEvent =
   | { type: 'gullHit'; index: number; x: number; y: number; z: number }
   | { type: 'survivorsHome'; count: number; x: number; z: number }
   | { type: 'boarded'; x: number; y: number; z: number }
+  | { type: 'trafficHit'; index: number; x: number; y: number; z: number }
   | WinchEvent;
 
 /**
@@ -70,6 +85,7 @@ export class Game {
   pickups: PickupState[];
   survivors: SurvivorState[];
   gulls: GullState[];
+  traffic: TrafficState[];
   /** Current wind as an acceleration (px/tick²) and its strength from 0 to 1. */
   wind = { x: 0, z: 0, strength: 0, angle: 0 };
   /** Multiplies the wind; 0 gives the calm of the original. */
@@ -116,11 +132,20 @@ export class Game {
       const [x, y, z] = this.island.gullAt(i, 0);
       return { state: 'fly', x, y, z };
     });
+    this.traffic = this.island.traffic.map((_, i) => {
+      const [x, y, z, heading] = this.island.trafficAt(i, 0);
+      return { state: 'fly', x, y, z, heading, spin: 0, roll: 0, lapTick: 0 };
+    });
     this.stepWind();
     this.timeBonus = level.timeBonus;
-    // Level 2 only asks to land back at the base once every pickup is on board.
+    // Level 2 only asks to land back at the base once every pickup is on board;
+    // a rescue ends as soon as enough survivors have reached Rescue Control.
     this.padsToVisit =
-      level.goal === 'pickups' ? [this.island.baseTile] : this.island.helipads.map((p) => p.tile);
+      level.goal === 'pickups'
+        ? [this.island.baseTile]
+        : level.goal === 'rescue'
+          ? []
+          : this.island.helipads.map((p) => p.tile);
     if (mode === 'mission') this.copter.damage = level.startDamage;
     this.bestScore = bestScore;
   }
@@ -141,6 +166,7 @@ export class Game {
     this.tick++;
     this.stepWind();
     this.stepGullFlight();
+    this.stepTraffic();
     this.stepBuoys(events);
     if (this.mission === 'briefing') return events;
 
@@ -158,6 +184,7 @@ export class Game {
     }
     this.collideBuoys(events);
     this.collideGulls(events);
+    this.collideTraffic(events);
     this.stepWinch(input, events);
     this.runToCopter(events);
     this.landSurvivors(events);
@@ -218,6 +245,47 @@ export class Game {
     });
   }
 
+  /** YellowCopter.ls: laps the island; once hit it spins down into the sea and sinks. */
+  private stepTraffic(): void {
+    this.traffic.forEach((t, i) => {
+      if (t.state === 'fly') {
+        t.lapTick++;
+        [t.x, t.y, t.z, t.heading] = this.island.trafficAt(i, t.lapTick);
+      } else if (t.state === 'hit') {
+        t.spin *= 0.95;
+        t.heading += (t.spin * Math.PI) / 180;
+        t.roll = Math.min(70, t.roll + 1.5);
+        t.y -= TRAFFIC.fallSpeed * 3;
+        if (t.y < -40) t.state = 'sunk';
+      }
+      // Its rider hangs under the skids until the winch man takes him.
+      this.survivors.forEach((s) => {
+        if (s.carrier !== i || s.state !== 'waiting') return;
+        s.x = t.x;
+        s.y = t.y - TRAFFIC.riderBelow;
+        s.z = t.z;
+      });
+    });
+  }
+
+  /** YellowCopter.ls: touching it is 100% damage at once, and it goes down too. */
+  private collideTraffic(events: GameEvent[]): void {
+    const c = this.copter;
+    this.traffic.forEach((t, i) => {
+      if (t.state !== 'fly') return;
+      if (Math.hypot(t.x - c.x, t.z - c.z) >= TRAFFIC.hitRadius) return;
+      if (Math.abs(t.y - c.y) >= TRAFFIC.hitHeight) return;
+      t.state = 'hit';
+      // hitRot = -gXVel * 3
+      t.spin = -Math.hypot(c.vx, c.vz) * 3 - 4;
+      c.damage = Math.max(c.damage, TRAFFIC.damage);
+      c.vx = 0;
+      c.vz = 0;
+      events.push({ type: 'trafficHit', index: i, x: t.x, y: t.y, z: t.z });
+      events.push({ type: 'hit' });
+    });
+  }
+
   /** SeaGull.ls: flying into a gull kills it, damages the copter and stops it dead. */
   private collideGulls(events: GameEvent[]): void {
     const c = this.copter;
@@ -254,7 +322,7 @@ export class Game {
     const landed = (c.contact === 'ground' || c.contact === 'pad') && Math.abs(c.vy) < 1;
     let free = this.cabinFree;
     const near = this.survivors
-      .filter((s) => s.state === 'waiting' && !s.raft && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
+      .filter((s) => s.state === 'waiting' && !s.raft && s.carrier === undefined && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
       .sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
     for (const s of this.survivors) if (!near.includes(s)) s.running = false;
     for (const s of near) {
@@ -501,6 +569,15 @@ export class Game {
     return BUOY.bobAmplitude * Math.cos(((b.bob * 360) / BUOY.bobPeriodTicks) * (Math.PI / 180));
   }
 
+  /** Survivors who reached Rescue Control (Survivor.ls #HOME: gRescueCount). */
+  get rescued(): number {
+    return this.survivors.filter((s) => s.state === 'home').length;
+  }
+
+  get rescueTarget(): number {
+    return this.level.rescueTarget ?? this.survivors.length;
+  }
+
   get allBuoysRung(): boolean {
     return this.buoys.every((b) => b.rung);
   }
@@ -508,6 +585,7 @@ export class Game {
   /** Everything but the final landing: buoys (level 1) or pickups on board (level 2). */
   get goalsDone(): boolean {
     if (this.level.goal === 'pickups') return this.pickups.every((p) => p.state === 'delivered');
+    if (this.level.goal === 'rescue') return this.rescued >= this.rescueTarget;
     return this.allBuoysRung;
   }
 
@@ -524,6 +602,17 @@ export class Game {
     for (const b of this.buoys) if (!b.rung) options.push({ x: b.x, z: b.z, kind: 'buoy' });
     if (this.level.goal === 'pickups' && !this.winch.item) {
       for (const p of this.pickups) if (p.state === 'waiting') options.push({ x: p.x, z: p.z, kind: 'pickup' });
+    }
+    if (this.level.goal === 'rescue') {
+      const aboard = this.survivors.filter((s) => s.state === 'aboard').length;
+      const enough = this.rescued + aboard >= this.rescueTarget;
+      if (!this.winch.item && this.cabinFree > 0 && !enough) {
+        for (const s of this.survivors) if (s.state === 'waiting') options.push({ x: s.x, z: s.z, kind: 'survivor' });
+      }
+      if (options.length === 0 && aboard > 0) {
+        const base = this.island.helipads.find((p) => p.isBase);
+        if (base) return { x: base.x, z: base.z, kind: 'base' };
+      }
     }
     for (const p of this.island.helipads) {
       if (!p.isBase && this.padsToVisit.includes(p.tile)) options.push({ x: p.x, z: p.z, kind: 'pad' });

@@ -4,6 +4,7 @@ import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildRaft, buildSurvi
 import { TileType } from '../sim/level';
 import type { Person } from './people';
 import { TICK_RATE, WINCH } from '../sim/constants';
+import { repaintCopter } from './copter';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 
@@ -112,7 +113,10 @@ export class SceneView {
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
-  private survivors: (Person & { raft: THREE.Group | null; homeTime: number })[] = [];
+  private survivors: (Person & { homeTime: number })[] = [];
+  private rafts: THREE.Group[] = [];
+  /** YellowCopter.ls aircraft, with the rope ladder their rider hangs from. */
+  private traffic: { model: CopterModel; ladder: THREE.Mesh; rotor: number }[] = [];
   private man = new THREE.Vector3();
   private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
   private sprayIndex = 0;
@@ -234,26 +238,48 @@ export class SceneView {
       this.scene.remove(o);
       o.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
     };
-    for (const sv of this.survivors) {
-      drop(sv.root);
-      if (sv.raft) drop(sv.raft);
+    for (const sv of this.survivors) drop(sv.root);
+    for (const r of this.rafts) drop(r);
+    for (const t of this.traffic) {
+      drop(t.model.root);
+      drop(t.ladder);
     }
+    this.rafts = this.game.island.rafts.map((r) => {
+      const raft = buildRaft(r.radius);
+      raft.position.set(r.x, 0, r.z);
+      this.scene.add(raft);
+      return raft;
+    });
+    this.traffic = this.game.island.traffic.map((tr) => {
+      const model = buildCopter();
+      repaintCopter(model, 0xf2c21b, 0xc9971a);
+      model.hoistTip.set(0, 0, 0);
+      this.scene.add(model.root);
+      const ladder = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.5, 0.5, 1, 5).translate(0, -0.5, 0),
+        new THREE.MeshLambertMaterial({ color: 0xd8c9a8 }),
+      );
+      ladder.visible = tr.rider;
+      this.scene.add(ladder);
+      return { model, ladder, rotor: 0 };
+    });
     const looks: [number, number, number][] = [
       [0xffd23f, 0x5a3a22, 0xf2c29a],
       [0x3fb88a, 0x1d1a2b, 0xc98b5e],
       [0xe8262b, 0xe0b04a, 0xf6d2b0],
     ];
+    // Rig crews wear orange overalls; the rider under the yellow helicopter is in red.
+    const crew: [number, number, number][] = [
+      [0xf28c28, 0x5a3a22, 0xf2c29a],
+      [0xf28c28, 0x1d1a2b, 0xc98b5e],
+      [0xf0b429, 0xe0b04a, 0xf6d2b0],
+    ];
+    const rig = this.game.level.oilRigStageX !== undefined;
     this.survivors = this.game.survivors.map((s, i) => {
-      const [shirt, hair, skin] = looks[i % looks.length];
+      const [shirt, hair, skin] = s.carrier !== undefined ? looks[2] : (rig ? crew : looks)[i % 3];
       const m = buildSurvivor(shirt, hair, skin);
       this.scene.add(m.root);
-      let raft: THREE.Group | null = null;
-      if (s.raft) {
-        raft = buildRaft();
-        raft.position.set(s.x, 0, s.z);
-        this.scene.add(raft);
-      }
-      return { ...m, raft, homeTime: -1 };
+      return { ...m, homeTime: -1 };
     });
     for (const b of this.pickupBeacons) {
       drop(b.root);
@@ -526,6 +552,7 @@ export class SceneView {
     this.renderBeacons(x, y, z);
     this.renderWinch(alpha);
     this.renderSurvivors(dt);
+    this.renderTraffic(dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * 0.02) * 200;
@@ -630,13 +657,13 @@ export class SceneView {
     const t = this.time;
     const g = this.game;
     const hq = g.island.obstacles.find((o) => o.kind === 'hq');
+    this.rafts.forEach((r, k) => {
+      r.position.y = Math.sin(t * 1.6 + k) * 1.2;
+      r.rotation.z = Math.sin(t * 1.1 + k) * 0.06;
+    });
     g.survivors.forEach((s, i) => {
       const v = this.survivors[i];
-      const bob = s.raft ? Math.sin(t * 1.6 + i) * 1.2 : 0;
-      if (v.raft) {
-        v.raft.position.y = bob;
-        v.raft.rotation.z = Math.sin(t * 1.1 + i) * 0.06;
-      }
+      const bob = s.raft ? Math.sin(t * 1.6 + (s.raftIndex ?? i)) * 1.2 : 0;
       v.root.visible = s.state !== 'aboard' && !(s.state === 'cable' && this.wreck.active);
       if (s.state === 'waiting' && s.running) {
         // Running to the copter (remake, Choplifter style).
@@ -652,6 +679,19 @@ export class SceneView {
         v.legs[1].rotation.x = step * 0.9;
         v.knees[0].rotation.x = Math.max(0, step) * 1.1;
         v.knees[1].rotation.x = Math.max(0, -step) * 1.1;
+      } else if (s.state === 'waiting' && s.carrier !== undefined) {
+        // Hanging from the rope ladder under the yellow helicopter, legs kicking.
+        v.root.position.set(s.x, s.y, s.z);
+        v.root.rotation.set(Math.sin(t * 1.3 + i) * 0.08, g.traffic[s.carrier].heading * -1, Math.sin(t * 1.7) * 0.08);
+        v.arms[0].rotation.set(0, 0, -(Math.PI - 0.15));
+        v.arms[1].rotation.set(0, 0, Math.PI - 0.15);
+        v.elbows[0].rotation.z = 0;
+        v.elbows[1].rotation.z = 0;
+        const kick = Math.sin(t * 6 + i) * 0.5;
+        v.legs[0].rotation.x = kick;
+        v.legs[1].rotation.x = -kick;
+        v.knees[0].rotation.x = 0.4;
+        v.knees[1].rotation.x = 0.4;
       } else if (s.state === 'waiting') {
         v.root.position.set(s.x, s.y + bob, s.z);
         // Face the copter and wave both arms.
@@ -701,6 +741,35 @@ export class SceneView {
         v.root.visible = v.homeTime < 4;
       }
       if (s.state !== 'home') v.homeTime = -1;
+    });
+  }
+
+  /** YellowCopter.ls: other helicopters lapping the island; one that was hit spins down and sinks. */
+  private renderTraffic(dt: number): void {
+    const g = this.game;
+    this.traffic.forEach((v, i) => {
+      const tr = g.traffic[i];
+      const m = v.model;
+      m.root.visible = tr.state !== 'sunk';
+      m.root.position.set(tr.x, tr.y, tr.z);
+      m.root.rotation.y = -tr.heading;
+      // Nose down a little in cruise (the original sprite flies at 5 degrees), rolling over once hit.
+      m.body.rotation.set((tr.roll * Math.PI) / 180, 0, (-5 * Math.PI) / 180);
+      v.rotor += (tr.state === 'fly' ? 38 : 12) * dt;
+      m.rotor.rotation.y = v.rotor;
+      m.tailRotor.rotation.z = v.rotor * 1.7;
+      const ph = (this.time + i * 0.4) % 1.2;
+      for (const l of m.navLights.strobe) l.visible = tr.state === 'fly' && (ph < 0.05 || (ph > 0.15 && ph < 0.2));
+      m.navLights.beacon.visible = tr.state === 'fly' && (this.time + i * 0.3) % 1 < 0.5;
+      // Rope ladder down to the rider, while he still hangs on.
+      const rider = g.survivors.find((s) => s.carrier === i && s.state === 'waiting');
+      v.ladder.visible = !!rider && tr.state === 'fly';
+      if (rider) {
+        const top = tr.y - 12;
+        const bottom = rider.y + 24;
+        v.ladder.position.set(tr.x, top, tr.z);
+        v.ladder.scale.set(1, Math.max(1, top - bottom), 1);
+      }
     });
   }
 
@@ -759,6 +828,10 @@ export class SceneView {
   private animateAmbient(dt: number, alpha: number, prev: Snapshot, cur: Snapshot): void {
     const t = this.time;
     for (const b of this.world.beams) b.rotation.y = t * 0.8;
+    this.world.flares.forEach((f, k) => {
+      const flick = 0.85 + 0.25 * Math.sin(t * 23 + k) * Math.sin(t * 7.3 + k * 2);
+      f.scale.set(1 + 0.1 * Math.sin(t * 17), flick, 1 + 0.1 * Math.cos(t * 13));
+    });
     for (const f of this.world.floaters) {
       f.obj.position.y = f.baseY + Math.sin(t * 1.4 + f.phase) * 1.5;
       f.obj.rotation.z = Math.sin(t * 1.1 + f.phase) * 0.04;
