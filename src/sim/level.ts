@@ -37,7 +37,23 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue';
+
+/** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
+export interface RaftDef {
+  /** Stage x of the raft sprite. */
+  stageX: number;
+  people: number;
+}
+
+/** An aircraft crossing the level (YellowCopter.ls). */
+export interface TrafficDef {
+  /** Stage x and y of the sprite. */
+  stageX: number;
+  stageY: number;
+  /** A survivor sprite that targets this one: someone hangs from it, waiting to be winched off. */
+  rider: boolean;
+}
 
 export interface LevelDef {
   id: string;
@@ -67,6 +83,14 @@ export interface LevelDef {
   buoyStageX: number[];
   /** Stage x of the copter sprite in the same frame. */
   copterStageX: number;
+  /** 'rescue' goal: survivors that must reach Rescue Control (Mission.ls gRescueCount). */
+  rescueTarget?: number;
+  rafts?: RaftDef[];
+  traffic?: TrafficDef[];
+  /** Stage x of the oil rig (OilRig.ls), drawn far out at sea. */
+  oilRigStageX?: number;
+  /** Word for the people to rescue in the HUD and debrief. */
+  peopleName?: string;
 }
 
 /** Parses the original map text. Throws when the three rows differ in length. */
@@ -159,5 +183,53 @@ export const LEVEL2: LevelDef = {
   copterStageX: 257,
 };
 
+/** Level 4 map, identical to extracted/rescueblade/assets/texts/6_004__Level4.txt. */
+export const LEVEL4_MAP_TEXT = `0,0,0,0,0,3,1,1,2,0,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,2,0,0,0,0,0,0,0,3,1,1,2,0,0,0,0
+0,0,0,0,0,0,0,10,10,0,0,0,0,0,-20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,10,20,10,0,0,0,0
+5,0,0,0,0,0,4,3,0,0,0,0,0,0,0,0,0,3,0,1,2,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0,5,0`;
+
+export const LEVEL4: LevelDef = {
+  id: 'rb4',
+  number: 4,
+  name: 'Oil rig',
+  goal: 'rescue',
+  startDamage: 0,
+  completeText: 'You saved every single survivor!',
+  briefingHint:
+    'The rig crew took to the life rafts. Lower the cable guy onto each worker and wind him in, ' +
+    'then land on the orange base pad to drop them off: the cabin holds four. ' +
+    '<b>Seven workers</b> must reach Rescue Control. Keep clear of the yellow helicopter: touching it is fatal.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 240 * 30, damage: 5 }, silver: { ticks: 400 * 30, damage: 25 } },
+  map: parseMap(LEVEL4_MAP_TEXT),
+  missionText: 'Rescue all the oil rig workers!\nAvoid Seagulls and other aircraft.',
+  timeBonus: 5000,
+  buoyStageX: [],
+  copterStageX: 257,
+  rescueTarget: 7,
+  // score.json frame 26: LifeRaft sprites 63, 68 and 73 with the Survivor sprites that target them.
+  rafts: [
+    { stageX: 2750, people: 2 },
+    { stageX: 3350, people: 3 },
+    { stageX: 4400, people: 2 },
+  ],
+  // Sprite 80 (YellowCopter) and survivor sprite 79, which targets it.
+  traffic: [{ stageX: 1000, stageY: 102, rider: true }],
+  oilRigStageX: 950,
+  peopleName: 'Workers',
+};
+
 /** Levels built so far, in menu order. */
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2];
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL4];
+
+/**
+ * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have
+ * a score, 7 to 9 once 4 to 6 do. Levels not built yet are skipped, so the
+ * groups open with what there is.
+ */
+export function levelUnlocked(number: number, scored: (id: string) => boolean): boolean {
+  const group = Math.floor((number - 1) / 3);
+  return LEVELS.every((l) => Math.floor((l.number - 1) / 3) >= group || scored(l.id));
+}

@@ -11,6 +11,7 @@ import {
   buildHQ,
   buildHelipad,
   buildLighthouse,
+  buildOilRig,
   buildPalm,
   buildPier,
   buildRock,
@@ -58,7 +59,7 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
  */
 function footpaths(island: Island): (x: number, z: number) => number {
   const base = island.helipads.find((p) => p.isBase) ?? island.helipads[0];
-  const ends: [number, number][] = island.obstacles.map((o) => [o.x, o.z]);
+  const ends: [number, number][] = island.obstacles.filter((o) => o.kind === 'hq' || o.kind === 'lighthouse').map((o) => [o.x, o.z]);
   if (island.pier) ends.push([island.pier.x, island.pier.z]);
   const segs: number[][] = [];
   for (const [ex, ez] of ends) {
@@ -351,6 +352,8 @@ export interface WorldView {
   pads: PadModel[];
   clouds: THREE.Group;
   beams: THREE.Object3D[];
+  /** Gas flares on oil rigs, flickering. */
+  flares: THREE.Mesh[];
   floaters: Floater[];
   gulls: Gull[];
   sailboats: Sailboat[];
@@ -374,13 +377,20 @@ export function buildWorld(island: Island): WorldView {
   });
 
   const beams: THREE.Object3D[] = [];
+  const flares: THREE.Mesh[] = [];
   for (const o of island.obstacles) {
     if (o.kind === 'hq') {
       const hq = buildHQ(o.halfWidth, o.halfDepth, o.top - o.base);
       hq.position.set(o.x, o.base - 4, o.z);
       hq.rotation.y = -o.angle;
       group.add(hq);
-    } else {
+    } else if (o.kind === 'oilrig') {
+      const rig = buildOilRig(o.top);
+      rig.root.position.set(o.x, 0, o.z);
+      rig.root.rotation.y = -o.angle;
+      group.add(rig.root);
+      flares.push(rig.flare);
+    } else if (o.kind === 'lighthouse') {
       const lh = buildLighthouse(o.top - o.base);
       lh.root.position.set(o.x, o.base - 3, o.z);
       group.add(lh.root);
@@ -446,7 +456,7 @@ export function buildWorld(island: Island): WorldView {
   // Every cloud drifts together: one mesh for the lot.
   mergeRigid(clouds);
   group.add(clouds);
-  return { group, sea, pads, clouds, beams, floaters, gulls, sailboats, detail };
+  return { group, sea, pads, clouds, beams, flares, floaters, gulls, sailboats, detail };
 }
 
 /** Size of the square cells the scenery is merged in, in stage pixels. */

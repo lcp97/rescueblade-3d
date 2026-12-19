@@ -507,3 +507,6 @@ requestAnimationFrame(frame);
 
 // Handy for debugging from the browser console.
 (window as unknown as { rb3d: unknown }).rb3d = { get game() { return game; }, view };
+
+// Development only: lets scripted browser checks reach the running game.
+if (import.meta.env.DEV) (window as unknown as { __rb: unknown }).__rb = { get game() { return game; } };

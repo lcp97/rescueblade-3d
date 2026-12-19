@@ -931,16 +931,17 @@ export function buildSurvivor(shirt: number, hair = 0x5a3a22, skin = 0xf2c29a): 
   return buildPerson({ skin, top: shirt, bottom: 0x2f4fa8, shoes: 0xf7f3ea, hair, shout: true });
 }
 
-/** Orange inflatable life raft (LifeRaft.ls). Deck at y = 3. */
-export function buildRaft(): THREE.Group {
+/** Orange inflatable life raft (LifeRaft.ls), tube radius `r` (10 for one person). Deck at y = 3. */
+export function buildRaft(r = 10): THREE.Group {
   const root = new THREE.Group();
-  root.add(mesh(new THREE.TorusGeometry(10, 3, 10, 28).rotateX(Math.PI / 2), ORANGE, 0, 1.5, 0));
-  root.add(mesh(new THREE.CylinderGeometry(10, 10, 1, 24), 0x3a3d4a, 0, 0.6, 0));
-  root.add(mesh(new THREE.TorusGeometry(10.2, 0.5, 6, 28).rotateX(Math.PI / 2), WHITE, 0, 3.2, 0));
+  root.add(mesh(new THREE.TorusGeometry(r, 3, 10, 28).rotateX(Math.PI / 2), ORANGE, 0, 1.5, 0));
+  root.add(mesh(new THREE.CylinderGeometry(r, r, 1, 24), 0x3a3d4a, 0, 0.6, 0));
+  root.add(mesh(new THREE.TorusGeometry(r + 0.2, 0.5, 6, 28).rotateX(Math.PI / 2), WHITE, 0, 3.2, 0));
   // Grab line looped round the tube, and a paddle.
-  for (let k = 0; k < 8; k++) {
-    const a = (k / 8) * Math.PI * 2;
-    const loop = mesh(new THREE.TorusGeometry(1.6, 0.25, 4, 10, Math.PI), 0xf7f3ea, Math.cos(a) * 13, 1.4, Math.sin(a) * 13);
+  const loops = Math.round(8 * (r / 10));
+  for (let k = 0; k < loops; k++) {
+    const a = (k / loops) * Math.PI * 2;
+    const loop = mesh(new THREE.TorusGeometry(1.6, 0.25, 4, 10, Math.PI), 0xf7f3ea, Math.cos(a) * (r + 3), 1.4, Math.sin(a) * (r + 3));
     loop.rotation.set(0, -a + Math.PI / 2, Math.PI);
     root.add(loop);
   }
@@ -952,6 +953,103 @@ export function buildRaft(): THREE.Group {
   return root;
 }
 
+
+/**
+ * Offshore oil rig (OilRig.ls), deck `deckY` above the sea on four legs, about
+ * 124 px square: drilling derrick, crane, living quarters, a helideck and a
+ * flare boom. Origin at sea level; local x is the obstacle's angle.
+ */
+export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Mesh } {
+  const root = new THREE.Group();
+  const STEEL = 0x8f97a3;
+  const YELLOW = 0xf2b51c;
+  const RED = 0xd8262b;
+  // Legs with cross bracing, down into the sea.
+  const legs: [number, number][] = [[-50, -50], [50, -50], [50, 50], [-50, 50]];
+  for (const [x, z] of legs) {
+    root.add(mesh(new THREE.CylinderGeometry(6, 7.5, deckY + 70, 14), YELLOW, x, (deckY - 70) / 2, z));
+    root.add(mesh(new THREE.CylinderGeometry(9, 9, 6, 14), 0x5a5f69, x, 2, z));
+  }
+  for (let k = 0; k < 4; k++) {
+    const [ax, az] = legs[k];
+    const [bx, bz] = legs[(k + 1) % 4];
+    for (const [y0, y1] of [[5, deckY - 25], [deckY - 25, 5]] as [number, number][]) {
+      root.add(rod(new THREE.Vector3(ax, y0, az), new THREE.Vector3(bx, y1, bz), 1.6, STEEL, 6));
+    }
+    root.add(rod(new THREE.Vector3(ax, deckY - 25, az), new THREE.Vector3(bx, deckY - 25, bz), 1.8, STEEL, 6));
+  }
+  // Two decks.
+  root.add(boxes([[0, deckY - 6, 0, 124, 6, 124]], 0x6d7480, 1));
+  root.add(boxes([[0, deckY - 28, 0, 112, 4, 112]], 0x6d7480));
+  root.add(boxes([[0, deckY - 2.6, 0, 125, 1.2, 125]], YELLOW));
+  // Railing round the main deck.
+  const posts: number[][] = [];
+  for (let k = -6; k <= 6; k++) {
+    const v = k * 10;
+    posts.push([v, deckY + 3, 62, 0.8, 6, 0.8], [v, deckY + 3, -62, 0.8, 6, 0.8], [62, deckY + 3, v, 0.8, 6, 0.8], [-62, deckY + 3, v, 0.8, 6, 0.8]);
+  }
+  posts.push([0, deckY + 6, 62, 124, 0.8, 0.8], [0, deckY + 6, -62, 124, 0.8, 0.8], [62, deckY + 6, 0, 0.8, 0.8, 124], [-62, deckY + 6, 0, 0.8, 0.8, 124]);
+  root.add(boxes(posts, YELLOW));
+  // Derrick: a tapering lattice tower over the drill floor.
+  const dx = -28;
+  const dz = -28;
+  const dh = 92;
+  root.add(boxes([[dx, deckY + 4, dz, 30, 8, 30]], 0x4a4f59, 1));
+  const corners: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  const at = (cx: number, cz: number, y: number) => {
+    const w = 12 - (y / dh) * 9;
+    return new THREE.Vector3(dx + cx * w, deckY + 8 + y, dz + cz * w);
+  };
+  for (const [cx, cz] of corners) root.add(rod(at(cx, cz, 0), at(cx, cz, dh), 1.1, RED, 6));
+  for (let lvl = 0; lvl < 6; lvl++) {
+    const y0 = (lvl / 6) * dh;
+    const y1 = ((lvl + 1) / 6) * dh;
+    for (let k = 0; k < 4; k++) {
+      const [ax, az] = corners[k];
+      const [bx, bz] = corners[(k + 1) % 4];
+      root.add(rod(at(ax, az, y1), at(bx, bz, y1), 0.6, WHITE, 4));
+      root.add(rod(at(ax, az, y0), at(bx, bz, y1), 0.5, WHITE, 4));
+    }
+  }
+  root.add(boxes([[dx, deckY + 8 + dh + 2, dz, 9, 4, 9]], RED, 1));
+  // Living quarters with windows, and a helideck on top.
+  const qx = 30;
+  const qz = 26;
+  root.add(boxes([[qx, deckY + 12, qz, 56, 24, 60]], WHITE, 2));
+  const wins: number[][] = [];
+  for (let k = 0; k < 5; k++) {
+    wins.push([qx - 22 + k * 11, deckY + 15, qz - 30.2, 6, 5, 0.8]);
+    wins.push([qx - 28.2, deckY + 15, qz - 24 + k * 12, 0.8, 5, 6]);
+  }
+  root.add(boxes(wins, 0x2b4f66));
+  root.add(mesh(new THREE.CylinderGeometry(30, 30, 3, 8).rotateY(Math.PI / 8), 0x3a3d4a, qx, deckY + 25.5, qz));
+  const deckRing = mesh(new THREE.TorusGeometry(25, 1.2, 6, 32).rotateX(Math.PI / 2), YELLOW, qx, deckY + 27.2, qz);
+  root.add(deckRing);
+  // The H, painted on the helideck.
+  root.add(boxes([[qx - 7, deckY + 27.3, qz, 3, 0.4, 18], [qx + 7, deckY + 27.3, qz, 3, 0.4, 18], [qx, deckY + 27.3, qz, 14, 0.4, 3]], WHITE));
+  // Crane on a pedestal, jib reaching out over the sea.
+  root.add(mesh(new THREE.CylinderGeometry(4, 5, 22, 12), YELLOW, -40, deckY + 11, 38));
+  root.add(boxes([[-40, deckY + 24, 38, 12, 8, 10]], YELLOW, 1));
+  root.add(rod(new THREE.Vector3(-40, deckY + 26, 38), new THREE.Vector3(-95, deckY + 60, 60), 1.8, YELLOW, 6));
+  root.add(rod(new THREE.Vector3(-95, deckY + 60, 60), new THREE.Vector3(-95, deckY + 25, 60), 0.3, 0x2b2d33, 4));
+  root.add(boxes([[-95, deckY + 23, 60, 3, 4, 3]], RED));
+  // Flare boom off the far corner, with its flame.
+  root.add(rod(new THREE.Vector3(55, deckY, -55), new THREE.Vector3(105, deckY + 40, -105), 1.6, STEEL, 6));
+  root.add(boxes([[-10, deckY + 6, -40, 22, 12, 16], [12, deckY + 5, -45, 12, 10, 12]], 0x9aa3ae, 1));
+  // Empty lifeboat davits: the crew is out on the rafts.
+  for (const z of [-20, 0]) root.add(boxes([[-63, deckY - 12, z, 3, 14, 3]], WHITE));
+  addOutline(root, 0.6);
+  shadows(root, true, true);
+  mergeRigid(root);
+  const flare = new THREE.Mesh(
+    new THREE.ConeGeometry(5, 18, 10).translate(0, 9, 0),
+    new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  flare.position.set(105, deckY + 40, -105);
+  flare.userData.noOutline = true;
+  root.add(flare);
+  return { root, flare };
+}
 
 /** Beach clutter: a spiral shell, a starfish, a piece of driftwood, pebbles. Origin on the sand. */
 export function buildBeachBits(kind: 'shell' | 'star' | 'wood' | 'pebbles', seed = 1): THREE.Group {

@@ -4,7 +4,7 @@ import { COPTER } from '../constants';
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, medalFor, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL4, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -844,5 +844,107 @@ describe('check-up fixes', () => {
     }
     expect(g.mission).toBe('failed');
     expect(g.failReason).toBe('fuel');
+  });
+});
+
+describe('level 4: oil rig', () => {
+  test('three rafts with seven workers, one more under the yellow helicopter', () => {
+    const g = new Game(LEVEL4);
+    expect(g.island.rafts.length).toBe(3);
+    const onRafts = g.survivors.filter((s) => s.raft);
+    expect(onRafts.length).toBe(7);
+    expect(g.survivors.filter((s) => s.carrier === 0).length).toBe(1);
+    expect(g.traffic.length).toBe(1);
+    // Rafts float out at sea, inside the play area.
+    for (const r of g.island.rafts) {
+      expect(g.island.terrainHeight(r.x, r.z)).toBeLessThan(-20);
+      expect(Math.hypot(r.x, r.z)).toBeLessThan(g.island.playRadius);
+    }
+    // The oil rig stands out at sea too, with a deck to land on.
+    const rig = g.island.obstacles.find((o) => o.kind === 'oilrig')!;
+    expect(g.island.terrainHeight(rig.x, rig.z)).toBeLessThan(-20);
+    expect(g.island.surfaceAt(rig.x - 45 * Math.cos(rig.angle), rig.z - 45 * Math.sin(rig.angle)).height).toBe(rig.top);
+    expect(g.padsToVisit).toEqual([]);
+  });
+
+  test('the yellow helicopter laps the island and carries its rider along', () => {
+    const g = new Game(LEVEL4);
+    g.start();
+    const t = g.traffic[0];
+    const rider = g.survivors.find((s) => s.carrier === 0)!;
+    const x0 = t.x;
+    const z0 = t.z;
+    run(g, 60, NO_CONTROLS);
+    // 2 px per tick along its circle.
+    expect(Math.hypot(t.x - x0, t.z - z0)).toBeGreaterThan(100);
+    expect(Math.hypot(t.x - x0, t.z - z0)).toBeLessThan(125);
+    expect(rider.x).toBeCloseTo(t.x);
+    expect(rider.z).toBeCloseTo(t.z);
+    expect(rider.y).toBeLessThan(t.y);
+  });
+
+  test('the winch man can take the rider off the rope ladder', () => {
+    const g = new Game(LEVEL4);
+    g.start();
+    const t = g.traffic[0];
+    const rider = g.survivors.find((s) => s.carrier === 0)!;
+    g.copter.y = t.y + 60;
+    g.winch.lowering = true;
+    g.winch.length = 100;
+    // Fly in formation, clear above the yellow helicopter's rotor.
+    const follow = (gg: Game) => {
+      const c = gg.copter;
+      c.x = t.x;
+      c.z = t.z;
+      c.vx = c.vz = 0;
+      return { ...NO_CONTROLS, lift: clamp((t.y + 60 - c.y) * 0.08 - c.vy * 0.6) };
+    };
+    run(g, 120, follow);
+    expect(g.traffic[0].state).toBe('fly');
+    expect(rider.state).toBe('cable');
+  });
+
+  test('touching the yellow helicopter is a write-off (YellowCopter.ls)', () => {
+    const g = new Game(LEVEL4);
+    g.start();
+    const t = g.traffic[0];
+    const c = g.copter;
+    c.x = t.x;
+    c.y = t.y;
+    c.z = t.z;
+    c.vx = c.vy = c.vz = 0;
+    const ev = run(g, 2, NO_CONTROLS);
+    expect(ev.some((e) => e.type === 'trafficHit')).toBe(true);
+    expect(c.damage).toBe(100);
+    run(g, 200, NO_CONTROLS);
+    expect(g.traffic[0].state).toBe('sunk');
+  });
+
+  test('completes once seven workers reach Rescue Control', () => {
+    const g = new Game(LEVEL4);
+    g.start();
+    expect(g.nextTarget()?.kind).toBe('survivor');
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    const c = g.copter;
+    c.x = base.x;
+    c.z = base.z;
+    c.y = base.top + COPTER.skidOffset + 2;
+    c.vx = c.vy = c.vz = 0;
+    // Six already home, one aboard: unloading him ends the mission.
+    g.survivors.slice(0, 6).forEach((s) => (s.state = 'home'));
+    g.survivors[6].state = 'aboard';
+    expect(g.nextTarget()?.kind).toBe('base');
+    run(g, 60, { ...NO_CONTROLS, lift: -1 });
+    expect(g.rescued).toBe(7);
+    expect(g.mission).toBe('complete');
+  });
+
+  test('opens once levels 1 to 3 that exist have a score (gLockOut)', () => {
+    expect(LEVELS.map((l) => l.number)).toContain(4);
+    expect(levelUnlocked(1, () => false)).toBe(true);
+    expect(levelUnlocked(2, () => false)).toBe(true);
+    expect(levelUnlocked(4, () => false)).toBe(false);
+    expect(levelUnlocked(4, (id) => id === 'rb1')).toBe(false);
+    expect(levelUnlocked(4, (id) => id === 'rb1' || id === 'rb2' || id === 'rb3')).toBe(true);
   });
 });

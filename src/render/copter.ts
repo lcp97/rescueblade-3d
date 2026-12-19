@@ -519,3 +519,50 @@ function label(text: string, fill: string, stroke: string, x: number, y: number,
   return m;
 }
 
+
+/**
+ * Repaints a copter built by buildCopter in another livery (YellowCopter.ls
+ * flies a yellow one): the orange body and its darker trim are swapped in the
+ * baked vertex colours and in any material that still carries them.
+ */
+export function repaintCopter(model: CopterModel, body: number, trim: number): void {
+  const pairs: [THREE.Color, THREE.Color][] = [
+    [ORANGE, new THREE.Color(body)],
+    [ORANGE_DARK, new THREE.Color(trim)],
+  ];
+  const close = (r: number, g: number, b: number, c: THREE.Color) =>
+    Math.abs(r - c.r) < 0.02 && Math.abs(g - c.g) < 0.02 && Math.abs(b - c.b) < 0.02;
+  model.root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const col = m.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (col) {
+      // Geometry may be shared with the player's copter: repaint a copy.
+      m.geometry = m.geometry.clone();
+      const a = m.geometry.getAttribute('color') as THREE.BufferAttribute;
+      for (let i = 0; i < a.count; i++) {
+        for (const [from, to] of pairs) {
+          if (close(a.getX(i), a.getY(i), a.getZ(i), from)) {
+            a.setXYZ(i, to.r, to.g, to.b);
+            break;
+          }
+        }
+      }
+      a.needsUpdate = true;
+    }
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const out = mats.map((mat) => {
+      const c = (mat as THREE.MeshToonMaterial).color;
+      if (!c) return mat;
+      for (const [from, to] of pairs) {
+        if (close(c.r, c.g, c.b, from)) {
+          const copy = (mat as THREE.MeshToonMaterial).clone();
+          copy.color.copy(to);
+          return copy;
+        }
+      }
+      return mat;
+    });
+    m.material = Array.isArray(m.material) ? out : out[0];
+  });
+}

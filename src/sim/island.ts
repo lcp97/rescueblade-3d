@@ -1,4 +1,4 @@
-import { TILE_WIDTH } from './constants';
+import { TILE_WIDTH, TRAFFIC } from './constants';
 import { LevelDef, TileType, Scenery, baseTileIndex, stripPosition } from './level';
 
 /**
@@ -24,7 +24,8 @@ export interface Helipad {
 }
 
 export interface Obstacle {
-  kind: 'hq' | 'lighthouse';
+  /** 'rigPart': a taller block on the rig (derrick, quarters), solid but drawn with the rig. */
+  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart';
   x: number;
   z: number;
   halfWidth: number;
@@ -78,6 +79,34 @@ export interface SurvivorSpot {
   /** Where his feet are: ground height, or the deck of his life raft. */
   y: number;
   raft: boolean;
+  /** Index into Island.rafts of the raft he stands on. */
+  raftIndex?: number;
+  /** Index into Island.traffic of the aircraft he hangs from (YellowCopter.ls rider). */
+  carrier?: number;
+}
+
+/** An inflatable life raft out at sea (LifeRaft.ls). */
+export interface RaftSpot {
+  x: number;
+  z: number;
+  /** Tube radius: bigger rafts for more people. */
+  radius: number;
+}
+
+/**
+ * An aircraft crossing the level (YellowCopter.ls). The original flies along
+ * the strip at 2 px per tick; here it laps the island on a wide circle.
+ */
+export interface TrafficRoute {
+  /** Radius of its circle around the island centre. */
+  radius: number;
+  /** Cruising altitude. */
+  y: number;
+  /** Angle at tick 0, radians. */
+  phase: number;
+  /** +1 anticlockwise, -1 clockwise. */
+  dir: number;
+  rider: boolean;
 }
 
 /** A seagull's circle (SeaGull.ls flies along the strip; here they circle). */
@@ -197,6 +226,8 @@ export class Island {
   /** Bonus survivors around the island (level 1 has none in the original). */
   readonly survivors: SurvivorSpot[] = [];
   readonly gulls: GullFlight[] = [];
+  readonly rafts: RaftSpot[] = [];
+  readonly traffic: TrafficRoute[] = [];
   /** Wooden pier next to the base: start on the shore, direction out to sea. */
   pier: { x: number; z: number; angle: number; length: number } | null = null;
   readonly baseTile: number;
@@ -288,7 +319,10 @@ export class Island {
       heading: this.tangentAngle(base.tile + 0.5),
     };
 
+    this.placeOilRig();
     this.placeScenery();
+    this.placeRafts();
+    this.placeTraffic();
 
     const grand = rng(99);
     for (let i = 0; i < 9; i++) {
@@ -408,6 +442,96 @@ export class Island {
     if (h > 0.5) return { type: TileType.Ground, height: h, pad: -1 };
     if (h > -SHALLOW_DEPTH) return { type: TileType.Shallows, height: 0, pad: -1 };
     return { type: TileType.Sea, height: 0, pad: -1 };
+  }
+
+  /** Strip position t pushed out to sea: first water deeper than `depth`, plus `extra`. */
+  private outAtSea(t: number, depth: number, extra: number): [number, number] {
+    const [dx, dz] = this.polar(t, 1);
+    let r = this.coastRadius(t);
+    while (r < this.playRadius && this.terrainHeight(dx * r, dz * r) > -depth) r += 10;
+    r = Math.min(r + extra, this.playRadius * 0.9);
+    return [dx * r, dz * r];
+  }
+
+  /**
+   * OilRig.ls scrolls at a quarter of the speed, far behind the sea. Here the
+   * rig stands far out at sea behind the life rafts its crew escaped on
+   * (remake: the original has no position for it on the strip).
+   */
+  private placeOilRig(): void {
+    const L = this.level;
+    if (L.oilRigStageX === undefined) return;
+    let t = stripPosition(L, L.oilRigStageX);
+    if (L.rafts?.length) {
+      // Mean angle of the rafts.
+      let sx = 0;
+      let sz = 0;
+      for (const r of L.rafts) {
+        const [x, z] = this.polar(stripPosition(L, r.stageX), 1);
+        sx += x;
+        sz += z;
+      }
+      let a = Math.atan2(sz, sx);
+      if (a < 0) a += Math.PI * 2;
+      t = (a / (Math.PI * 2)) * this.count;
+    }
+    const [dx, dz] = this.polar(t, 1);
+    const r = Math.min(this.playRadius * 0.8, this.coastRadius(t) + 900);
+    const x = dx * r;
+    const z = dz * r;
+    const angle = Math.atan2(dz, dx);
+    const deck = 118;
+    this.obstacles.push({ kind: 'oilrig', x, z, halfWidth: 62, halfDepth: 62, angle, base: -60, top: deck });
+    // Derrick and living quarters (with the helideck on top), in the rig's frame (see buildOilRig).
+    const part = (lx: number, lz: number, hw: number, hd: number, top: number) => {
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      this.obstacles.push({ kind: 'rigPart', x: x + lx * c - lz * s, z: z + lx * s + lz * c, halfWidth: hw, halfDepth: hd, angle, base: deck, top });
+    };
+    part(-28, -28, 13, 13, deck + 100);
+    part(30, 26, 29, 31, deck + 27);
+  }
+
+  /** LifeRaft.ls with the survivors that ride it (targetSprite), pushed out to sea. */
+  private placeRafts(): void {
+    for (const def of this.level.rafts ?? []) {
+      const t = stripPosition(this.level, def.stageX);
+      const [x, z] = this.outAtSea(t, 30, 70);
+      const radius = def.people <= 1 ? 10 : def.people === 2 ? 13 : 15;
+      const raftIndex = this.rafts.length;
+      this.rafts.push({ x, z, radius });
+      for (let k = 0; k < def.people; k++) {
+        const a = (k / def.people) * Math.PI * 2 + raftIndex;
+        const d = def.people === 1 ? 0 : radius * 0.5;
+        this.survivors.push({ x: x + Math.cos(a) * d, z: z + Math.sin(a) * d, y: 3, raft: true, raftIndex });
+      }
+    }
+  }
+
+  /** YellowCopter.ls: a wide lap round the island, starting at its strip position. */
+  private placeTraffic(): void {
+    (this.level.traffic ?? []).forEach((def, i) => {
+      const t = stripPosition(this.level, def.stageX);
+      const phase = (t / this.count) * Math.PI * 2;
+      // Stage y 102 is 178 px above the sea (y = 280).
+      const y = 280 - def.stageY;
+      const traffic = { radius: this.radius * (1.12 + 0.15 * i), y, phase, dir: i % 2 ? -1 : 1, rider: def.rider };
+      this.traffic.push(traffic);
+      if (def.rider) {
+        const [x, ty, z] = this.trafficAt(this.traffic.length - 1, 0);
+        this.survivors.push({ x, y: ty - TRAFFIC.riderBelow, z, raft: false, carrier: this.traffic.length - 1 });
+      }
+    });
+  }
+
+  /** Where aircraft i is at tick `tick` on its lap, and its heading (radians, as the copter's). */
+  trafficAt(i: number, tick: number): [number, number, number, number] {
+    const tr = this.traffic[i];
+    const a = tr.phase + (tick * TRAFFIC.speed * tr.dir) / tr.radius;
+    const bob = TRAFFIC.bobAmplitude * Math.cos((tick * 4 * Math.PI) / 180);
+    // Heading along the circle: tangent direction.
+    const heading = a + (Math.PI / 2) * tr.dir;
+    return [Math.cos(a) * tr.radius, tr.y + bob, Math.sin(a) * tr.radius, heading];
   }
 
   private placeScenery(): void {
@@ -659,7 +783,8 @@ export class Island {
       const x = dx * r;
       const z = dz * r;
       if (this.buoys.some((bb) => Math.hypot(bb.x - x, bb.z - z) < 150)) continue;
-      put({ x, z, y: 3, raft: true });
+      this.rafts.push({ x, z, radius: 10 });
+      put({ x, z, y: 3, raft: true, raftIndex: this.rafts.length - 1 });
       break;
     }
   }
