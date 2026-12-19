@@ -99,6 +99,7 @@ let failShown = false;
 /** Tick (endTicks) of the next crackle of flames on the burning wreck. */
 let nextFlames = Infinity;
 let oofCount = 0;
+let ouchCount = 0;
 
 const GRAB_TEXT = {
   treasure: 'Treasure hooked! Wind it in',
@@ -314,6 +315,29 @@ function handle(events: GameEvent[]): void {
       case 'fireOut':
         sound.play('points', 3);
         break;
+      // Level 6 (Transformer.ls, SteamValve.ls, FuelRod.ls channels).
+      case 'arc':
+        if (e.on) sound.play('zap', 11, { pan: { x: e.x, y: 40, z: e.z } });
+        else if (!game.transformers.some((t) => t.arc)) sound.stop(11);
+        break;
+      case 'ouch':
+        sound.play(`ouch-${((ouchCount++ % 4) + 1) as 1 | 2 | 3 | 4}`, 4, { ifFree: true });
+        break;
+      case 'rodHooked':
+        sound.play('heave', 4);
+        break;
+      case 'rodOut':
+        sound.play('heave-out', 4);
+        break;
+      case 'rodCooled':
+        sound.play('points', 3);
+        break;
+      case 'valveShut':
+        sound.play('valve-shut', 2, { pan: { x: e.x, y: 20, z: e.z } });
+        break;
+      case 'steamOn':
+        sound.play('steam', 12, { pan: { x: e.x, y: 40, z: e.z } });
+        break;
       case 'start':
         hud.hidePanel();
         (document.activeElement as HTMLElement | null)?.blur();
@@ -516,6 +540,13 @@ function frame(now: number): void {
       if (f.state !== 'burning') continue;
       if (!near || Math.hypot(f.x - c.x, f.z - c.z) < Math.hypot(near.x - c.x, near.z - c.z)) near = f;
     }
+    // Steam hisses from the nearest open valve; the arc buzzes while it lasts.
+    if (game.transformers.some((t) => t.arc)) sound.play('zap', 11, { ifFree: true });
+    const steam = game.island.valves.find((v, i) => game.valves[i].state === 'steam' && Math.hypot(v.x - c.x, v.z - c.z) < 600);
+    if (steam) sound.play('steam', 12, { ifFree: true, volume: 0.7, pan: { x: steam.x, y: 40, z: steam.z } });
+    else sound.stop(12);
+    // A rod on the cable strains (HEAVEP_1 while #GRABBED).
+    if (game.winch.item?.kind === 'rod') sound.play('heave', 4, { ifFree: true, volume: 0.8 });
     if (near && Math.hypot(near.x - c.x, near.z - c.z) < 700) {
       sound.play('flames', 7, { ifFree: true, volume: 0.8, pan: { x: near.x, y: near.y + 40, z: near.z } });
     }

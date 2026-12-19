@@ -168,6 +168,8 @@ export const LOAD = {
   tools: 0.12,
   survivor: 0.18,
   gull: 0.02,
+  /** A fuel rod stuck in its pod: heavy, it holds the copter back. */
+  rod: 0.6,
   /** Most the cable can yank the copter in one tick, px/tick. */
   maxPull: 0.35,
 } as const;
@@ -359,4 +361,66 @@ export const WRECK = {
 /** Lightning.ls: one chance in 200 per tick of a flash. */
 export const STORM = {
   flashChance: 1 / 200,
+} as const;
+
+/** Transformer.ls: arcs at the cable guy (or the copter) when he comes near. */
+export const TRANSFORMER = {
+  /** Horizontal reach and how far above the transformer the arc jumps, px. */
+  reach: 120,
+  above: 168,
+  /** gDamagePercent per tick while arcing. */
+  damage: 0.5,
+  /** Remake: box and height of the transformer. */
+  halfWidth: 34,
+  halfDepth: 22,
+  height: 44,
+} as const;
+
+/** SteamValve.ls: a jet of steam that scalds the cable guy; the hose shuts it for a while. */
+export const STEAM_VALVE = {
+  /** Valve angle springs back towards 60 degrees while it falls by 1 a tick (it settles near 50). */
+  rest: 60,
+  spring: 0.1,
+  fall: 1,
+  damping: 0.99,
+  /** Kick of one splash within 50 px. */
+  splashKick: 8,
+  splashRadius: 50,
+  /** Ticks it stays shut. */
+  shutTicks: 70,
+  /** Scalds the cable guy within 40 px: 2% per tick. */
+  scaldRadius: 40,
+  damage: 2,
+  /** Steam column height: valveAngle + 70 + random(80). */
+  steamBase: 70,
+  steamRandom: 80,
+  /** Remake: pipe box and height. */
+  halfWidth: 26,
+  halfDepth: 12,
+  height: 30,
+} as const;
+
+/** FuelRod.ls and FuelRodPods.ls. */
+export const FUEL_ROD = {
+  /** Length of a rod, px. */
+  length: 84,
+  /** How far it sticks out of its pod at the start. */
+  showing: 27,
+  /** Grab radius at its top (the original needs the cable guy within 6 px). */
+  grabRadius: 10,
+  grabHeight: 14,
+  /** Pulled up by 65 px it is out (#UP). */
+  pullOut: 65,
+  /** The rod rises by 1.3 times how far the cable is stretched, at most this much a tick (remake). */
+  rise: 1.3,
+  maxRise: 2,
+  /** Glow (blend): back to 100 by 1 a tick; one splash within 80 px takes 6 off. */
+  glowMax: 100,
+  splashRadius: 80,
+  splashCool: 6,
+  points: 500,
+  /** Remake: pods box and height, and the spacing of the three rods. */
+  podHalfWidth: 52,
+  podHalfDepth: 22,
+  podHeight: 20,
 } as const;

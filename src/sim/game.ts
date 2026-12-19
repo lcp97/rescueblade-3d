@@ -1,8 +1,8 @@
-import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, FIRE, GULL, MISSION, NOZZLE, REMAKE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, WIND, WINCH, WRECK } from './constants';
+import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, FIRE, FUEL_ROD, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
-import { applyPickup, createWinch, GullState, PickupState, stepWinch, SurvivorState, WinchEvent, WinchState } from './winch';
+import { applyPickup, createWinch, GullState, hookPoint, PickupState, stepWinch, SurvivorState, WinchEvent, WinchState } from './winch';
 
 /** 'mission' plays the level; 'free' is free flight: no goals, no fuel use, no time bonus. */
 export type GameMode = 'mission' | 'free';
@@ -19,7 +19,7 @@ export interface MissionStats {
   treasures: number;
 }
 
-export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire';
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod';
 
 /** Flames.ls: #FLAME, then #DOWSED while the embers shrink, then #NULL. */
 export interface FireState {
@@ -31,6 +31,8 @@ export interface FireState {
   vel: number;
   hits: number;
   state: 'burning' | 'dying' | 'out';
+  /** Level 6: no palm tree under the flames. */
+  bare?: boolean;
 }
 
 /** ShipWreck.ls: rocking hull and the spray of waves crashing over it (the "crumpus"). */
@@ -55,6 +57,37 @@ export interface DropState {
   vz: number;
   /** Ticks since it left the nozzle (the sprite grows as it falls). */
   age: number;
+}
+
+/** FuelRod.ls: #NULL in its pod, #GRABBED on the cable, #UP pulled out and glowing, #COOLED. */
+export interface RodState {
+  x: number;
+  z: number;
+  /** Foot of the rod, and where it started. */
+  y: number;
+  startY: number;
+  state: 'in' | 'cable' | 'out' | 'cooled';
+  /** glow.blend, 0 to 100. */
+  glow: number;
+  glowPtr: number;
+}
+
+/** SteamValve.ls: #STEAM, or #CLOSED for 70 ticks after the hose shut it. */
+export interface ValveState {
+  state: 'steam' | 'shut';
+  /** Valve wheel angle (degrees); steam height follows it. */
+  angle: number;
+  vel: number;
+  shutTicks: number;
+  /** The cable guy is in the steam this tick. */
+  scalding: boolean;
+}
+
+/** Transformer.ls: who the arc jumps to this tick, if anyone. */
+export interface TransformerState {
+  arc: 'man' | 'copter' | null;
+  /** Where along the transformer the arc starts (boltOffset: 96 - 48 * random(3)). */
+  from: number;
 }
 
 /** WaterNozzle.ls */
@@ -126,6 +159,13 @@ export type GameEvent =
   | { type: 'fireOut'; index: number; x: number; y: number; z: number }
   | { type: 'crumpus'; x: number; z: number }
   | { type: 'lightning'; x: number; z: number }
+  | { type: 'arc'; on: boolean; x: number; z: number }
+  | { type: 'ouch' }
+  | { type: 'rodHooked'; index: number }
+  | { type: 'rodOut'; index: number }
+  | { type: 'rodCooled'; index: number; x: number; y: number; z: number }
+  | { type: 'valveShut'; index: number; x: number; z: number }
+  | { type: 'steamOn'; index: number; x: number; z: number }
   | WinchEvent;
 
 /**
@@ -144,6 +184,10 @@ export class Game {
   fires: FireState[];
   hose: HoseState;
   wreck: WreckState | null;
+  rods: RodState[];
+  valves: ValveState[];
+  transformers: TransformerState[];
+  private plantSeed = 4321;
   /** Tick of the last lightning flash (Lightning.ls), or -1. */
   lightningTick = -1;
   lightningAt = { x: 0, z: 0 };
@@ -208,6 +252,9 @@ export class Game {
       drops: Array.from({ length: NOZZLE.pool }, () => ({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0 })),
       splashes: [],
     };
+    this.rods = this.island.rods.map((r) => ({ ...r, startY: r.y, state: 'in', glow: 50, glowPtr: 1 }));
+    this.valves = this.island.valves.map(() => ({ state: 'steam', angle: STEAM_VALVE.rest, vel: 0, shutTicks: 0, scalding: false }));
+    this.transformers = this.island.transformers.map(() => ({ arc: null, from: 0 }));
     this.wreck = this.island.wreck ? { bob: 0, spray: 1, sprayAlong: -100, bobPtr: 37, sprayPtr: 1 } : null;
     this.stepWind();
     this.timeBonus = level.timeBonus;
@@ -216,7 +263,7 @@ export class Game {
     this.padsToVisit =
       level.goal === 'pickups'
         ? [this.island.baseTile]
-        : level.goal === 'rescue' || level.goal === 'fires'
+        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant'
           ? []
           : this.island.helipads.map((p) => p.tile);
     if (mode === 'mission') this.copter.damage = level.startDamage;
@@ -266,6 +313,7 @@ export class Game {
     this.stepHose(input, events);
     this.stepWinch(input, events);
     this.stepFires(events);
+    this.stepPlant(events);
     this.runToCopter(events);
     this.landSurvivors(events);
     if (this.mission === 'running') {
@@ -506,6 +554,140 @@ export class Game {
     });
   }
 
+  /** Small deterministic generator for the plant (Lingo random), so replays match. */
+  private plantRandom(n: number): number {
+    this.plantSeed = (Math.imul(this.plantSeed, 1103515245) + 12345) >>> 0;
+    return 1 + ((this.plantSeed >>> 8) % n);
+  }
+
+  /** Level 6: transformers, steam valves and fuel rods. */
+  private stepPlant(events: GameEvent[]): void {
+    if (!this.level.plant) return;
+    const c = this.copter;
+    const w = this.winch;
+    const alive = this.mission !== 'briefing' && c.damage < 100;
+    let hurt = false;
+
+    // Transformer.ls: the cable guy within 120 px and less than 168 px above draws an arc,
+    // to him or to the copter at random, 0.5% damage a tick.
+    this.island.transformers.forEach((t, i) => {
+      const st = this.transformers[i];
+      const was = st.arc !== null;
+      const near = alive && Math.hypot(w.x - t.x, w.z - t.z) < TRANSFORMER.reach && w.y - t.top < TRANSFORMER.above;
+      if (near) {
+        st.arc = this.plantRandom(2) === 1 ? 'man' : 'copter';
+        st.from = 96 - this.plantRandom(3) * 48;
+        c.damage = Math.min(100, c.damage + TRANSFORMER.damage);
+        hurt = true;
+      } else {
+        st.arc = null;
+      }
+      if (near !== was) events.push({ type: 'arc', on: near, x: t.x, z: t.z });
+    });
+
+    // SteamValve.ls: the wheel springs open, a splash within 50 px knocks it shut for 70 ticks.
+    const V = STEAM_VALVE;
+    this.island.valves.forEach((v, i) => {
+      const st = this.valves[i];
+      st.scalding = false;
+      if (st.state === 'steam') {
+        st.vel -= V.fall;
+        if (st.angle < V.rest) st.vel += (V.rest - st.angle) * V.spring;
+        st.angle += st.vel;
+        st.vel *= V.damping;
+        if (this.hose.splashes.some((p) => Math.hypot(p.x - v.x, p.z - v.z) < V.splashRadius)) st.vel -= V.splashKick;
+        if (st.angle <= 0) {
+          st.state = 'shut';
+          st.angle = 0;
+          st.shutTicks = 0;
+          events.push({ type: 'valveShut', index: i, x: v.x, z: v.z });
+        } else if (alive && Math.hypot(w.x - v.x, w.z - v.z) < V.scaldRadius && w.y < v.top + this.steamHeight(i)) {
+          st.scalding = true;
+          c.damage = Math.min(100, c.damage + V.damage);
+          hurt = true;
+        }
+      } else if (++st.shutTicks >= V.shutTicks) {
+        st.state = 'steam';
+        st.angle = 1;
+        st.vel = 0;
+        events.push({ type: 'steamOn', index: i, x: v.x, z: v.z });
+      }
+    });
+    if (hurt) events.push({ type: 'ouch' });
+
+    // FuelRod.ls
+    const R = FUEL_ROD;
+    this.rods.forEach((r, i) => {
+      const top = r.y + R.length;
+      r.glowPtr = (r.glowPtr % 30) + 1;
+      const pulse = 50 + 50 * Math.cos((r.glowPtr * 12 * Math.PI) / 180);
+      if (r.state === 'in') {
+        r.glow = pulse;
+        if (!w.item && w.length >= WINCH.grabMinLength && Math.hypot(w.x - r.x, w.z - r.z) <= R.grabRadius && Math.abs(w.y - WINCH.feet - top) < R.grabHeight) {
+          r.state = 'cable';
+          w.item = { kind: 'rod', index: i };
+          events.push({ type: 'rodHooked', index: i });
+        }
+      } else if (r.state === 'cable') {
+        r.glow = pulse;
+        // The stretched cable lifts the rod and holds the copter back.
+        const [hx, hy, hz] = hookPoint(c);
+        const dx = r.x - hx;
+        const dy = top - hy;
+        const dz = r.z - hz;
+        const d = Math.hypot(dx, dy, dz);
+        const over = d - w.length;
+        if (over > 0 && d > 1e-6) {
+          r.y += Math.min(over * R.rise, R.maxRise) * Math.max(0, -dy / d);
+          const pull = Math.min(over * LOAD.rod, LOAD.maxPull);
+          if (c.contact === 'none') {
+            c.vx += (dx / d) * pull;
+            c.vy += (dy / d) * pull;
+            c.vz += (dz / d) * pull;
+          }
+        }
+        // The cable guy hangs on to the top of the rod.
+        w.x = r.x;
+        w.z = r.z;
+        w.y = r.y + R.length + WINCH.feet;
+        w.vx = w.vy = w.vz = 0;
+        if (r.y - r.startY >= R.pullOut) {
+          r.state = 'out';
+          r.glow = R.glowMax;
+          w.item = null;
+          events.push({ type: 'rodOut', index: i });
+        }
+      } else if (r.state === 'out') {
+        if (r.glow < R.glowMax) r.glow++;
+        if (this.hose.splashes.some((p) => Math.hypot(p.x - r.x, p.z - r.z) < R.splashRadius)) {
+          if (r.glow >= R.splashCool) {
+            r.glow -= R.splashCool;
+          } else {
+            r.state = 'cooled';
+            r.glow = 0;
+            events.push({ type: 'rodCooled', index: i, x: r.x, y: top, z: r.z });
+            if (this.mission === 'running') this.addPoints(R.points, r.x, top + 20, r.z, events);
+          }
+        }
+      }
+    });
+  }
+
+  /** SteamValve.ls STEAM.height without the random flicker: valveAngle + 70 + 40. */
+  steamHeight(i: number): number {
+    const st = this.valves[i];
+    return st.state === 'steam' ? st.angle + STEAM_VALVE.steamBase + STEAM_VALVE.steamRandom / 2 : 0;
+  }
+
+  /** Fires out plus fuel rods cooled (Mission.ls level 6: gRescueCount). */
+  get hazardsDone(): number {
+    return this.fires.filter((f) => f.state !== 'burning').length + this.rods.filter((r) => r.state === 'cooled').length;
+  }
+
+  get hazardTarget(): number {
+    return this.level.hazardTarget ?? this.fires.length + this.rods.length;
+  }
+
   /** YellowCopter.ls: laps the island; once hit it spins down into the sea and sinks. */
   private stepTraffic(): void {
     this.traffic.forEach((t, i) => {
@@ -583,7 +765,7 @@ export class Game {
     const landed = (c.contact === 'ground' || c.contact === 'pad') && Math.abs(c.vy) < 1;
     let free = this.cabinFree;
     const near = this.survivors
-      .filter((s) => s.state === 'waiting' && !s.raft && s.carrier === undefined && !s.wreckSeat && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
+      .filter((s) => s.state === 'waiting' && !s.raft && s.carrier === undefined && !s.wreckSeat && !s.roof && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
       .sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
     for (const s of this.survivors) if (!near.includes(s)) s.running = false;
     for (const s of near) {
@@ -848,6 +1030,7 @@ export class Game {
     if (this.level.goal === 'pickups') return this.pickups.every((p) => p.state === 'delivered');
     if (this.level.goal === 'rescue') return this.rescued >= this.rescueTarget;
     if (this.level.goal === 'fires') return this.fires.every((f) => f.state !== 'burning');
+    if (this.level.goal === 'plant') return this.rescued >= this.rescueTarget && this.hazardsDone >= this.hazardTarget;
     return this.allBuoysRung;
   }
 
@@ -868,7 +1051,14 @@ export class Game {
     if (this.level.goal === 'fires') {
       for (const f of this.fires) if (f.state === 'burning') options.push({ x: f.x, z: f.z, kind: 'fire' });
     }
-    if (this.level.goal === 'rescue') {
+    if (this.level.goal === 'plant' && this.hazardsDone < this.hazardTarget) {
+      // Rods first (pull out, then cool), then the fires.
+      for (const r of this.rods) {
+        if (r.state === 'out' || (r.state === 'in' && !this.winch.item)) options.push({ x: r.x, z: r.z, kind: 'rod' });
+      }
+      if (options.length === 0) for (const f of this.fires) if (f.state === 'burning') options.push({ x: f.x, z: f.z, kind: 'fire' });
+    }
+    if (this.level.goal === 'rescue' || this.level.goal === 'plant') {
       const aboard = this.survivors.filter((s) => s.state === 'aboard').length;
       const enough = this.rescued + aboard >= this.rescueTarget;
       if (!this.winch.item && this.cabinFree > 0 && !enough) {

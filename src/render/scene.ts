@@ -7,6 +7,7 @@ import { TICK_RATE, WINCH } from '../sim/constants';
 import { repaintCopter } from './copter';
 import { FireLayer } from './fire';
 import { StormLayer } from './storm';
+import { PlantLayer } from './plant';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 
@@ -140,6 +141,7 @@ export class SceneView {
   private wreck: Wreck;
   private fire: FireLayer;
   private storm: StormLayer;
+  private plant: PlantLayer;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
@@ -190,6 +192,7 @@ export class SceneView {
     this.cable.visible = false;
     this.scene.add(this.cable);
     this.fire = new FireLayer(this.scene);
+    this.plant = new PlantLayer(this.scene);
     this.buildPickups();
 
     // Rotor wash: spray off the water and sand kicked up under the copter.
@@ -248,6 +251,7 @@ export class SceneView {
     for (const sv of this.survivors) drop(sv.root);
     for (const r of this.rafts) drop(r);
     this.fire.build(this.game.fires, this.quality === 'high');
+    this.plant.build(this.game);
     for (const t of this.traffic) {
       drop(t.model.root);
       drop(t.ladder);
@@ -333,15 +337,15 @@ export class SceneView {
 
     const world = buildWorld(game.island);
     this.scene.add(world.group);
-    if (game.level.storm) {
-      // Storm clouds: grey, heavy and lower.
+    if (game.level.storm || game.level.night) {
+      // Storm clouds (grey, heavy and lower), or clouds at night.
       world.sea.setStorm(true);
       world.clouds.traverse((n) => {
         const mesh = n as THREE.Mesh;
         if (!mesh.isMesh) return;
         // The cloud material is shared with calm levels: tint a copy.
         const m = (mesh.material as THREE.MeshToonMaterial).clone();
-        m.color.multiplyScalar(0.45);
+        m.color.multiplyScalar(game.level.night ? 0.32 : 0.45);
         mesh.material = m;
       });
       world.clouds.position.y = -60;
@@ -576,6 +580,7 @@ export class SceneView {
     this.renderSurvivors(dt);
     this.renderTraffic(dt);
     this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, this.time, dt, g.wind);
+    this.plant.update(g, this.man, new THREE.Vector3(x, y, z), this.time, dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * (g.level.storm ? 0.2 : 0.02)) * 200;
