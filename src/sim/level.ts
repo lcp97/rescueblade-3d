@@ -390,9 +390,10 @@ export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have
  * a score, 7 to 9 once 4 to 6 do. Levels not built yet are skipped, so the
- * groups open with what there is.
+ * groups open with what there is. `all` (the options toggle) opens every level.
  */
-export function levelUnlocked(number: number, scored: (id: string) => boolean): boolean {
+export function levelUnlocked(number: number, scored: (id: string) => boolean, all = false): boolean {
+  if (all) return true;
   const group = Math.floor((number - 1) / 3);
   return LEVELS.every((l) => Math.floor((l.number - 1) / 3) >= group || scored(l.id));
 }

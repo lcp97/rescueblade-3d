@@ -9,7 +9,7 @@ import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
 import { LevelRecord, levelRecord, loadRecords, NewRecords, saveCompleted } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
-import { setHelpBindings } from './ui/hud';
+import { setHelpBindings, setUnlockAll } from './ui/hud';
 import { registerServiceWorker } from './pwa';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -76,6 +76,7 @@ function applySettings(): void {
   game.windScale = settings.wind;
   view.setQuality(quality());
   setHelpBindings(settings.bindings);
+  setUnlockAll(settings.unlockAll);
   resize();
 }
 

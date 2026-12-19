@@ -948,6 +948,7 @@ describe('level 4: oil rig', () => {
     expect(levelUnlocked(4, () => false)).toBe(false);
     expect(levelUnlocked(4, (id) => id === 'rb1')).toBe(false);
     expect(levelUnlocked(4, (id) => id === 'rb1' || id === 'rb2' || id === 'rb3')).toBe(true);
+    expect(levelUnlocked(4, () => false, true)).toBe(true);
   });
 });
 
