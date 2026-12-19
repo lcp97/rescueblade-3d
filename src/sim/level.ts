@@ -21,6 +21,8 @@ export enum Scenery {
   CoolingTower = 8,
   Reactor = 9,
   RodLab = 10,
+  /** Level 7 research hut in the snow (member 188, SNOWCA_1). */
+  SnowCabin = 11,
 }
 
 export interface LevelMap {
@@ -43,7 +45,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow';
 
 /** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
 export interface RaftDef {
@@ -59,6 +61,8 @@ export interface TrafficDef {
   stageY: number;
   /** A survivor sprite that targets this one: someone hangs from it, waiting to be winched off. */
   rider: boolean;
+  /** Level 7 flies weather balloons (WEATHE_1) on the YellowCopter.ls route. */
+  kind?: 'copter' | 'balloon';
 }
 
 export interface LevelDef {
@@ -106,7 +110,7 @@ export interface LevelDef {
   /** ShipWreck.ls, with the survivors on it (Survivor sprites targeting the wreck: offsets from its centre). */
   wreck?: { stageX: number; people: [number, number][] };
   /** Look of the island: grass and palms, or a power plant on scrub and concrete. */
-  theme?: 'tropical' | 'industrial';
+  theme?: 'tropical' | 'industrial' | 'snow';
   /** Night sky with a red moon (the REDMOON backdrop of level 6). */
   night?: boolean;
   /** Remake: how tall the hill in the middle of the island is (1 = as on levels 1-5). */
@@ -117,13 +121,15 @@ export interface LevelDef {
    * stage x, and the x offsets of the three FuelRod sprites from their pods.
    */
   plant?: {
-    fires: [number, number][];
-    workers: [number, number][];
-    transformers: number[];
-    valves: number[];
-    rodPods: number;
-    rods: number[];
+    fires?: [number, number][];
+    workers?: [number, number][];
+    transformers?: number[];
+    valves?: number[];
+    rodPods?: number;
+    rods?: number[];
   };
+  /** Level 7: SnowSurvivor sprites (stage x), the SnowBall and the CommTower sprites. */
+  snow?: { researchers: number[]; snowball: number; towers: number[] };
   /** 'plant' goal (Mission.ls level 6): fires out plus fuel rods cooled needed (gRescueCount). */
   hazardTarget?: number;
 }
@@ -337,7 +343,8 @@ export const LEVEL6_MAP_TEXT = `1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
  */
 function withBase(map: LevelMap): LevelMap {
   const base = baseTileIndex(map);
-  const types = [...map.types];
+  // Level 7 snow tiles (type 6) are ground.
+  const types = map.types.map((t) => (t === 6 ? TileType.Ground : t));
   const scenery = [...map.scenery];
   types[base - 1] = 5;
   types[base] = TileType.Helipad;
@@ -385,7 +392,50 @@ export const LEVEL6: LevelDef = {
   },
 };
 
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6];
+/** Level 7 map, identical to extracted/rescueblade/assets/texts/6_007__Level7.txt. */
+export const LEVEL7_MAP_TEXT = `6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6
+-10,-5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,20,40,50,60,50,30,25,10,5,0,-10,-30,-35,-30,-20
+0,0,0,0,0,0,0,0,0,0,0,11,5,11,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0`;
+
+export const LEVEL7: LevelDef = {
+  id: 'rb7',
+  number: 7,
+  name: 'Snow fields',
+  goal: 'snow',
+  startDamage: 0,
+  completeText: 'Nice SnowBall!',
+  briefingHint:
+    'Three researchers are buried in the snow: hover low over a mound so the rotor blows the snow away, then hook ' +
+    'him and climb to pull him free. Four fires burn, two at the foot of the leaning radio masts: <b>blow the snowball</b> ' +
+    'with the rotor wash to roll it over the flames. Then hook the top of each mast and pull it upright. ' +
+    'Researchers, masts and fires: all <b>nine</b> are needed. Keep clear of the weather balloons.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 420 * 30, damage: 10 }, silver: { ticks: 720 * 30, damage: 35 } },
+  map: withBase(parseMap(LEVEL7_MAP_TEXT)),
+  missionText: 'Save the researchers and\nfind a way to put out the fires!',
+  timeBonus: 7000,
+  buoyStageX: [],
+  copterStageX: 256,
+  hazardTarget: 9,
+  peopleName: 'Researchers',
+  theme: 'snow',
+  hills: 0.8,
+  // score.json frame 32.
+  traffic: [
+    { stageX: 0, stageY: 133, rider: false, kind: 'balloon' },
+    { stageX: -1000, stageY: 180, rider: false, kind: 'balloon' },
+    { stageX: -3000, stageY: 200, rider: false, kind: 'balloon' },
+  ],
+  plant: {
+    fires: [[-161, 294], [-399, 302], [48, 302], [-900, 302]],
+    transformers: [1351],
+  },
+  snow: { researchers: [400, -1200, -600], snowball: 999, towers: [48, -900] },
+};
+
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7];
 
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have

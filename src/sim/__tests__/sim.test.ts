@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { COPTER, FIRE, FUEL_ROD } from '../constants';
+import { COMM_TOWER, COPTER, FIRE, FUEL_ROD, SNOW_SURVIVOR, SNOWBALL } from '../constants';
 
 const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -1284,5 +1284,137 @@ describe('level 6: fuel rods', () => {
     g.rods[1].state = 'cooled';
     run(g, 2, NO_CONTROLS);
     expect(g.mission).toBe('complete');
+  });
+});
+
+describe('level 7: snow fields', () => {
+  test('the snow fields of score frame 32: three buried researchers, four fires, two leaning masts, a snowball', () => {
+    const g = new Game(LEVEL7);
+    expect(g.survivors.length).toBe(3);
+    expect(g.survivors.every((s) => s.lump === SNOW_SURVIVOR.lumpStart)).toBe(true);
+    expect(g.fires.length).toBe(4);
+    expect(g.towers.length).toBe(2);
+    expect(g.towers.every((t) => t.state === 'leaning' && t.tilt === COMM_TOWER.startTilt)).toBe(true);
+    expect(g.snowball).not.toBeNull();
+    expect(g.hazardTarget).toBe(9);
+    expect(g.island.helipads.some((p) => p.isBase)).toBe(true);
+    expect(g.island.obstacles.filter((o) => o.kind === 'cabin').length).toBeGreaterThanOrEqual(2);
+  });
+
+  test('the cable guy near a buried researcher blows the snow away, 0.25 a tick (SnowSurvivor.ls)', () => {
+    const g = new Game(LEVEL7);
+    g.start();
+    const s = g.survivors[0];
+    const ticks = (SNOW_SURVIVOR.lumpStart - SNOW_SURVIVOR.lumpMin) / SNOW_SURVIVOR.blowRate + 5;
+    const ev = run(g, ticks, (gg) => {
+      gg.copter.x = s.x + 20;
+      gg.copter.z = s.z;
+      // Cable in: the guy rides in the door, well within 100 px of the lump.
+      gg.copter.y = s.y + 80;
+      gg.copter.vx = gg.copter.vy = gg.copter.vz = 0;
+      return NO_CONTROLS;
+    });
+    expect(s.lump).toBe(SNOW_SURVIVOR.lumpMin);
+    expect(ev.filter((e) => e.type === 'dugOut').length).toBe(1);
+  });
+
+  test('a dug-out researcher is frozen in: the cable must pull up for 40 ticks', () => {
+    const g = new Game(LEVEL7);
+    g.start();
+    const s = g.survivors[0];
+    s.lump = SNOW_SURVIVOR.lumpMin;
+    g.winch.item = { kind: 'stuck', index: 0 };
+    const ev = run(g, 60, (gg) => {
+      gg.copter.x = s.x;
+      gg.copter.z = s.z;
+      gg.copter.y = s.y + 150;
+      gg.copter.vx = gg.copter.vy = gg.copter.vz = 0;
+      gg.winch.length = 40;
+      return NO_CONTROLS;
+    });
+    expect(ev.some((e) => e.type === 'freed')).toBe(true);
+    expect(g.winch.item?.kind).toBe('survivor');
+    expect(s.pull).toBeGreaterThan(SNOW_SURVIVOR.pullTicks);
+  });
+
+  test('pulling a hooked mast from the far side, above the tip, stands it up (CommTower.ls)', () => {
+    const g = new Game(LEVEL7);
+    g.start();
+    const spot = g.island.towers[0];
+    const st = g.towers[0];
+    st.state = 'cable';
+    g.winch.item = { kind: 'tower', index: 0 };
+    const score = g.score;
+    const ev = run(g, 200, (gg) => {
+      const tip = gg.towerTip(0);
+      gg.copter.x = tip.x - Math.cos(spot.lean) * 60;
+      gg.copter.z = tip.z - Math.sin(spot.lean) * 60;
+      gg.copter.y = tip.y + 100;
+      gg.copter.vx = gg.copter.vy = gg.copter.vz = 0;
+      gg.winch.length = 30;
+      return NO_CONTROLS;
+    });
+    expect(ev.some((e) => e.type === 'towerUp')).toBe(true);
+    expect(st.state).toBe('up');
+    expect(g.winch.item).toBeNull();
+    expect(g.score - score).toBeGreaterThanOrEqual(COMM_TOWER.points);
+  });
+
+  test('the rotor wash rolls the snowball and it grows; on a fire it smothers it and melts (SnowBall.ls)', () => {
+    const g = new Game(LEVEL7);
+    g.start();
+    const b = g.snowball!;
+    const x0 = b.x;
+    const z0 = b.z;
+    run(g, 60, (gg) => {
+      const bb = gg.snowball!;
+      gg.copter.x = bb.x - SNOWBALL.reach / 2;
+      gg.copter.z = bb.z;
+      gg.copter.y = bb.y + 40;
+      gg.copter.vx = gg.copter.vy = gg.copter.vz = 0;
+      return NO_CONTROLS;
+    });
+    expect(Math.hypot(g.snowball!.x - x0, g.snowball!.z - z0)).toBeGreaterThan(20);
+    expect(g.snowball!.radius).toBeGreaterThan(SNOWBALL.startRadius);
+
+    // Parked on a fire, it puts it out and shrinks.
+    const f = g.fires[0];
+    const ball = g.snowball!;
+    ball.x = f.x;
+    ball.z = f.z;
+    ball.vx = ball.vz = 0;
+    const r0 = ball.radius;
+    const ev = run(g, 200, (gg) => {
+      gg.copter.x = f.x + 900;
+      gg.copter.z = f.z;
+      gg.copter.y = 400;
+      gg.copter.vx = gg.copter.vy = gg.copter.vz = 0;
+      return NO_CONTROLS;
+    });
+    expect(ev.some((e) => e.type === 'snowHiss')).toBe(true);
+    expect(f.state).not.toBe('burning');
+    expect(g.snowball!.radius).toBeLessThan(r0);
+  });
+
+  test('the mission ends at nine: three researchers, two masts and four fires (Mission.ls)', () => {
+    const g = new Game(LEVEL7);
+    g.start();
+    for (const s of g.survivors) s.state = 'aboard';
+    g.towers[0].state = 'up';
+    g.towers[0].tilt = 0;
+    for (const f of g.fires) f.state = 'out';
+    expect(g.snowDone).toBe(8);
+    run(g, 5, NO_CONTROLS);
+    expect(g.mission).toBe('running');
+    g.towers[1].state = 'up';
+    g.towers[1].tilt = 0;
+    expect(g.snowDone).toBe(9);
+    run(g, 5, NO_CONTROLS);
+    expect(g.mission).toBe('complete');
+  });
+
+  test('level 7 is in the level list', () => {
+    expect(LEVELS.map((l) => l.id)).toContain('rb7');
+    expect(LEVEL7.number).toBe(7);
   });
 });

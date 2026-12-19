@@ -424,3 +424,46 @@ export const FUEL_ROD = {
   podHalfDepth: 22,
   podHeight: 20,
 } as const;
+
+/** SnowSurvivor.ls: the rotor blows away the snow lump before he can be hooked, then he has to be pulled free. */
+export const SNOW_SURVIVOR = {
+  /** The cable guy within 70 px across and 100 px up or down blows the snow off. */
+  blowReach: 70,
+  blowHeight: 100,
+  /** Lump height (SNOWLU_1, 32 px) melts by 0.25 a tick down to 6. */
+  lumpStart: 32,
+  lumpMin: 6,
+  blowRate: 0.25,
+  /** Ticks of a taut cable pulling up before he comes free (pullCount > 40). */
+  pullTicks: 40,
+} as const;
+
+/** SnowBall.ls: the rotor wash rolls it and makes it grow; every 4 ticks it smothers fires like a splash. */
+export const SNOWBALL = {
+  /** Pushed when the copter is within 64 px across (hardest at 32) and at most 100 px above it. */
+  reach: 64,
+  above: 100,
+  push: 0.3,
+  grow: 0.14,
+  minRadius: 10,
+  maxRadius: 32,
+  friction: 0.95,
+  /** A fire it rolls over shrinks it and slows it. */
+  melt: 0.2,
+  slow: 0.9,
+  ploshEvery: 4,
+  /** Remake: it starts a little bigger so it can be seen from afar. */
+  startRadius: 16,
+} as const;
+
+/** CommTower.ls: a radio mast leaning 50 degrees; hook its tip and pull it upright. */
+export const COMM_TOWER = {
+  height: 128,
+  /** The tip the cable guy grabs is 100 px up the mast. */
+  grabAlong: 100,
+  grabRadius: 12,
+  startTilt: 50,
+  /** Degrees it straightens per tick while the cable pulls the right way. */
+  pullStep: 0.5,
+  points: 500,
+} as const;

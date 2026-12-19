@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { Game } from '../sim/game';
-import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWinchMan, CopterModel } from './models';
+import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan, CopterModel } from './models';
 import { TileType } from '../sim/level';
 import type { Person } from './people';
-import { TICK_RATE, WINCH } from '../sim/constants';
+import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
 import { repaintCopter } from './copter';
 import { FireLayer } from './fire';
 import { StormLayer } from './storm';
 import { PlantLayer } from './plant';
+import { SnowLayer } from './snow';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 
@@ -142,6 +143,7 @@ export class SceneView {
   private fire: FireLayer;
   private storm: StormLayer;
   private plant: PlantLayer;
+  private snow: SnowLayer;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
@@ -193,6 +195,7 @@ export class SceneView {
     this.scene.add(this.cable);
     this.fire = new FireLayer(this.scene);
     this.plant = new PlantLayer(this.scene);
+    this.snow = new SnowLayer(this.scene);
     this.buildPickups();
 
     // Rotor wash: spray off the water and sand kicked up under the copter.
@@ -252,6 +255,7 @@ export class SceneView {
     for (const r of this.rafts) drop(r);
     this.fire.build(this.game.fires, this.quality === 'high');
     this.plant.build(this.game);
+    this.snow.build(this.game);
     for (const t of this.traffic) {
       drop(t.model.root);
       drop(t.ladder);
@@ -262,10 +266,16 @@ export class SceneView {
       this.scene.add(raft);
       return raft;
     });
-    this.traffic = this.game.island.traffic.map((tr) => {
+    this.traffic = this.game.island.traffic.map((tr, i) => {
       const model = buildCopter();
       repaintCopter(model, 0xf2c21b, 0xc9971a);
       model.hoistTip.set(0, 0, 0);
+      if (this.game.level.traffic?.[i]?.kind === 'balloon') {
+        // Level 7 weather balloons fly the same route.
+        model.body.visible = false;
+        model.rotor.visible = false;
+        model.root.add(buildWeatherBalloon());
+      }
       this.scene.add(model.root);
       const ladder = new THREE.Mesh(
         new THREE.CylinderGeometry(0.5, 0.5, 1, 5).translate(0, -0.5, 0),
@@ -581,6 +591,7 @@ export class SceneView {
     this.renderTraffic(dt);
     this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, this.time, dt, g.wind);
     this.plant.update(g, this.man, new THREE.Vector3(x, y, z), this.time, dt);
+    this.snow.update(g, new THREE.Vector3(x, y, z), dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * (g.level.storm ? 0.2 : 0.02)) * 200;
@@ -722,7 +733,9 @@ export class SceneView {
         v.knees[0].rotation.x = 0.4;
         v.knees[1].rotation.x = 0.4;
       } else if (s.state === 'waiting') {
-        v.root.position.set(s.x, s.y + bob, s.z);
+        // Level 7: buried in a snow lump, only the waving hands show until it is blown away.
+        const sunk = s.lump !== undefined ? Math.max(0, s.lump - SNOW_SURVIVOR.lumpMin) * 0.7 : 0;
+        v.root.position.set(s.x, s.y + bob - sunk, s.z);
         // Face the copter and wave both arms.
         const c = g.copter;
         v.root.rotation.set(0, Math.atan2(c.x - s.x, c.z - s.z), 0);
@@ -821,7 +834,8 @@ export class SceneView {
     if (engineOn && agl < 90) {
       const surf = g.island.surfaceAt(x, z);
       const water = surf.type === TileType.Sea || surf.type === TileType.Shallows;
-      const sand = !water && surf.pad < 0 && surf.height < 9;
+      const snowy = g.level.theme === 'snow';
+      const sand = !water && surf.pad < 0 && (surf.height < 9 || snowy);
       if (water || sand) {
         const n = Math.ceil((1 - agl / 90) * 5);
         for (let k = 0; k < n; k++) {
@@ -835,7 +849,7 @@ export class SceneView {
           p.age = 0;
           p.life = 0.5 + Math.random() * 0.4;
           const mat = p.mesh.material as THREE.MeshBasicMaterial;
-          mat.color.set(water ? 0xf2fbff : 0xe8d6a8);
+          mat.color.set(water || snowy ? 0xf2fbff : 0xe8d6a8);
           mat.opacity = water ? 0.85 : 0.6;
           p.mesh.scale.setScalar(water ? 1 : 1.6);
         }

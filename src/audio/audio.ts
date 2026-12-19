@@ -41,7 +41,8 @@ export type SoundName =
   | 'heave'
   | 'heave-out'
   | 'valve-shut'
-  | 'steam';
+  | 'steam'
+  | 'dug-out';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -97,6 +98,7 @@ const NAMES: SoundName[] = [
   'heave-out',
   'valve-shut',
   'steam',
+  'dug-out',
 ];
 
 export class Sound {
