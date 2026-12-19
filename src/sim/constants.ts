@@ -168,6 +168,8 @@ export const LOAD = {
   tools: 0.12,
   survivor: 0.18,
   gull: 0.02,
+  /** A fuel rod stuck in its pod: heavy, it holds the copter back. */
+  rod: 0.6,
   /** Most the cable can yank the copter in one tick, px/tick. */
   maxPull: 0.35,
 } as const;
@@ -283,4 +285,142 @@ export const TRAFFIC = {
   fallSpeed: 1,
   /** Remake: the survivor hangs this far under the skids, on a rope ladder. */
   riderBelow: 56,
+} as const;
+
+/** WaterNozzle.ls and WaterPlosh.ls: the hose under the copter (levels 3 and 6). */
+export const NOZZLE = {
+  /** Hold the winch key this long to start spraying (sprayWait >= 15); the cable winds up. */
+  holdTicks: 15,
+  /** Swing per tick towards the pushed direction, and decay back to straight down. */
+  swingStep: 6,
+  swingDecay: 0.95,
+  /** One drop of water every 3 ticks from a pool of 10 sprites. */
+  dropEvery: 3,
+  pool: 10,
+  /** Launch speed along the nozzle, px per tick, from 10 px under the copter. */
+  dropSpeed: 8,
+  dropBelow: 10,
+  /** Per tick: gravity, then drag on the horizontal and vertical speed. */
+  gravity: 0.8,
+  dragH: 0.98,
+  dragV: 0.95,
+} as const;
+
+/** Flames.ls: burning palm trees. */
+export const FIRE = {
+  /** Sprite height of a full flame. */
+  maxHeight: 183,
+  /** Spring back towards full height, and damping of that speed. */
+  spring: 0.018,
+  damping: 0.8,
+  /** A splash within this distance knocks the flame down (original: 100 px on the strip). */
+  hitRadius: 100,
+  hitKnock: 6.4,
+  /** Out below this height or after this many hits. */
+  outHeight: 40,
+  outHits: 50,
+  points: 500,
+  /** The copter within 80 px fans the flames and takes 1% damage per tick. */
+  heatRadius: 80,
+  heatDamage: 1,
+  heatFan: 2,
+  /** Remake: the heat reaches this far above the top of the flame. */
+  heatAbove: 60,
+  /** Dying embers shrink by this much per tick (#DOWSED). */
+  dieRate: 1,
+} as const;
+
+/** SeaSwell.ls: the sea tiles rise and fall (swellHeight 15 on level 5). */
+export const SWELL = {
+  /** Phase step along the strip: 40 degrees per 128 px tile ((i * 10 + counter) mod 90, 4 degrees a step). */
+  k: (40 * Math.PI) / 180 / 128,
+  /** Phase step per tick: 4 degrees. */
+  w: (4 * Math.PI) / 180,
+  /** Remake: the waves roll in from this direction (radians). */
+  dir: 0.6,
+} as const;
+
+/** ShipWreck.ls: a wreck rocking in the swell, waves crashing over it (the "crumpus"). */
+export const WRECK = {
+  /** Rocking: 15 px, 2 degrees a step, two steps a tick. */
+  bobAmplitude: 15,
+  bobStep: 4,
+  /** The crash of spray grows to 12 x 15 = 180 px, on a 2-degree cosine cycle. */
+  sprayMax: 180,
+  sprayStep: 2,
+  /** Reach of the spray along the wreck, and its push on the copter per tick. */
+  sprayRadius: 100,
+  sprayPush: 0.1,
+  sprayTilt: 0.5,
+  /** Remake: height of the deck above the waterline, and half the length and beam of the hull. */
+  deck: 26,
+  halfLength: 150,
+  halfBeam: 30,
+} as const;
+
+/** Lightning.ls: one chance in 200 per tick of a flash. */
+export const STORM = {
+  flashChance: 1 / 200,
+} as const;
+
+/** Transformer.ls: arcs at the cable guy (or the copter) when he comes near. */
+export const TRANSFORMER = {
+  /** Horizontal reach and how far above the transformer the arc jumps, px. */
+  reach: 120,
+  above: 168,
+  /** gDamagePercent per tick while arcing. */
+  damage: 0.5,
+  /** Remake: box and height of the transformer. */
+  halfWidth: 34,
+  halfDepth: 22,
+  height: 44,
+} as const;
+
+/** SteamValve.ls: a jet of steam that scalds the cable guy; the hose shuts it for a while. */
+export const STEAM_VALVE = {
+  /** Valve angle springs back towards 60 degrees while it falls by 1 a tick (it settles near 50). */
+  rest: 60,
+  spring: 0.1,
+  fall: 1,
+  damping: 0.99,
+  /** Kick of one splash within 50 px. */
+  splashKick: 8,
+  splashRadius: 50,
+  /** Ticks it stays shut. */
+  shutTicks: 70,
+  /** Scalds the cable guy within 40 px: 2% per tick. */
+  scaldRadius: 40,
+  damage: 2,
+  /** Steam column height: valveAngle + 70 + random(80). */
+  steamBase: 70,
+  steamRandom: 80,
+  /** Remake: pipe box and height. */
+  halfWidth: 26,
+  halfDepth: 12,
+  height: 30,
+} as const;
+
+/** FuelRod.ls and FuelRodPods.ls. */
+export const FUEL_ROD = {
+  /** Length of a rod, px. */
+  length: 84,
+  /** How far it sticks out of its pod at the start. */
+  showing: 27,
+  /** Grab radius at its top (the original needs the cable guy within 6 px). */
+  grabRadius: 10,
+  grabHeight: 14,
+  /** Pulled up by 65 px it is out (#UP). */
+  pullOut: 65,
+  /** The rod rises by 1.3 times how far the cable is stretched, at most this much a tick (remake). */
+  rise: 1.3,
+  maxRise: 2,
+  /** Glow (blend): back to 100 by 1 a tick; one splash within 80 px takes 6 off. */
+  glowMax: 100,
+  splashRadius: 80,
+  splashCool: 6,
+  points: 500,
+  /** Remake: pods box and height, and the spacing of the three rods. */
+  podHalfWidth: 52,
+  podHalfDepth: 22,
+  podHeight: 20,
 } as const;

@@ -1,4 +1,4 @@
-import { TILE_WIDTH, TRAFFIC } from './constants';
+import { FUEL_ROD, STEAM_VALVE, SWELL, TILE_WIDTH, TRAFFIC, TRANSFORMER, WRECK } from './constants';
 import { LevelDef, TileType, Scenery, baseTileIndex, stripPosition } from './level';
 
 /**
@@ -25,7 +25,7 @@ export interface Helipad {
 
 export interface Obstacle {
   /** 'rigPart': a taller block on the rig (derrick, quarters), solid but drawn with the rig. */
-  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart';
+  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck' | 'cooling' | 'reactor' | 'rodLab' | 'stack' | 'transformer' | 'valve' | 'rodPod';
   x: number;
   z: number;
   halfWidth: number;
@@ -83,6 +83,18 @@ export interface SurvivorSpot {
   raftIndex?: number;
   /** Index into Island.traffic of the aircraft he hangs from (YellowCopter.ls rider). */
   carrier?: number;
+  /** Where he clings to the ship wreck, in its frame: along, across, height above the waterline. */
+  wreckSeat?: [number, number, number];
+  /** Level 6: waiting on a roof, so he will not run to a landed copter. */
+  roof?: boolean;
+}
+
+/** A wrecked ship listing in the swell (ShipWreck.ls). */
+export interface WreckSpot {
+  x: number;
+  z: number;
+  /** Direction of its keel, radians. */
+  angle: number;
 }
 
 /** An inflatable life raft out at sea (LifeRaft.ls). */
@@ -107,6 +119,32 @@ export interface TrafficRoute {
   /** +1 anticlockwise, -1 clockwise. */
   dir: number;
   rider: boolean;
+}
+
+/** A burning palm tree (Flames.ls on scenery 7). */
+export interface FireSpot {
+  x: number;
+  z: number;
+  /** Ground height at the foot of the palm, or the roof it burns on. */
+  y: number;
+  /** Level 6: flames on a roof or bare ground, with no palm tree. */
+  bare?: boolean;
+}
+
+/** FuelRod.ls: a rod standing in its pod; y is its foot. */
+export interface RodSpot {
+  x: number;
+  z: number;
+  y: number;
+}
+
+/** Transformer.ls or SteamValve.ls: where it stands and the top of its box. */
+export interface HazardSpot {
+  x: number;
+  z: number;
+  base: number;
+  top: number;
+  angle: number;
 }
 
 /** A seagull's circle (SeaGull.ls flies along the strip; here they circle). */
@@ -227,6 +265,15 @@ export class Island {
   readonly survivors: SurvivorSpot[] = [];
   readonly gulls: GullFlight[] = [];
   readonly rafts: RaftSpot[] = [];
+  readonly fires: FireSpot[] = [];
+  readonly rods: RodSpot[] = [];
+  readonly transformers: HazardSpot[] = [];
+  readonly valves: HazardSpot[] = [];
+  wreck: WreckSpot | null = null;
+  /** Current tick, set by the game each step: the swell moves with it. */
+  tick = 0;
+  /** SeaSwell.ls swellHeight. */
+  readonly swell: number;
   readonly traffic: TrafficRoute[] = [];
   /** Wooden pier next to the base: start on the shore, direction out to sea. */
   pier: { x: number; z: number; angle: number; length: number } | null = null;
@@ -245,6 +292,7 @@ export class Island {
     this.reach = types.map(tileReach);
     this.landHeight = types.map((t, i) => tileLandHeight(t, heights[i]));
     this.baseTile = baseTileIndex(level.map);
+    this.swell = level.swell ?? 0;
 
     // Helipads, on the coast at the middle of their tile.
     types.forEach((type, i) => {
@@ -276,7 +324,7 @@ export class Island {
     }
 
     // Lighthouse on the highest stretch of coast (not in the original map).
-    {
+    if (level.theme !== 'industrial') {
       let best = -1;
       for (let i = 0; i < this.count; i++) {
         const near = this.helipads.some((p) => Math.abs(((p.tile - i + this.count + this.count / 2) % this.count) - this.count / 2) < 3);
@@ -320,6 +368,8 @@ export class Island {
     };
 
     this.placeOilRig();
+    this.placeWreck();
+    this.placePlant();
     this.placeScenery();
     this.placeRafts();
     this.placeTraffic();
@@ -394,7 +444,7 @@ export class Island {
     }
     const coast = this.sampleTiles(this.landHeight, t) * smoothstep(1, 0.86, u);
     const hill =
-      45 + 95 * Math.pow(1 - u, 1.6) + valueNoise(x, z, 160, 3) * 22 + valueNoise(x, z, 60, 5) * 8;
+      (45 + 95 * Math.pow(1 - u, 1.6) + valueNoise(x, z, 160, 3) * 22 + valueNoise(x, z, 60, 5) * 8) * (this.level.hills ?? 1);
     const w = smoothstep(0.8, 0.35, u);
     const bumps = valueNoise(x, z, 45, 11) * 3 * smoothstep(0.98, 0.85, u);
     return lerp(coast, hill, w) + bumps;
@@ -440,8 +490,9 @@ export class Island {
     if (roof > -Infinity) return { type: TileType.Ground, height: roof, pad: -1 };
     const h = this.terrainHeight(x, z);
     if (h > 0.5) return { type: TileType.Ground, height: h, pad: -1 };
-    if (h > -SHALLOW_DEPTH) return { type: TileType.Shallows, height: 0, pad: -1 };
-    return { type: TileType.Sea, height: 0, pad: -1 };
+    const sea = this.swellAt(x, z);
+    if (h > -SHALLOW_DEPTH) return { type: TileType.Shallows, height: sea, pad: -1 };
+    return { type: TileType.Sea, height: sea, pad: -1 };
   }
 
   /** Strip position t pushed out to sea: first water deeper than `depth`, plus `extra`. */
@@ -492,6 +543,37 @@ export class Island {
     part(30, 26, 29, 31, deck + 27);
   }
 
+  /** ShipWreck.ls: out at sea, its keel along the coast, survivors on its deck. */
+  private placeWreck(): void {
+    const def = this.level.wreck;
+    if (!def) return;
+    const t = stripPosition(this.level, def.stageX);
+    const [x, z] = this.outAtSea(t, 40, 140);
+    const angle = this.tangentAngle(t);
+    this.wreck = { x, z, angle };
+    this.obstacles.push({ kind: 'wreck', x, z, halfWidth: WRECK.halfLength, halfDepth: WRECK.halfBeam, angle, base: -40, top: WRECK.deck });
+    def.people.forEach(([ox, oy], k) => {
+      const seat: [number, number, number] = [ox * 1.2, ((k % 3) - 1) * 12, WRECK.deck + Math.max(0, -oy) * 0.8];
+      const [wx, wz] = this.wreckPoint(seat[0], seat[1]);
+      this.survivors.push({ x: wx, z: wz, y: seat[2], raft: false, wreckSeat: seat });
+    });
+  }
+
+  /** World (x, z) of a point in the wreck's frame. */
+  wreckPoint(along: number, across: number): [number, number] {
+    const w = this.wreck!;
+    const c = Math.cos(w.angle);
+    const s = Math.sin(w.angle);
+    return [w.x + along * c - across * s, w.z + along * s + across * c];
+  }
+
+  /** SeaSwell.ls: height of the sea surface at (x, z), now or at another tick. */
+  swellAt(x: number, z: number, tick = this.tick): number {
+    if (this.swell === 0) return 0;
+    const along = x * Math.cos(SWELL.dir) + z * Math.sin(SWELL.dir);
+    return this.swell * Math.sin(along * SWELL.k - tick * SWELL.w);
+  }
+
   /** LifeRaft.ls with the survivors that ride it (targetSprite), pushed out to sea. */
   private placeRafts(): void {
     for (const def of this.level.rafts ?? []) {
@@ -534,6 +616,104 @@ export class Island {
     return [Math.cos(a) * tr.radius, tr.y + bob, Math.sin(a) * tr.radius, heading];
   }
 
+  /**
+   * Level 6 power plant: a building on each scenery 8, 9 and 10 tile, then the
+   * fires, workers, transformers, steam valves and fuel rods of score frame 30
+   * at their strip positions. A sprite high on the stage (Flames y 194-204,
+   * Survivors y 114-165) is on the roof of the building on its tile.
+   */
+  private placePlant(): void {
+    const L = this.level;
+    const P = L.plant;
+    if (!P) return;
+    const { scenery } = L.map;
+    const SIZE: Partial<Record<Scenery, [Obstacle['kind'], number, number, number]>> = {
+      [Scenery.CoolingTower]: ['cooling', 46, 46, 150],
+      [Scenery.Reactor]: ['reactor', 56, 46, 104],
+      [Scenery.RodLab]: ['rodLab', 50, 38, 88],
+    };
+    const ring = 0.58;
+    const buildings = new Map<number, Obstacle>();
+    scenery.forEach((sc, i) => {
+      const size = SIZE[sc as Scenery];
+      if (!size) return;
+      const t = i + 0.5;
+      const [x, z] = this.polar(t, this.coastRadius(t) * ring);
+      const base = this.terrainHeight(x, z);
+      const angle = this.tangentAngle(t);
+      const o: Obstacle = { kind: size[0], x, z, halfWidth: size[1], halfDepth: size[2], angle, base, top: base + size[3] };
+      this.obstacles.push(o);
+      buildings.set(i, o);
+      if (o.kind === 'rodLab') {
+        // Its two chimneys.
+        for (const along of [-22, 4]) {
+          const [cx, cz] = this.offset(o, along, -26);
+          this.obstacles.push({ kind: 'stack', x: cx, z: cz, halfWidth: 9, halfDepth: 9, angle, base: o.top, top: base + 175 });
+        }
+      }
+    });
+    // Along-the-coast offset (px) of strip position t from the centre of tile i, at the plant ring.
+    const alongOf = (t: number, i: number): number => (t - (i + 0.5)) * TILE_WIDTH * 1.25 * ring;
+    const spot = (stageX: number, stageY: number, k: number, margin: number): { x: number; z: number; y: number; roof: boolean } => {
+      const t = stripPosition(L, stageX);
+      const i = Math.floor(t);
+      const b = buildings.get(i);
+      if (b && stageY < 230) {
+        const along = Math.max(-b.halfWidth + margin, Math.min(b.halfWidth - margin, alongOf(t, i)));
+        const [x, z] = this.offset(b, along, ((k % 3) - 1) * 12);
+        return { x, z, y: this.roofAt(x, z), roof: true };
+      }
+      if (b) {
+        // At the foot of the building, on the side facing the sea.
+        const [x, z] = this.offset(b, alongOf(t, i) + (k % 2) * 16, b.halfDepth + 30 + margin);
+        return { x, z, y: this.terrainHeight(x, z), roof: false };
+      }
+      const [x, z] = this.polar(t, this.coastRadius(t) * ring);
+      return { x, z, y: this.terrainHeight(x, z), roof: false };
+    };
+    P.fires.forEach(([sx, sy], k) => {
+      const f = spot(sx, sy, k, 30);
+      this.fires.push({ x: f.x, z: f.z, y: f.y, bare: true });
+    });
+    P.workers.forEach(([sx, sy], k) => {
+      const w = spot(sx, sy, k, 12);
+      this.survivors.push({ x: w.x, z: w.z, y: w.y, raft: false, roof: w.roof || undefined });
+    });
+    const hazard = (stageX: number, r: number, hw: number, hd: number, h: number, kind: Obstacle['kind'], list: HazardSpot[]): void => {
+      const t = stripPosition(L, stageX);
+      const [x, z] = this.polar(t, this.coastRadius(t) * r);
+      const base = this.terrainHeight(x, z);
+      const angle = this.tangentAngle(t);
+      this.obstacles.push({ kind, x, z, halfWidth: hw, halfDepth: hd, angle, base, top: base + h });
+      list.push({ x, z, base, top: base + h, angle });
+    };
+    const T = TRANSFORMER;
+    for (const sx of P.transformers) hazard(sx, 0.45, T.halfWidth, T.halfDepth, T.height, 'transformer', this.transformers);
+    const V = STEAM_VALVE;
+    for (const sx of P.valves) hazard(sx, ring, V.halfWidth, V.halfDepth, V.height, 'valve', this.valves);
+    const R = FUEL_ROD;
+    const pods: HazardSpot[] = [];
+    hazard(P.rodPods, ring, R.podHalfWidth, R.podHalfDepth, R.podHeight, 'rodPod', pods);
+    const pod = pods[0];
+    for (const dx of P.rods) {
+      const [x, z] = this.offset(pod, dx * 1.4, 0);
+      this.rods.push({ x, z, y: pod.top + R.showing - R.length });
+    }
+  }
+
+  /** World (x, z) of a point (along, out) in an obstacle's frame: along its angle, and out towards the sea. */
+  private offset(o: Pick<Obstacle, 'x' | 'z' | 'angle'>, along: number, out: number): [number, number] {
+    const c = Math.cos(o.angle);
+    const s = Math.sin(o.angle);
+    // angle is the coast tangent; the outward normal is (s, -c).
+    return [o.x + along * c + out * s, o.z + along * s - out * c];
+  }
+
+  /** Top of the solid ground or building at (x, z). */
+  private roofAt(x: number, z: number): number {
+    return Math.max(this.terrainHeight(x, z), this.obstacleTop(x, z));
+  }
+
   private placeScenery(): void {
     const rand = rng(1234);
     const { scenery } = this.level.map;
@@ -543,6 +723,10 @@ export class Island {
 
     // Everything placed so far (pickups too), so new items never intersect old ones.
     const placed: { x: number; z: number; r: number }[] = [];
+    // Level 6 fires and workers are already placed.
+    for (const f of this.fires) placed.push({ x: f.x, z: f.z, r: 70 });
+    for (const w of this.survivors) placed.push({ x: w.x, z: w.z, r: 16 });
+    const industrial = this.level.theme === 'industrial';
     const fits = (x: number, z: number, r: number): boolean => placed.every((p) => Math.hypot(x - p.x, z - p.z) >= r + p.r);
     const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number): boolean => {
       const r = SCENERY_FOOTPRINT[kind] * scale;
@@ -566,6 +750,20 @@ export class Island {
       return lx > -40 && lx < p.length + 20 && Math.abs(lz) < 40;
     };
 
+    // Burning palms first: nothing else may grow into the fire.
+    scenery.forEach((s, i) => {
+      if (s !== Scenery.BurningPalm) return;
+      for (let k = 0; k < 400; k++) {
+        const t = i + 0.3 + rand() * 0.4;
+        const r = this.coastRadius(t) * (0.5 + rand() * 0.3);
+        const [x, z] = this.polar(t, r);
+        const y = this.terrainHeight(x, z);
+        if (y < 4 || slope(x, z) > 0.4 || blocked(x, z, 60) || pierBlocked(x, z) || !fits(x, z, 70)) continue;
+        this.fires.push({ x, z, y });
+        placed.push({ x, z, r: 70 });
+        return;
+      }
+    });
     if (this.level.mapPickups) this.placeMapPickups(blocked, pierBlocked, slope, fits, placed);
     if (this.level.testProps) this.placePickups(blocked, pierBlocked, slope, fits, placed);
     if (this.level.bonusSurvivors) this.placeSurvivors(blocked, pierBlocked, slope, fits, placed);
@@ -584,7 +782,7 @@ export class Island {
 
     // Palms along the beaches, broadleaf trees, bushes and rocks inland.
     let big = 0;
-    for (let k = 0; k < 1600 && big < 210; k++) {
+    for (let k = 0; k < 1600 && big < (industrial ? 70 : 210); k++) {
       const t = rand() * this.count;
       const u = Math.sqrt(rand()) * 0.97;
       const r = this.coastRadius(t) * u;
@@ -593,7 +791,10 @@ export class Island {
       if (y < 3 || blocked(x, z, 30) || pierBlocked(x, z)) continue;
       if (slope(x, z) > 0.9) continue;
       let kind: SceneryItem['kind'];
-      if (u > 0.74) {
+      if (industrial) {
+        // Scrub and rubble round the plant.
+        kind = rand() < 0.55 ? 'bush' : 'rock';
+      } else if (u > 0.74) {
         if (rand() < 0.45) continue;
         kind = 'palm';
       } else {
@@ -604,18 +805,18 @@ export class Island {
     }
 
     // Grass tufts and flowers on gentle grassy slopes.
-    for (let k = 0, tufts = 0; k < 6000 && tufts < 2600; k++) {
+    for (let k = 0, tufts = 0; k < 6000 && tufts < (industrial ? 900 : 2600); k++) {
       const t = rand() * this.count;
       const r = this.coastRadius(t) * Math.sqrt(rand()) * 0.9;
       const [x, z] = this.polar(t, r);
       const y = this.terrainHeight(x, z);
       if (y < 8 || y > 125 || blocked(x, z, 6) || slope(x, z) > 0.6) continue;
-      if (add(rand() < 0.2 ? 'flower' : 'grass', x, z, y, 0.8 + rand() * 0.6)) tufts++;
+      if (add(rand() < 0.2 && !industrial ? 'flower' : 'grass', x, z, y, 0.8 + rand() * 0.6)) tufts++;
     }
 
     // Beach umbrellas in small groups on the sand.
     let groups = 0;
-    for (let k = 0; k < 400 && groups < 4; k++) {
+    for (let k = 0; k < 400 && groups < (industrial ? 0 : 4); k++) {
       const t = rand() * this.count;
       const [dx, dz] = this.polar(t, 1);
       let r = this.coastRadius(t) * 0.75;

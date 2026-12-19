@@ -5,6 +5,9 @@ import { TileType } from '../sim/level';
 import type { Person } from './people';
 import { TICK_RATE, WINCH } from '../sim/constants';
 import { repaintCopter } from './copter';
+import { FireLayer } from './fire';
+import { StormLayer } from './storm';
+import { PlantLayer } from './plant';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 
@@ -136,6 +139,9 @@ export class SceneView {
   private quality: 'low' | 'medium' | 'high' = 'high';
   private padBeacons: Beacon[] = [];
   private wreck: Wreck;
+  private fire: FireLayer;
+  private storm: StormLayer;
+  private plant: PlantLayer;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
@@ -155,7 +161,8 @@ export class SceneView {
     this.sky = skyDome();
     this.scene.add(this.sky);
 
-    this.scene.add(new THREE.HemisphereLight(0xdff4ff, 0x5c8a4a, 1.3));
+    const hemi = new THREE.HemisphereLight(0xdff4ff, 0x5c8a4a, 1.3);
+    this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(0xfff3d6, 2.2);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(4096, 4096);
@@ -167,6 +174,7 @@ export class SceneView {
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.6;
     this.scene.add(this.sun, this.sun.target);
+    this.storm = new StormLayer({ hemi, sun: this.sun, sky: this.sky, scene: this.scene });
 
     this.world = this.buildLevel();
     this.copter = buildCopter();
@@ -183,6 +191,8 @@ export class SceneView {
     );
     this.cable.visible = false;
     this.scene.add(this.cable);
+    this.fire = new FireLayer(this.scene);
+    this.plant = new PlantLayer(this.scene);
     this.buildPickups();
 
     // Rotor wash: spray off the water and sand kicked up under the copter.
@@ -240,6 +250,8 @@ export class SceneView {
     };
     for (const sv of this.survivors) drop(sv.root);
     for (const r of this.rafts) drop(r);
+    this.fire.build(this.game.fires, this.quality === 'high');
+    this.plant.build(this.game);
     for (const t of this.traffic) {
       drop(t.model.root);
       drop(t.ladder);
@@ -325,6 +337,19 @@ export class SceneView {
 
     const world = buildWorld(game.island);
     this.scene.add(world.group);
+    if (game.level.storm || game.level.night) {
+      // Storm clouds (grey, heavy and lower), or clouds at night.
+      world.sea.setStorm(true);
+      world.clouds.traverse((n) => {
+        const mesh = n as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        // The cloud material is shared with calm levels: tint a copy.
+        const m = (mesh.material as THREE.MeshToonMaterial).clone();
+        m.color.multiplyScalar(game.level.night ? 0.32 : 0.45);
+        mesh.material = m;
+      });
+      world.clouds.position.y = -60;
+    }
     for (let i = 0; i < game.buoys.length; i++) {
       const b = buildBuoy();
       this.scene.add(b.root);
@@ -342,6 +367,7 @@ export class SceneView {
       this.padBeacons.push(b);
     }
     this.levelId = game.level.id;
+    this.storm.setLevel(game);
     return world;
   }
 
@@ -553,11 +579,13 @@ export class SceneView {
     this.renderWinch(alpha);
     this.renderSurvivors(dt);
     this.renderTraffic(dt);
+    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, this.time, dt, g.wind);
+    this.plant.update(g, this.man, new THREE.Vector3(x, y, z), this.time, dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
-    this.world.clouds.position.x = Math.sin(this.time * 0.02) * 200;
+    this.world.clouds.position.x = Math.sin(this.time * (g.level.storm ? 0.2 : 0.02)) * 200;
     this.animateAmbient(dt, alpha, prev, cur);
-    this.world.sea.update(this.time);
+    this.world.sea.update(this.time, g.tick, g.island.swell);
 
     if (this.wreck.active) {
       // Circle slowly round the wreck, pulling back a little.
@@ -572,6 +600,7 @@ export class SceneView {
     this.sun.position.set(x + 500, y + 900, z + 300);
     this.sun.target.position.set(x, 0, z);
     this.sky.position.copy(this.camera.position);
+    this.storm.update(g, this.camera.position, this.time, dt);
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -644,7 +673,7 @@ export class SceneView {
         m.position.set(gx, gy - WINCH.feet - 12, gz);
         m.rotation.z = Math.sin(this.time * 3 + i) * 0.15;
       } else if (p.floating) {
-        m.position.set(p.x, -2.5 + Math.sin(this.time * 1.6 + i) * 1.2, p.z);
+        m.position.set(p.x, this.game.island.swellAt(p.x, p.z) - 2.5 + Math.sin(this.time * 1.6 + i) * 1.2, p.z);
         m.rotation.z = Math.sin(this.time * 1.1 + i) * 0.12;
       } else {
         m.position.set(p.x, p.y, p.z);
@@ -658,7 +687,7 @@ export class SceneView {
     const g = this.game;
     const hq = g.island.obstacles.find((o) => o.kind === 'hq');
     this.rafts.forEach((r, k) => {
-      r.position.y = Math.sin(t * 1.6 + k) * 1.2;
+      r.position.y = g.island.swellAt(r.position.x, r.position.z) + Math.sin(t * 1.6 + k) * 1.2;
       r.rotation.z = Math.sin(t * 1.1 + k) * 0.06;
     });
     g.survivors.forEach((s, i) => {
@@ -833,12 +862,12 @@ export class SceneView {
       f.scale.set(1 + 0.1 * Math.sin(t * 17), flick, 1 + 0.1 * Math.cos(t * 13));
     });
     for (const f of this.world.floaters) {
-      f.obj.position.y = f.baseY + Math.sin(t * 1.4 + f.phase) * 1.5;
+      f.obj.position.y = f.baseY + this.game.island.swellAt(f.obj.position.x, f.obj.position.z) + Math.sin(t * 1.4 + f.phase) * 1.5;
       f.obj.rotation.z = Math.sin(t * 1.1 + f.phase) * 0.04;
     }
     for (const s of this.world.sailboats) {
       const a = s.phase + t * s.speed;
-      s.obj.position.set(Math.cos(a) * s.radius, Math.sin(t * 1.2 + s.phase) * 1.2, Math.sin(a) * s.radius);
+      s.obj.position.set(Math.cos(a) * s.radius, this.game.island.swellAt(Math.cos(a) * s.radius, Math.sin(a) * s.radius) + Math.sin(t * 1.2 + s.phase) * 1.2, Math.sin(a) * s.radius);
       s.obj.rotation.y = -(a + Math.PI / 2);
       s.obj.rotation.x = 0.06 + Math.sin(t * 0.9 + s.phase) * 0.03;
     }

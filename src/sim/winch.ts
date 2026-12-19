@@ -55,7 +55,8 @@ export interface GullState {
   z: number;
 }
 
-export type CableItem = { kind: 'pickup' | 'survivor' | 'gull'; index: number };
+/** 'rod': a level 6 fuel rod, held by the game (it pins the man to the rod until it is out). */
+export type CableItem = { kind: 'pickup' | 'survivor' | 'gull' | 'rod'; index: number };
 
 /** Everything the man can grab, and the wind he hangs in. */
 export interface WinchWorld {
@@ -231,7 +232,7 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
     }
   }
   const it = w.item;
-  if (it) {
+  if (it && it.kind !== 'rod') {
     const home = w.length === 0 && !w.lowering;
     if (it.kind === 'pickup') {
       const p = pickups[it.index];

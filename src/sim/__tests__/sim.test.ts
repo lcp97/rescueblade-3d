@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { COPTER } from '../constants';
+import { COPTER, FIRE, FUEL_ROD } from '../constants';
+
+const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL4, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -946,5 +948,340 @@ describe('level 4: oil rig', () => {
     expect(levelUnlocked(4, () => false)).toBe(false);
     expect(levelUnlocked(4, (id) => id === 'rb1')).toBe(false);
     expect(levelUnlocked(4, (id) => id === 'rb1' || id === 'rb2' || id === 'rb3')).toBe(true);
+  });
+});
+
+describe('level 3: fire fighting', () => {
+  test('five burning palms, on land, where the original map has them', () => {
+    const g = new Game(LEVEL3);
+    expect(g.fires.length).toBe(5);
+    for (const f of g.fires) {
+      expect(f.y).toBeGreaterThan(3);
+      expect(f.state).toBe('burning');
+      // On the tile of a scenery 7 palm (Flames.ls sprites sit on them).
+      expect(LEVEL3.map.scenery[Math.floor(g.island.stripAt(f.x, f.z))]).toBe(7);
+    }
+    expect(g.padsToVisit).toEqual([]);
+    expect(g.nextTarget()?.kind).toBe('fire');
+  });
+
+  test('holding the winch key sprays after 15 ticks and winds the cable up; a tap still lowers it', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    c.y = 200;
+    const hover = (winch: boolean) => (gg: Game) => ({ ...NO_CONTROLS, winch, lift: clamp((200 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) });
+    // Tap: the cable guy goes down, no water.
+    run(g, 3, hover(true));
+    run(g, 2, hover(false));
+    expect(g.winch.lowering).toBe(true);
+    expect(g.hose.spraying).toBe(false);
+    // Hold: after 15 ticks the hose starts and the cable winds up.
+    const ev = run(g, 20, hover(true));
+    expect(ev.some((e) => e.type === 'sprayStart')).toBe(true);
+    expect(g.hose.spraying).toBe(true);
+    expect(g.winch.lowering).toBe(false);
+    expect(g.hose.drops.some((d) => d.active)).toBe(true);
+    // Letting go stops the water and does not lower the cable again.
+    const ev2 = run(g, 2, hover(false));
+    expect(ev2.some((e) => e.type === 'sprayStop')).toBe(true);
+    expect(g.winch.lowering).toBe(false);
+  });
+
+  test('the stick swings the nozzle towards where it pushes, and it drifts back', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    c.heading = 0;
+    run(g, 30, { ...NO_CONTROLS, pitch: 1 });
+    // Forward is +x at heading 0: nozzleAngle settles towards 6 / 0.05 * 0.95 = 114 degrees.
+    expect(g.hose.swingX).toBeGreaterThan(60);
+    expect(Math.abs(g.hose.swingZ)).toBeLessThan(1);
+    run(g, 90, NO_CONTROLS);
+    expect(Math.abs(g.hose.swingX)).toBeLessThan(2);
+  });
+
+  test('spraying from beside a fire puts it out and finishes the mission with the last one', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    for (const f of g.fires.slice(1)) f.state = 'out';
+    const f = g.fires[0];
+    // Hover beside the fire, clear of the heat, pushing towards it: the jet swings forward onto it.
+    c.heading = 0;
+    const hold = (gg: Game) => {
+      gg.copter.x = f.x - 130;
+      gg.copter.z = f.z;
+      gg.copter.vx = gg.copter.vz = 0;
+      gg.copter.heading = 0;
+      return { ...NO_CONTROLS, winch: true, pitch: 1, lift: clamp((f.y + 180 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    };
+    c.y = f.y + 180;
+    const ev = run(g, 600, hold);
+    expect(ev.some((e) => e.type === 'fireOut')).toBe(true);
+    expect(g.mission).toBe('complete');
+    expect(c.damage).toBe(0);
+  });
+
+  test('with the brake held while spraying, the stick aims the jet but the copter stays put', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    c.y = 200;
+    c.heading = 0;
+    const x0 = c.x;
+    run(g, 60, (gg) => ({ ...NO_CONTROLS, winch: true, brake: gg.hose.spraying, pitch: gg.hose.spraying ? 1 : 0, lift: clamp((200 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
+    expect(g.hose.swingX).toBeGreaterThan(60);
+    expect(Math.abs(c.x - x0)).toBeLessThan(5);
+  });
+
+  test('flying low over a fire fans it and burns the copter (1% per tick)', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const f = g.fires[0];
+    const c = g.copter;
+    const hold = (gg: Game) => {
+      gg.copter.x = f.x + 40;
+      gg.copter.z = f.z;
+      gg.copter.vx = gg.copter.vz = 0;
+      return { ...NO_CONTROLS, lift: clamp((f.y + 120 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    };
+    c.y = f.y + 120;
+    run(g, 10, hold);
+    expect(c.damage).toBeGreaterThanOrEqual(9);
+    expect(f.height).toBeGreaterThan(FIRE_MAX);
+  });
+});
+
+describe('level 5: storm rescue', () => {
+  test('seven on the wreck, five on two rafts, one under the yellow helicopter', () => {
+    const g = new Game(LEVEL5);
+    expect(g.survivors.length).toBe(13);
+    expect(g.survivors.filter((s) => s.wreckSeat).length).toBe(7);
+    expect(g.island.rafts.length).toBe(2);
+    expect(g.survivors.filter((s) => s.raft).length).toBe(5);
+    expect(g.survivors.filter((s) => s.carrier === 0).length).toBe(1);
+    expect(g.buoys.length).toBe(3);
+    expect(g.rescueTarget).toBe(12);
+    const w = g.island.wreck!;
+    expect(g.island.terrainHeight(w.x, w.z)).toBeLessThan(-20);
+    expect(Math.hypot(w.x, w.z)).toBeLessThan(g.island.playRadius);
+  });
+
+  test('the swell lifts and drops the sea and what floats on it (SeaSwell.ls)', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    const r = g.island.rafts[0];
+    const s = g.survivors.find((v) => v.raftIndex === 0)!;
+    const ys: number[] = [];
+    for (let i = 0; i < 90; i++) {
+      g.step(NO_CONTROLS);
+      ys.push(s.y);
+      expect(s.y).toBeCloseTo(3 + g.island.swellAt(r.x, r.z));
+    }
+    // 4 degrees a tick: a full swell in 90 ticks, 15 px either way.
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(25);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(30.01);
+    // Calm seas elsewhere.
+    expect(new Game(LEVEL4).island.swellAt(100, 100)).toBe(0);
+  });
+
+  test('wreck survivors stay on deck as it rocks', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    run(g, 40, NO_CONTROLS);
+    for (const s of g.survivors.filter((v) => v.wreckSeat)) {
+      const [x, z] = g.island.wreckPoint(s.wreckSeat![0], s.wreckSeat![1]);
+      expect(s.x).toBeCloseTo(x);
+      expect(s.z).toBeCloseTo(z);
+      expect(s.y).toBeCloseTo(s.wreckSeat![2] + g.wreck!.bob);
+    }
+  });
+
+  test('a crashing wave pushes a low copter down (the crumpus)', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    const w = g.wreck!;
+    let pushed = false;
+    for (let i = 0; i < 200 && !pushed; i++) {
+      const [sx, sz] = g.island.wreckPoint(w.sprayAlong, 0);
+      const c = g.copter;
+      c.x = sx;
+      c.z = sz;
+      c.y = 90;
+      c.vx = c.vy = c.vz = 0;
+      c.pitch = 0;
+      const big = w.spray > 100;
+      g.step(NO_CONTROLS);
+      if (big && c.pitch > 0) pushed = true;
+    }
+    expect(pushed).toBe(true);
+  });
+
+  test('lightning is deterministic', () => {
+    const flashes = () => {
+      const g = new Game(LEVEL5);
+      g.start();
+      const ticks: number[] = [];
+      for (let i = 0; i < 2000; i++) if (g.step(NO_CONTROLS).some((e) => e.type === 'lightning')) ticks.push(g.tick);
+      return ticks;
+    };
+    const a = flashes();
+    expect(a.length).toBeGreaterThan(2);
+    expect(flashes()).toEqual(a);
+  });
+
+  test('completes once twelve reach Rescue Control', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    const c = g.copter;
+    c.x = base.x;
+    c.z = base.z;
+    c.y = base.top + COPTER.skidOffset + 2;
+    c.vx = c.vy = c.vz = 0;
+    g.survivors.slice(0, 11).forEach((s) => (s.state = 'home'));
+    g.survivors[11].state = 'aboard';
+    run(g, 60, { ...NO_CONTROLS, lift: -1 });
+    expect(g.rescued).toBe(12);
+    expect(g.mission).toBe('complete');
+  });
+});
+
+describe('level 6: fuel rods', () => {
+  test('the plant of score frame 30: eight workers, seven fires, three rods, four transformers, two valves', () => {
+    const g = new Game(LEVEL6);
+    expect(g.survivors.length).toBe(8);
+    expect(g.survivors.filter((s) => s.roof).length).toBe(5);
+    expect(g.fires.length).toBe(7);
+    expect(g.fires.every((f) => f.bare)).toBe(true);
+    expect(g.rods.length).toBe(3);
+    expect(g.transformers.length).toBe(4);
+    expect(g.valves.length).toBe(2);
+    // A building on every scenery 8, 9 and 10 tile of the original map.
+    const kinds = g.island.obstacles.map((o) => o.kind);
+    expect(kinds.filter((k) => k === 'cooling').length).toBe(8);
+    expect(kinds.filter((k) => k === 'reactor').length).toBe(2);
+    expect(kinds.filter((k) => k === 'rodLab').length).toBe(1);
+    // Roof workers stand on top of their building; the remake adds a base pad.
+    for (const s of g.survivors.filter((v) => v.roof)) expect(s.y).toBeGreaterThan(90);
+    expect(g.island.helipads.some((p) => p.isBase)).toBe(true);
+    expect(g.padsToVisit).toEqual([]);
+  });
+
+  test('a hooked rod rises as the copter climbs, and is out after 65 px (FuelRod.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const r = g.rods[0];
+    const c = g.copter;
+    c.x = r.x;
+    c.z = r.z;
+    c.y = r.y + FUEL_ROD.length + 75;
+    c.vx = c.vy = c.vz = 0;
+    g.winch.lowering = true;
+    const target = c.y;
+    const ev = run(g, 400, (gg) => {
+      gg.copter.x = r.x;
+      gg.copter.z = r.z;
+      if (r.state === 'out') return NO_CONTROLS;
+      return { ...NO_CONTROLS, lift: gg.tick > 60 ? 1 : clamp((target - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    });
+    expect(ev.some((e) => e.type === 'rodHooked')).toBe(true);
+    expect(ev.some((e) => e.type === 'rodOut')).toBe(true);
+    expect(r.state).toBe('out');
+    expect(r.y - r.startY).toBeGreaterThanOrEqual(FUEL_ROD.pullOut);
+    expect(g.winch.item).toBeNull();
+  });
+
+  test('spraying a rod that is out cools it (500 points), one it is in does nothing', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const [a, b] = g.rods;
+    a.state = 'out';
+    a.glow = 10;
+    // Every tick a drop lands on each rod (the hose step is replaced to inject the splashes).
+    (g as unknown as { stepHose: () => void }).stepHose = function () {
+      (this as unknown as Game).hose.splashes = [
+        { x: a.x, y: a.y, z: a.z },
+        { x: b.x, y: b.y, z: b.z },
+      ];
+    };
+    const cooled = run(g, 10, NO_CONTROLS).some((e) => e.type === 'rodCooled');
+    expect(cooled).toBe(true);
+    expect(a.state).toBe('cooled');
+    expect(b.state).toBe('in');
+    expect(g.score).toBeGreaterThanOrEqual(FUEL_ROD.points);
+  });
+
+  test('a transformer arcs at a cable guy that comes near: 0.5% a tick (Transformer.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const t = g.island.transformers[0];
+    const c = g.copter;
+    c.x = t.x + 60;
+    c.z = t.z;
+    c.y = t.top + 80;
+    c.vx = c.vy = c.vz = 0;
+    const ev = run(g, 10, (gg) => {
+      gg.copter.x = t.x + 60;
+      gg.copter.z = t.z;
+      gg.copter.y = t.top + 80;
+      gg.copter.vy = 0;
+      return NO_CONTROLS;
+    });
+    expect(ev.some((e) => e.type === 'arc' && e.on)).toBe(true);
+    expect(g.transformers[0].arc).not.toBeNull();
+    expect(c.damage).toBeCloseTo(5, 0);
+  });
+
+  test('steam scalds a cable guy over the valve; splashes shut it for 70 ticks (SteamValve.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const v = g.island.valves[0];
+    const c = g.copter;
+    const hold = (gg: Game) => {
+      gg.copter.x = v.x;
+      gg.copter.z = v.z;
+      gg.copter.y = v.top + 100;
+      gg.copter.vy = 0;
+      return NO_CONTROLS;
+    };
+    run(g, 5, hold);
+    expect(g.valves[0].scalding).toBe(true);
+    expect(c.damage).toBeGreaterThan(5);
+    // Splashes on the valve knock the wheel shut.
+    (g as unknown as { stepHose: () => void }).stepHose = function () {
+      (this as unknown as Game).hose.splashes = [{ x: v.x, y: v.top, z: v.z }];
+    };
+    const ev = run(g, 40, NO_CONTROLS);
+    expect(ev.some((e) => e.type === 'valveShut')).toBe(true);
+    expect(g.valves[0].state).toBe('shut');
+    (g as unknown as { stepHose: () => void }).stepHose = function () {
+      (this as unknown as Game).hose.splashes = [];
+    };
+    const more = run(g, 75, NO_CONTROLS);
+    expect(more.some((e) => e.type === 'steamOn')).toBe(true);
+  });
+
+  test('completes with eight workers home and seven fires out or rods cooled (Mission.ls)', () => {
+    const g = new Game(LEVEL6);
+    g.start();
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    const c = g.copter;
+    c.x = base.x;
+    c.z = base.z;
+    c.y = base.top + COPTER.skidOffset + 2;
+    c.vx = c.vy = c.vz = 0;
+    g.survivors.slice(0, 7).forEach((s) => (s.state = 'home'));
+    g.survivors[7].state = 'aboard';
+    g.fires.slice(0, 5).forEach((f) => (f.state = 'out'));
+    g.rods[0].state = 'cooled';
+    run(g, 60, { ...NO_CONTROLS, lift: -1 });
+    expect(g.rescued).toBe(8);
+    expect(g.hazardsDone).toBe(6);
+    expect(g.mission).toBe('running');
+    g.rods[1].state = 'cooled';
+    run(g, 2, NO_CONTROLS);
+    expect(g.mission).toBe('complete');
   });
 });

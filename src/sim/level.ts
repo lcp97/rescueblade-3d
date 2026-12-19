@@ -15,6 +15,12 @@ export enum Scenery {
   HqLeft = 1,
   HqRight = 2,
   Palm = 3,
+  /** Burning palm tree (member 139, PALMTR_2): Flames.ls sits on it. */
+  BurningPalm = 7,
+  /** Level 6 power plant (members 148, 153 and 156): cooling tower, reactor and fuel rod test lab. */
+  CoolingTower = 8,
+  Reactor = 9,
+  RodLab = 10,
 }
 
 export interface LevelMap {
@@ -37,7 +43,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant';
 
 /** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
 export interface RaftDef {
@@ -91,6 +97,35 @@ export interface LevelDef {
   oilRigStageX?: number;
   /** Word for the people to rescue in the HUD and debrief. */
   peopleName?: string;
+  /** The copter carries the water nozzle (WaterNozzle.ls): holding the winch key sprays. */
+  hose?: boolean;
+  /** SeaSwell.ls swellHeight: the sea rises and falls by this much. */
+  swell?: number;
+  /** Lightning.ls and a dark sky with rain. */
+  storm?: boolean;
+  /** ShipWreck.ls, with the survivors on it (Survivor sprites targeting the wreck: offsets from its centre). */
+  wreck?: { stageX: number; people: [number, number][] };
+  /** Look of the island: grass and palms, or a power plant on scrub and concrete. */
+  theme?: 'tropical' | 'industrial';
+  /** Night sky with a red moon (the REDMOON backdrop of level 6). */
+  night?: boolean;
+  /** Remake: how tall the hill in the middle of the island is (1 = as on levels 1-5). */
+  hills?: number;
+  /**
+   * Level 6 sprites from the score: Flames and Survivor sprites as stage (x, y), so a low y
+   * (high on the stage) stands on a building's roof; Transformer, SteamValve and FuelRodPods
+   * stage x, and the x offsets of the three FuelRod sprites from their pods.
+   */
+  plant?: {
+    fires: [number, number][];
+    workers: [number, number][];
+    transformers: number[];
+    valves: number[];
+    rodPods: number;
+    rods: number[];
+  };
+  /** 'plant' goal (Mission.ls level 6): fires out plus fuel rods cooled needed (gRescueCount). */
+  hazardTarget?: number;
 }
 
 /** Parses the original map text. Throws when the three rows differ in length. */
@@ -183,6 +218,73 @@ export const LEVEL2: LevelDef = {
   copterStageX: 257,
 };
 
+/** Level 3 map, identical to extracted/rescueblade/assets/texts/6_003__Level3.txt. */
+export const LEVEL3_MAP_TEXT = `1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+50,50,48,30,20,0,-20,10,20,50,70,80,70,50,20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,10,20,10,0,0,10,30
+0,0,0,0,7,6,7,0,5,0,0,7,0,3,0,0,0,4,0,1,2,0,0,0,0,3,0,7,0,0,0,0,6,5,0,3,0,0,7,0,0,6,0,0`;
+
+export const LEVEL3: LevelDef = {
+  id: 'rb3',
+  number: 3,
+  name: 'Fire fighting',
+  goal: 'fires',
+  startDamage: 0,
+  completeText: 'Great fire fighting!',
+  briefingHint:
+    'Five palm trees are on fire. <b>Hold the winch key</b> to spray water from the hose under the copter, ' +
+    'and push the stick to swing the jet towards the flames (hold the brake too to stay put while you aim). ' +
+    'Keep your distance: flying near a fire fans it ' +
+    'and burns the copter. Tap the winch key as usual to lower the cable guy for fuel and tools.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 150 * 30, damage: 10 }, silver: { ticks: 270 * 30, damage: 30 } },
+  map: parseMap(LEVEL3_MAP_TEXT),
+  missionText: 'HOLD DOWN the winch key to spray!\nExtinguish all\nburning Palm Trees!',
+  timeBonus: 5000,
+  buoyStageX: [],
+  copterStageX: 257,
+  hose: true,
+};
+
+/** Level 5 map, identical to extracted/rescueblade/assets/texts/6_005__Level5.txt. */
+export const LEVEL5_MAP_TEXT = `0,0,0,0,0,0,0,0,0,0,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,-20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+5,0,0,0,0,0,5,0,0,5,0,0,0,0,0,0,0,3,0,1,2,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,0,0`;
+
+export const LEVEL5: LevelDef = {
+  id: 'rb5',
+  number: 5,
+  name: 'Storm rescue',
+  goal: 'rescue',
+  startDamage: 0,
+  completeText: 'You saved every single survivor!',
+  briefingHint:
+    'A ship has run aground in the storm. Its crew clings to the wreck and to two life rafts, and one more hangs ' +
+    'under the yellow helicopter. Winch them up and bring them to the base: <b>twelve</b> must reach Rescue Control. ' +
+    'Waves crashing over the wreck push the copter down, and the swell lifts and drops everything at sea.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 360 * 30, damage: 10 }, silver: { ticks: 600 * 30, damage: 30 } },
+  map: parseMap(LEVEL5_MAP_TEXT),
+  missionText: "You are cleared for take off.\nHurry! They can't survive much longer!",
+  timeBonus: 5000,
+  // score.json frame 28: Bell Buoy sprites 57-59.
+  buoyStageX: [1600, 2600, 3000],
+  copterStageX: 257,
+  rescueTarget: 12,
+  rafts: [
+    { stageX: 3350, people: 3 },
+    { stageX: 4400, people: 2 },
+  ],
+  traffic: [{ stageX: 3000, stageY: 115, rider: true }],
+  // Sprite 86 (ShipWreck) and the seven Survivor sprites that target it.
+  wreck: { stageX: 3800, people: [[-100, -15], [-15, -17], [10, 0], [16, -16], [45, 10], [-30, 7], [-38, -7]] },
+  swell: 15,
+  storm: true,
+};
+
 /** Level 4 map, identical to extracted/rescueblade/assets/texts/6_004__Level4.txt. */
 export const LEVEL4_MAP_TEXT = `0,0,0,0,0,3,1,1,2,0,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,2,0,0,0,0,0,0,0,3,1,1,2,0,0,0,0
 0,0,0,0,0,0,0,10,10,0,0,0,0,0,-20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,10,20,10,0,0,0,0
@@ -222,7 +324,68 @@ export const LEVEL4: LevelDef = {
 };
 
 /** Levels built so far, in menu order. */
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL4];
+/** Level 6 map, identical to extracted/rescueblade/assets/texts/6_006__Level6.txt. */
+export const LEVEL6_MAP_TEXT = `1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,9,8,5,0,8,0,6,5,9,8,8,5,0,0,6,0,5,8,0,5,0,0,8,8,0,0,0,5,8,6,0,5,10`;
+
+/**
+ * The original level 6 has no helipad: the workers stay on board and the
+ * mission ends with all eight in the cabin (gRescuedList). The remake's cabin
+ * holds four, so it adds the base pad and Rescue Control in the middle of the
+ * strip, where the HQ sprite of score frame 30 stands (the tools on tile 15 go).
+ */
+function withBase(map: LevelMap): LevelMap {
+  const base = baseTileIndex(map);
+  const types = [...map.types];
+  const scenery = [...map.scenery];
+  types[base - 1] = 5;
+  types[base] = TileType.Helipad;
+  scenery[base - 2] = Scenery.HqLeft;
+  scenery[base - 1] = Scenery.HqRight;
+  return { types, heights: [...map.heights], scenery };
+}
+
+export const LEVEL6: LevelDef = {
+  id: 'rb6',
+  number: 6,
+  name: 'Fuel rods',
+  goal: 'plant',
+  startDamage: 0,
+  completeText: 'Incredible bravery!',
+  briefingHint:
+    'The power plant is on fire. Winch the <b>eight workers</b> off the roofs and bring them to Rescue Control. ' +
+    'Hook each of the <b>three fuel rods</b> with the cable guy and climb to pull it out of its pod, then ' +
+    '<b>hold the winch key</b> to spray it until it stops glowing. Fires out and rods cooled: <b>seven</b> are needed. ' +
+    'Keep the cable guy away from transformers (they arc) and steam valves (spray them shut).',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 420 * 30, damage: 15 }, silver: { ticks: 720 * 30, damage: 40 } },
+  map: withBase(parseMap(LEVEL6_MAP_TEXT)),
+  missionText: 'Save the workers.\nPULL UP the three fuel rods,\nand SPRAY to cool them down!',
+  timeBonus: 7000,
+  buoyStageX: [],
+  copterStageX: 256,
+  rescueTarget: 8,
+  hazardTarget: 7,
+  peopleName: 'Workers',
+  hose: true,
+  theme: 'industrial',
+  night: true,
+  hills: 0.3,
+  // score.json frame 30.
+  plant: {
+    fires: [[-1907, 204], [-640, 200], [508, 268], [1031, 270], [-1139, 262], [-500, 270], [-1664, 194]],
+    workers: [[-1964, 165], [-1894, 242], [503, 114], [-1161, 272], [-1170, 271], [542, 115], [-517, 115], [-687, 115]],
+    transformers: [1000, -114, -1010, -1306],
+    valves: [1600, -2200],
+    rodPods: -1785,
+    rods: [0, 25, -25],
+  },
+};
+
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6];
 
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have

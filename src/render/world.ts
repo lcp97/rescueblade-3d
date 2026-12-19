@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SWELL } from '../sim/constants';
 import { Island, SceneryItem, rng, valueNoise } from '../sim/island';
 import { mergeInCells, mergeRigid, Part, toPart } from './merge';
 import {
@@ -8,7 +9,12 @@ import {
   buildCloud,
   buildFlowers,
   buildGrass,
+  buildCoolingTower,
   buildHQ,
+  buildReactor,
+  buildRodLab,
+  buildRodPod,
+  buildTransformer,
   buildHelipad,
   buildLighthouse,
   buildOilRig,
@@ -34,6 +40,14 @@ const DIRT = new THREE.Color(0xc49a62);
 const ROCK = new THREE.Color(0xa29684);
 const ROCK_DARK = new THREE.Color(0x857a6c);
 const PEAK = new THREE.Color(0xd2c9b8);
+/** Industrial island (level 6): scrub, concrete aprons and asphalt roads. */
+const SCRUB_LOW = new THREE.Color(0x8c9a5c);
+const SCRUB_HIGH = new THREE.Color(0x66733f);
+const SCRUB_DRY = new THREE.Color(0xa8a06c);
+const SCRUB_DEEP = new THREE.Color(0x56643a);
+const ASPHALT = new THREE.Color(0x55565b);
+const APRON = new THREE.Color(0xa7a59b);
+const PLANT_KINDS = new Set(['cooling', 'reactor', 'rodLab', 'rodPod', 'valve', 'transformer']);
 
 /** Grid spacing of the terrain mesh, in stage pixels. */
 const TERRAIN_STEP = 6;
@@ -59,7 +73,10 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
  */
 function footpaths(island: Island): (x: number, z: number) => number {
   const base = island.helipads.find((p) => p.isBase) ?? island.helipads[0];
-  const ends: [number, number][] = island.obstacles.filter((o) => o.kind === 'hq' || o.kind === 'lighthouse').map((o) => [o.x, o.z]);
+  const industrial = island.level.theme === 'industrial';
+  const ends: [number, number][] = island.obstacles
+    .filter((o) => o.kind === 'hq' || o.kind === 'lighthouse' || (industrial && PLANT_KINDS.has(o.kind)))
+    .map((o) => [o.x, o.z]);
   if (island.pier) ends.push([island.pier.x, island.pier.z]);
   const segs: number[][] = [];
   for (const [ex, ez] of ends) {
@@ -90,7 +107,7 @@ function footpaths(island: Island): (x: number, z: number) => number {
 
 const tmp = new THREE.Color();
 /** Terrain colour from height, slope, a few noise layers and the footpaths. */
-function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color): THREE.Color {
+function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0): THREE.Color {
   const n1 = valueNoise(x, z, 90, 11);
   const n2 = valueNoise(x, z, 28, 12);
   const n3 = valueNoise(x, z, 9, 13);
@@ -99,12 +116,14 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
     return out.multiplyScalar(1 + n3 * 0.04);
   }
   // Meadows: lush and dry patches, darker in hollows, lighter on crests.
-  out.copy(GRASS_LOW).lerp(GRASS_HIGH, smooth01(7, 115, h + n1 * 14));
-  out.lerp(tmp.copy(GRASS_DRY), smooth01(0.35, 0.8, n1 * 0.7 + n2 * 0.5) * 0.55);
-  out.lerp(tmp.copy(GRASS_DEEP), smooth01(0.3, 0.9, -n2 * 0.8 - n1 * 0.3) * 0.45);
+  out.copy(ind ? SCRUB_LOW : GRASS_LOW).lerp(ind ? SCRUB_HIGH : GRASS_HIGH, smooth01(7, 115, h + n1 * 14));
+  out.lerp(tmp.copy(ind ? SCRUB_DRY : GRASS_DRY), smooth01(0.35, 0.8, n1 * 0.7 + n2 * 0.5) * 0.55);
+  out.lerp(tmp.copy(ind ? SCRUB_DEEP : GRASS_DEEP), smooth01(0.3, 0.9, -n2 * 0.8 - n1 * 0.3) * 0.45);
   out.multiplyScalar(1 + n3 * 0.06);
-  // Paths of trodden earth.
-  out.lerp(tmp.copy(DIRT).multiplyScalar(1 + n3 * 0.08), path * smooth01(4, 8, h) * 0.9);
+  // Concrete round the plant buildings.
+  if (apron > 0) out.lerp(tmp.copy(APRON).multiplyScalar(1 + n3 * 0.05 + n2 * 0.04), apron);
+  // Paths of trodden earth (roads on the plant).
+  out.lerp(tmp.copy(ind ? ASPHALT : DIRT).multiplyScalar(1 + n3 * 0.08), path * smooth01(4, 8, h) * 0.9);
   // Sand near the water line, with darker drifts and a wet band.
   const sand = tmp.copy(SAND).lerp(SAND_DARK, smooth01(-0.2, 0.6, n2) * 0.7);
   out.lerp(sand, 1 - smooth01(4, 10, h + n2 * 2));
@@ -138,12 +157,28 @@ export function buildTerrain(island: Island): THREE.Group {
   const colors = new Float32Array(pos.count * 3);
   const c = new THREE.Color();
   const path = footpaths(island);
+  const ind = island.level.theme === 'industrial';
+  const plant = ind ? island.obstacles.filter((o) => PLANT_KINDS.has(o.kind)) : [];
+  const apronAt = (x: number, z: number): number => {
+    let a = 0;
+    for (const o of plant) {
+      const dx = x - o.x;
+      const dz = z - o.z;
+      const c = Math.cos(-o.angle);
+      const s = Math.sin(-o.angle);
+      const lx = Math.abs(dx * c - dz * s) - o.halfWidth;
+      const lz = Math.abs(dx * s + dz * c) - o.halfDepth;
+      const d = Math.max(lx, lz);
+      a = Math.max(a, 1 - smooth01(16, 26, d));
+    }
+    return a;
+  };
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
     const h = pos.getY(i);
     const slope = Math.sqrt(Math.max(0, 1 - nor.getY(i) ** 2)) / Math.max(0.2, nor.getY(i));
-    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c);
+    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0);
     colors.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -223,28 +258,44 @@ export function buildTerrain(island: Island): THREE.Group {
 export class Sea {
   readonly mesh: THREE.Mesh;
   private readonly time = { value: 0 };
+  /** SeaSwell.ls: height in px (0 = calm), and the sim tick it is drawn at. */
+  private readonly swell = { value: 0 };
+  private readonly tick = { value: 0 };
 
   constructor(size: number, segments: number) {
     const geo = new THREE.PlaneGeometry(size, size, segments, segments).rotateX(-Math.PI / 2);
     const mat = new THREE.MeshPhongMaterial({ color: 0x2aa7c9, specular: 0x9fe8ff, shininess: 60, transparent: true, opacity: 0.8, flatShading: true });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
+      shader.uniforms.uSwell = this.swell;
+      shader.uniforms.uTick = this.tick;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uSwell;\nuniform float uTick;')
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           transformed.y += sin(position.x * 0.012 + uTime * 1.3) * 2.2
             + cos(position.z * 0.015 + uTime * 1.1) * 1.8
-            + sin((position.x + position.z) * 0.03 + uTime * 2.1) * 0.8;`,
+            + sin((position.x + position.z) * 0.03 + uTime * 2.1) * 0.8
+            + uSwell * sin((position.x * ${Math.cos(SWELL.dir).toFixed(6)} + position.z * ${Math.sin(SWELL.dir).toFixed(6)}) * ${SWELL.k.toFixed(8)} - uTick * ${SWELL.w.toFixed(8)});`,
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.receiveShadow = true;
   }
 
-  update(time: number): void {
+  /** Storm colours: a darker, greyer sea. */
+  setStorm(on: boolean): void {
+    const mat = this.mesh.material as THREE.MeshPhongMaterial;
+    mat.color.set(on ? 0x2f6f80 : 0x2aa7c9);
+    mat.specular.set(on ? 0x6b8790 : 0x9fe8ff);
+  }
+
+  /** `tick` may be fractional (interpolated between sim steps). Matches Island.swellAt. */
+  update(time: number, tick = 0, swell = 0): void {
     this.time.value = time;
+    this.tick.value = tick;
+    this.swell.value = swell;
   }
 }
 
@@ -361,6 +412,41 @@ export interface WorldView {
   detail: THREE.Object3D[];
 }
 
+/** A power plant building or machine, its front facing the sea. */
+function buildPlantPart(island: Island, o: Island['obstacles'][number]): THREE.Object3D {
+  const h = o.top - o.base;
+  const place = (obj: THREE.Object3D, sink = 3): THREE.Object3D => {
+    obj.position.set(o.x, o.base - sink, o.z);
+    obj.rotation.y = -o.angle + Math.PI;
+    return obj;
+  };
+  switch (o.kind) {
+    case 'cooling':
+      return place(buildCoolingTower(o.halfWidth, h + 3));
+    case 'reactor':
+      return place(buildReactor(o.halfWidth, o.halfDepth, h + 3));
+    case 'rodLab': {
+      const g = place(new THREE.Group());
+      g.updateMatrixWorld(true);
+      const stacks: [number, number, number][] = island.obstacles
+        .filter((s) => s.kind === 'stack' && Math.hypot(s.x - o.x, s.z - o.z) < o.halfWidth + o.halfDepth)
+        .map((s) => {
+          const v = g.worldToLocal(new THREE.Vector3(s.x, o.base, s.z));
+          return [v.x, v.z, s.top - s.base];
+        });
+      g.add(buildRodLab(o.halfWidth, o.halfDepth, h + 3, stacks));
+      return g;
+    }
+    case 'transformer':
+      return place(buildTransformer(o.halfWidth, o.halfDepth, h + 2), 2);
+    case 'rodPod':
+      return place(buildRodPod(o.halfWidth, o.halfDepth, h + 2), 2);
+    default:
+      // Steam valves are animated: the plant layer draws them.
+      return new THREE.Group();
+  }
+}
+
 export function buildWorld(island: Island): WorldView {
   const group = new THREE.Group();
   group.add(buildTerrain(island));
@@ -390,6 +476,8 @@ export function buildWorld(island: Island): WorldView {
       rig.root.rotation.y = -o.angle;
       group.add(rig.root);
       flares.push(rig.flare);
+    } else if (PLANT_KINDS.has(o.kind)) {
+      group.add(buildPlantPart(island, o));
     } else if (o.kind === 'lighthouse') {
       const lh = buildLighthouse(o.top - o.base);
       lh.root.position.set(o.x, o.base - 3, o.z);
