@@ -8,6 +8,12 @@ let bindings: Record<BindAction, string[]> | null = null;
 export function setHelpBindings(b: Record<BindAction, string[]>): void {
   bindings = b;
 }
+
+let unlockAll = false;
+/** The options toggle that opens every level in the menu. */
+export function setUnlockAll(on: boolean): void {
+  unlockAll = on;
+}
 import { Island } from '../sim/island';
 import { LEVELS, levelUnlocked, Medal } from '../sim/level';
 
@@ -191,6 +197,7 @@ export class Hud {
         ${check('hints', 'First-flight tips')}
         ${check('vibration', 'Vibration (gamepad, phone)')}
         ${check('shake', 'Camera shake on knocks')}
+        ${check('unlockAll', 'Unlock all levels')}
       </div>
       ${buttons([['resethints', 'Show tips again'], ['controls', 'Keys'], ['back', 'Back']])}`,
     );
@@ -591,7 +598,7 @@ function nextLevelHint(number: number): string {
   const next = LEVELS.find((l) => l.number > number);
   if (!next) return 'More levels are on the way.';
   const records = loadRecords();
-  if (levelUnlocked(next.number, (id) => (records[id]?.score ?? 0) > 0)) return `Level ${next.number} is open in the menu.`;
+  if (levelUnlocked(next.number, (id) => (records[id]?.score ?? 0) > 0, unlockAll)) return `Level ${next.number} is open in the menu.`;
   return `Complete levels 1 to ${Math.floor((next.number - 1) / 3) * 3} to open level ${next.number}.`;
 }
 
@@ -602,7 +609,7 @@ function menuHtml(records: Record<string, LevelRecord>): string {
     const rec = records[id];
     total += rec?.score ?? 0;
     const built = LEVELS.some((l) => l.number === i + 1);
-    const open = built && levelUnlocked(i + 1, (lid) => (records[lid]?.score ?? 0) > 0);
+    const open = built && levelUnlocked(i + 1, (lid) => (records[lid]?.score ?? 0) > 0, unlockAll);
     const score = String(rec?.score ?? 0).padStart(7, '0');
     return `<button class="level" data-action="level:${id}" ${open ? '' : 'disabled'}>
       <span class="num">${i + 1}</span><span class="name">${name}</span>
@@ -612,7 +619,11 @@ function menuHtml(records: Record<string, LevelRecord>): string {
   return `<h1>RescueBlade <span>3D</span></h1>
     <div class="levels">${rows}</div>
     <p class="total">TOTAL <b>${String(total).padStart(7, '0')}</b></p>
-    <p class="hint small">As in the original, levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 after 4 to 6.</p>
+    <p class="hint small">${
+      unlockAll
+        ? 'All levels are unlocked (Options).'
+        : 'As in the original, levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 after 4 to 6.'
+    }</p>
     ${buttons([['free', 'Free flight'], ['options', 'Options'], ['controls', 'Controls']])}`;
 }
 
