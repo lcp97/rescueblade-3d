@@ -5,6 +5,8 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 
 **Play it in the browser:** https://lcp97.github.io/rescueblade-3d/ (keyboard, gamepad, or on-screen sticks on phones and tablets; add `?touch=1` to force them).
 
+**Install it on a phone:** open the link above, then on Android choose *Install app* (or *Add to Home screen*) from Chrome's menu; on iPhone or iPad tap Share in Safari, then *Add to Home Screen*. The installed game opens full screen and works offline. On iPhone, turn the phone sideways yourself: iOS does not let web apps lock the orientation or vibrate.
+
 ## What is in this first build
 
 Level 1 of RescueBlade, rebuilt as a free-flight 3D game in a cartoon style:
@@ -76,6 +78,8 @@ npm run build      # production build in dist/
 Every push to `main` is built, tested and published to GitHub Pages by `.github/workflows/ci.yml`.
 
 ## Layout
+
+- Installable web app: `public/manifest.webmanifest`, icons in `public/icons/` (made by `scripts/make-icons.py` with Pillow), iOS meta tags in `index.html`. `vite build` also writes `sw.js`, a service worker that stores every built and public file under a cache named after their hash, so each deploy replaces the offline copy (plugin in `vite.config.ts`, registered by `src/pwa.ts` in production only).
 
 - `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors. Tested in `src/sim/__tests__/`.
 - `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models.ts` everything else), faceted animated sea, chase camera. `merge.ts` keeps the drawing cheap: see Performance below.

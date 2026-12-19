@@ -10,10 +10,12 @@ import { Hud } from './ui/hud';
 import { LevelRecord, levelRecord, loadRecords, NewRecords, saveCompleted } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
 import { setHelpBindings } from './ui/hud';
+import { registerServiceWorker } from './pwa';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
+registerServiceWorker(import.meta.env.BASE_URL);
 
 /** What is on screen besides the flight: the main menu, the controls page, or a level. */
 type Screen = 'menu' | 'controls' | 'options' | 'level';
