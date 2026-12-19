@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SWELL } from '../sim/constants';
 import { Island, SceneryItem, rng, valueNoise } from '../sim/island';
 import { mergeInCells, mergeRigid, Part, toPart } from './merge';
 import {
@@ -223,28 +224,44 @@ export function buildTerrain(island: Island): THREE.Group {
 export class Sea {
   readonly mesh: THREE.Mesh;
   private readonly time = { value: 0 };
+  /** SeaSwell.ls: height in px (0 = calm), and the sim tick it is drawn at. */
+  private readonly swell = { value: 0 };
+  private readonly tick = { value: 0 };
 
   constructor(size: number, segments: number) {
     const geo = new THREE.PlaneGeometry(size, size, segments, segments).rotateX(-Math.PI / 2);
     const mat = new THREE.MeshPhongMaterial({ color: 0x2aa7c9, specular: 0x9fe8ff, shininess: 60, transparent: true, opacity: 0.8, flatShading: true });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
+      shader.uniforms.uSwell = this.swell;
+      shader.uniforms.uTick = this.tick;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uSwell;\nuniform float uTick;')
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           transformed.y += sin(position.x * 0.012 + uTime * 1.3) * 2.2
             + cos(position.z * 0.015 + uTime * 1.1) * 1.8
-            + sin((position.x + position.z) * 0.03 + uTime * 2.1) * 0.8;`,
+            + sin((position.x + position.z) * 0.03 + uTime * 2.1) * 0.8
+            + uSwell * sin((position.x * ${Math.cos(SWELL.dir).toFixed(6)} + position.z * ${Math.sin(SWELL.dir).toFixed(6)}) * ${SWELL.k.toFixed(8)} - uTick * ${SWELL.w.toFixed(8)});`,
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.receiveShadow = true;
   }
 
-  update(time: number): void {
+  /** Storm colours: a darker, greyer sea. */
+  setStorm(on: boolean): void {
+    const mat = this.mesh.material as THREE.MeshPhongMaterial;
+    mat.color.set(on ? 0x2f6f80 : 0x2aa7c9);
+    mat.specular.set(on ? 0x6b8790 : 0x9fe8ff);
+  }
+
+  /** `tick` may be fractional (interpolated between sim steps). Matches Island.swellAt. */
+  update(time: number, tick = 0, swell = 0): void {
     this.time.value = time;
+    this.tick.value = tick;
+    this.swell.value = swell;
   }
 }
 

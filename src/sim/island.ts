@@ -1,4 +1,4 @@
-import { TILE_WIDTH, TRAFFIC } from './constants';
+import { SWELL, TILE_WIDTH, TRAFFIC, WRECK } from './constants';
 import { LevelDef, TileType, Scenery, baseTileIndex, stripPosition } from './level';
 
 /**
@@ -25,7 +25,7 @@ export interface Helipad {
 
 export interface Obstacle {
   /** 'rigPart': a taller block on the rig (derrick, quarters), solid but drawn with the rig. */
-  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart';
+  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck';
   x: number;
   z: number;
   halfWidth: number;
@@ -83,6 +83,16 @@ export interface SurvivorSpot {
   raftIndex?: number;
   /** Index into Island.traffic of the aircraft he hangs from (YellowCopter.ls rider). */
   carrier?: number;
+  /** Where he clings to the ship wreck, in its frame: along, across, height above the waterline. */
+  wreckSeat?: [number, number, number];
+}
+
+/** A wrecked ship listing in the swell (ShipWreck.ls). */
+export interface WreckSpot {
+  x: number;
+  z: number;
+  /** Direction of its keel, radians. */
+  angle: number;
 }
 
 /** An inflatable life raft out at sea (LifeRaft.ls). */
@@ -236,6 +246,11 @@ export class Island {
   readonly gulls: GullFlight[] = [];
   readonly rafts: RaftSpot[] = [];
   readonly fires: FireSpot[] = [];
+  wreck: WreckSpot | null = null;
+  /** Current tick, set by the game each step: the swell moves with it. */
+  tick = 0;
+  /** SeaSwell.ls swellHeight. */
+  readonly swell: number;
   readonly traffic: TrafficRoute[] = [];
   /** Wooden pier next to the base: start on the shore, direction out to sea. */
   pier: { x: number; z: number; angle: number; length: number } | null = null;
@@ -254,6 +269,7 @@ export class Island {
     this.reach = types.map(tileReach);
     this.landHeight = types.map((t, i) => tileLandHeight(t, heights[i]));
     this.baseTile = baseTileIndex(level.map);
+    this.swell = level.swell ?? 0;
 
     // Helipads, on the coast at the middle of their tile.
     types.forEach((type, i) => {
@@ -329,6 +345,7 @@ export class Island {
     };
 
     this.placeOilRig();
+    this.placeWreck();
     this.placeScenery();
     this.placeRafts();
     this.placeTraffic();
@@ -449,8 +466,9 @@ export class Island {
     if (roof > -Infinity) return { type: TileType.Ground, height: roof, pad: -1 };
     const h = this.terrainHeight(x, z);
     if (h > 0.5) return { type: TileType.Ground, height: h, pad: -1 };
-    if (h > -SHALLOW_DEPTH) return { type: TileType.Shallows, height: 0, pad: -1 };
-    return { type: TileType.Sea, height: 0, pad: -1 };
+    const sea = this.swellAt(x, z);
+    if (h > -SHALLOW_DEPTH) return { type: TileType.Shallows, height: sea, pad: -1 };
+    return { type: TileType.Sea, height: sea, pad: -1 };
   }
 
   /** Strip position t pushed out to sea: first water deeper than `depth`, plus `extra`. */
@@ -499,6 +517,37 @@ export class Island {
     };
     part(-28, -28, 13, 13, deck + 100);
     part(30, 26, 29, 31, deck + 27);
+  }
+
+  /** ShipWreck.ls: out at sea, its keel along the coast, survivors on its deck. */
+  private placeWreck(): void {
+    const def = this.level.wreck;
+    if (!def) return;
+    const t = stripPosition(this.level, def.stageX);
+    const [x, z] = this.outAtSea(t, 40, 140);
+    const angle = this.tangentAngle(t);
+    this.wreck = { x, z, angle };
+    this.obstacles.push({ kind: 'wreck', x, z, halfWidth: WRECK.halfLength, halfDepth: WRECK.halfBeam, angle, base: -40, top: WRECK.deck });
+    def.people.forEach(([ox, oy], k) => {
+      const seat: [number, number, number] = [ox * 1.2, ((k % 3) - 1) * 12, WRECK.deck + Math.max(0, -oy) * 0.8];
+      const [wx, wz] = this.wreckPoint(seat[0], seat[1]);
+      this.survivors.push({ x: wx, z: wz, y: seat[2], raft: false, wreckSeat: seat });
+    });
+  }
+
+  /** World (x, z) of a point in the wreck's frame. */
+  wreckPoint(along: number, across: number): [number, number] {
+    const w = this.wreck!;
+    const c = Math.cos(w.angle);
+    const s = Math.sin(w.angle);
+    return [w.x + along * c - across * s, w.z + along * s + across * c];
+  }
+
+  /** SeaSwell.ls: height of the sea surface at (x, z), now or at another tick. */
+  swellAt(x: number, z: number, tick = this.tick): number {
+    if (this.swell === 0) return 0;
+    const along = x * Math.cos(SWELL.dir) + z * Math.sin(SWELL.dir);
+    return this.swell * Math.sin(along * SWELL.k - tick * SWELL.w);
   }
 
   /** LifeRaft.ls with the survivors that ride it (targetSprite), pushed out to sea. */

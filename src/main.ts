@@ -305,6 +305,12 @@ function handle(events: GameEvent[]): void {
       case 'sprayStop':
         sound.stop(8);
         break;
+      case 'crumpus':
+        sound.play('crumpus', 2, { pan: { x: e.x, y: 0, z: e.z } });
+        break;
+      case 'lightning':
+        sound.play('thunder', 9, { volume: 0.9 });
+        break;
       case 'fireOut':
         sound.play('points', 3);
         break;
@@ -503,6 +509,8 @@ function frame(now: number): void {
   // Hose loop while spraying, and the crackle of the nearest fire (Flames.ls channel 2).
   if (screen === 'level' && !paused) {
     if (game.hose.spraying) sound.play('hose', 8, { ifFree: true });
+    // Lightning.ls keeps the storm wind howling on its channel.
+    if (game.level.storm) sound.play('storm-wind', 10, { ifFree: true, volume: 0.5 });
     let near: (typeof game.fires)[number] | null = null;
     for (const f of game.fires) {
       if (f.state !== 'burning') continue;

@@ -95,6 +95,12 @@ export interface LevelDef {
   peopleName?: string;
   /** The copter carries the water nozzle (WaterNozzle.ls): holding the winch key sprays. */
   hose?: boolean;
+  /** SeaSwell.ls swellHeight: the sea rises and falls by this much. */
+  swell?: number;
+  /** Lightning.ls and a dark sky with rain. */
+  storm?: boolean;
+  /** ShipWreck.ls, with the survivors on it (Survivor sprites targeting the wreck: offsets from its centre). */
+  wreck?: { stageX: number; people: [number, number][] };
 }
 
 /** Parses the original map text. Throws when the three rows differ in length. */
@@ -216,6 +222,44 @@ export const LEVEL3: LevelDef = {
   hose: true,
 };
 
+/** Level 5 map, identical to extracted/rescueblade/assets/texts/6_005__Level5.txt. */
+export const LEVEL5_MAP_TEXT = `0,0,0,0,0,0,0,0,0,0,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,-20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+5,0,0,0,0,0,5,0,0,5,0,0,0,0,0,0,0,3,0,1,2,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,0,0`;
+
+export const LEVEL5: LevelDef = {
+  id: 'rb5',
+  number: 5,
+  name: 'Storm rescue',
+  goal: 'rescue',
+  startDamage: 0,
+  completeText: 'You saved every single survivor!',
+  briefingHint:
+    'A ship has run aground in the storm. Its crew clings to the wreck and to two life rafts, and one more hangs ' +
+    'under the yellow helicopter. Winch them up and bring them to the base: <b>twelve</b> must reach Rescue Control. ' +
+    'Waves crashing over the wreck push the copter down, and the swell lifts and drops everything at sea.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 360 * 30, damage: 10 }, silver: { ticks: 600 * 30, damage: 30 } },
+  map: parseMap(LEVEL5_MAP_TEXT),
+  missionText: "You are cleared for take off.\nHurry! They can't survive much longer!",
+  timeBonus: 5000,
+  // score.json frame 28: Bell Buoy sprites 57-59.
+  buoyStageX: [1600, 2600, 3000],
+  copterStageX: 257,
+  rescueTarget: 12,
+  rafts: [
+    { stageX: 3350, people: 3 },
+    { stageX: 4400, people: 2 },
+  ],
+  traffic: [{ stageX: 3000, stageY: 115, rider: true }],
+  // Sprite 86 (ShipWreck) and the seven Survivor sprites that target it.
+  wreck: { stageX: 3800, people: [[-100, -15], [-15, -17], [10, 0], [16, -16], [45, 10], [-30, 7], [-38, -7]] },
+  swell: 15,
+  storm: true,
+};
+
 /** Level 4 map, identical to extracted/rescueblade/assets/texts/6_004__Level4.txt. */
 export const LEVEL4_MAP_TEXT = `0,0,0,0,0,3,1,1,2,0,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,2,0,0,0,0,0,0,0,3,1,1,2,0,0,0,0
 0,0,0,0,0,0,0,10,10,0,0,0,0,0,-20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,10,20,10,0,0,0,0
@@ -255,7 +299,7 @@ export const LEVEL4: LevelDef = {
 };
 
 /** Levels built so far, in menu order. */
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4];
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5];
 
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have

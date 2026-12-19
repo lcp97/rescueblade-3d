@@ -32,7 +32,10 @@ export type SoundName =
   | 'get-tools'
   | `guy-up-${1 | 2 | 3 | 4 | 5 | 6 | 7}`
   | 'grab-gull'
-  | 'hose';
+  | 'hose'
+  | 'thunder'
+  | 'storm-wind'
+  | 'crumpus';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -76,6 +79,9 @@ const NAMES: SoundName[] = [
   'guy-up-7',
   'grab-gull',
   'hose',
+  'thunder',
+  'storm-wind',
+  'crumpus',
 ];
 
 export class Sound {
