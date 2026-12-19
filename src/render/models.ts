@@ -1394,3 +1394,99 @@ export function buildFuelRod(length: number): { root: THREE.Group; core: THREE.M
   root.add(core);
   return { root, core };
 }
+
+// ---------------------------------------------------------------------------
+// Level 7 snow fields (members 173-189).
+
+const SNOW = 0xf4f8ff;
+
+/** Research hut (SNOWCA_1): orange and teal cabins with snow on the roof and a stove pipe. */
+export function buildSnowCabin(hw: number, hd: number, height: number): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new RoundedBoxGeometry(hw * 1.2, height, hd * 2, 2, 2), 0xd9774a, hw * 0.4, height / 2, 0));
+  root.add(mesh(new RoundedBoxGeometry(hw * 0.8, height * 0.9, hd * 2 - 2, 2, 2), 0x2f7f93, -hw * 0.6, height * 0.45, 0));
+  root.add(mesh(new RoundedBoxGeometry(hw * 2 + 6, 6, hd * 2 + 6, 2, 2.5), SNOW, 0, height + 2, 0));
+  root.add(mesh(new THREE.CylinderGeometry(2.4, 2.4, 14, 10), 0x3a3d4a, -hw * 0.55, height + 8, -hd * 0.3));
+  for (const x of [hw * 0.1, hw * 0.75]) root.add(mesh(new THREE.BoxGeometry(8, 8, 1), 0x1d2a3a, x, height * 0.55, hd + 0.4));
+  root.add(mesh(new THREE.BoxGeometry(9, 16, 1), 0x1d1a18, -hw * 0.6, 8, hd + 0.3));
+  return root;
+}
+
+/**
+ * Radio mast (SNOWCO_1): a lattice tower with a dish, hinged at its foot. The
+ * returned `mast` group rotates around z to lean.
+ */
+export function buildCommTower(height: number): { root: THREE.Group; mast: THREE.Group } {
+  const root = new THREE.Group();
+  root.add(mesh(new RoundedBoxGeometry(16, 6, 16, 2, 1.5), 0x8a8d80, 0, 3, 0));
+  const mast = new THREE.Group();
+  mast.position.y = 4;
+  const w = 5;
+  for (const [x, z] of [
+    [-w, -w],
+    [w, -w],
+    [w, w],
+    [-w, w],
+  ]) {
+    mast.add(mesh(new THREE.CylinderGeometry(0.7, 0.9, height, 6), 0x9aa7b6, x * (1 - 0.3), height / 2, z * (1 - 0.3)));
+  }
+  for (let y = 8; y < height; y += 10) {
+    mast.add(mesh(new THREE.BoxGeometry(w * 1.6, 0.6, 0.6), 0x7d8a99, 0, y, w * 0.7));
+    mast.add(mesh(new THREE.BoxGeometry(w * 1.6, 0.6, 0.6), 0x7d8a99, 0, y, -w * 0.7));
+    mast.add(mesh(new THREE.BoxGeometry(0.6, 0.6, w * 1.6), 0x7d8a99, w * 0.7, y + 5, 0));
+    mast.add(mesh(new THREE.BoxGeometry(0.6, 0.6, w * 1.6), 0x7d8a99, -w * 0.7, y + 5, 0));
+  }
+  const dish = new THREE.Mesh(new THREE.SphereGeometry(7, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2.6), toonDouble(0xe8ecf2));
+  dish.position.set(0, height * 0.72, 6);
+  dish.rotation.x = Math.PI / 2;
+  mast.add(dish);
+  mast.add(mesh(new THREE.SphereGeometry(1.8, 10, 8), 0xe8262b, 0, height + 1, 0));
+  root.add(mast);
+  return { root, mast };
+}
+
+/** Snow lump (SNOWLU_1) over a buried researcher; scale y with how much is left. */
+export function buildSnowLump(): THREE.Mesh {
+  const m = new THREE.Mesh(latheY([
+    [26, 0],
+    [20, 6],
+    [10, 22],
+    [0, 32],
+  ]), toon(SNOW));
+  return m;
+}
+
+/** The snowball (SNOWBA_2): a lumpy white sphere of radius 1, scaled to its size. */
+export function buildSnowball(): THREE.Mesh {
+  const geo = new THREE.IcosahedronGeometry(1, 3);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const rand = rng(77);
+  for (let i = 0; i < pos.count; i++) {
+    const k = 1 + (rand() - 0.5) * 0.08;
+    pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k, pos.getZ(i) * k);
+  }
+  geo.computeVertexNormals();
+  return new THREE.Mesh(mergeVertices(geo), toon(0xeef3fb, { flat: false }));
+}
+
+/** Weather balloon (WEATHE_1): an orange blimp with a finned tail and an instrument pod. */
+export function buildWeatherBalloon(): THREE.Group {
+  const root = new THREE.Group();
+  const hull = new THREE.Mesh(latheX([
+    [-22, 0],
+    [-16, 9],
+    [0, 12],
+    [16, 9],
+    [22, 0],
+  ]), toon(0xf07a1c));
+  root.add(hull);
+  for (let k = 0; k < 4; k++) {
+    const fin = mesh(new THREE.BoxGeometry(10, 0.8, 9), 0xd45f10, -20, 0, 0);
+    fin.rotation.x = (k * Math.PI) / 2;
+    fin.position.set(-19, Math.sin((k * Math.PI) / 2) * 6, Math.cos((k * Math.PI) / 2) * 6);
+    root.add(fin);
+  }
+  root.add(mesh(new THREE.CylinderGeometry(0.3, 0.3, 14, 4), 0x3a3d4a, 0, -19, 0));
+  root.add(mesh(new RoundedBoxGeometry(6, 5, 6, 1, 1), 0xf7f3ea, 0, -27, 0));
+  return root;
+}

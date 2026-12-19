@@ -34,8 +34,9 @@ function islandImage(island: Island, size: number, range: number): HTMLCanvasEle
       const z = ((j + 0.5) / size - 0.5) * 2 * range;
       const h = island.terrainHeight(x, z);
       let r = 31, gg = 128, b = 166, a = 200;
-      if (h > 7) [r, gg, b] = h > 120 ? [168, 156, 134] : [96, 172, 70];
-      else if (h > 0) [r, gg, b] = [240, 214, 140];
+      const snow = island.level.theme === 'snow';
+      if (h > 7) [r, gg, b] = snow ? (h > 120 ? [214, 222, 240] : [238, 242, 250]) : h > 120 ? [168, 156, 134] : [96, 172, 70];
+      else if (h > 0) [r, gg, b] = snow ? [206, 220, 232] : [240, 214, 140];
       else if (h > -16) [r, gg, b] = [74, 190, 200];
       if (Math.hypot(x, z) > island.playRadius) a = 120;
       const k = (j * size + i) * 4;
@@ -126,13 +127,15 @@ export class Hud {
     $('obj-buoys-row').hidden = L.goal !== 'pads-buoys';
     $('obj-pads-row').hidden = L.goal !== 'pads-buoys';
     $('obj-pickups-row').hidden = L.goal !== 'pickups';
-    $('obj-fires-row').hidden = L.goal !== 'fires' && L.goal !== 'plant';
+    $('obj-fires-row').hidden = L.goal !== 'fires' && L.goal !== 'plant' && L.goal !== 'snow';
     $('obj-rods-row').hidden = L.goal !== 'plant';
-    $('obj-hazards-row').hidden = L.goal !== 'plant';
+    $('obj-masts-row').hidden = L.goal !== 'snow';
+    $('obj-hazards-row').hidden = L.goal !== 'plant' && L.goal !== 'snow';
+    $('obj-hazards-label').textContent = L.goal === 'snow' ? 'Mission tasks' : 'Fires out + rods cooled';
     $('obj-survivors-row').hidden = game.survivors.length === 0;
     $('obj-cabin-row').hidden = game.survivors.length === 0;
     // A rescue level: the survivors are the mission, not a bonus, and it ends at Rescue Control.
-    const rescue = L.goal === 'rescue' || L.goal === 'plant';
+    const rescue = L.goal === 'rescue' || L.goal === 'plant' || L.goal === 'snow';
     $('obj-base').hidden = rescue || L.goal === 'fires';
     $('obj-survivors-row').classList.toggle('bonus', !rescue);
     $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
@@ -261,7 +264,12 @@ export class Hud {
                   ['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, ''],
                   ['Fuel rods cooled', `${g.rods.filter((r) => r.state === 'cooled').length}/${g.rods.length}`, ''],
                 ]
-              : []) as [string, string, string][]),
+              : g.level.goal === 'snow'
+                ? [
+                    ['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, ''],
+                    ['Radio masts up', `${g.towers.filter((t) => t.state === 'up').length}/${g.towers.length}`, ''],
+                  ]
+                : []) as [string, string, string][]),
       ...((g.survivors.length
         ? [[`${g.level.peopleName ?? 'Survivors'} saved`, `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
         : []) as [string, string, string][]),
@@ -363,13 +371,20 @@ export class Hud {
     const cooled = g.rods.filter((r) => r.state === 'cooled').length;
     d.text('obj-rods', `${cooled}/${g.rods.length}`);
     d.cls('obj-rods-row', 'done', cooled === g.rods.length);
-    d.text('obj-hazards', `${Math.min(g.hazardsDone, g.hazardTarget)}/${g.hazardTarget}`);
-    d.cls('obj-hazards-row', 'done', g.hazardsDone >= g.hazardTarget);
+    const masts = g.towers.filter((t) => t.state === 'up').length;
+    d.text('obj-masts', `${masts}/${g.towers.length}`);
+    d.cls('obj-masts-row', 'done', masts === g.towers.length);
+    const tasks = g.level.goal === 'snow' ? g.snowDone : g.hazardsDone;
+    d.text('obj-hazards', `${Math.min(tasks, g.hazardTarget)}/${g.hazardTarget}`);
+    d.cls('obj-hazards-row', 'done', tasks >= g.hazardTarget);
     d.text('obj-pickups', `${got}/${g.pickups.length}`);
     d.cls('obj-pickups-row', 'done', got === g.pickups.length);
+    const snow = g.level.goal === 'snow';
     const savedOf = g.level.goal === 'rescue' || g.level.goal === 'plant' ? g.rescueTarget : g.survivors.length;
-    d.text('obj-survivors', `${saved}/${savedOf}`);
-    d.cls('obj-survivors-row', 'done', saved >= savedOf);
+    // On the snow fields a researcher counts once lifted aboard (Mission.ls level 7).
+    const savedNow = snow ? g.survivors.filter((s) => s.state === 'aboard' || s.state === 'home').length : saved;
+    d.text('obj-survivors', `${savedNow}/${savedOf}`);
+    d.cls('obj-survivors-row', 'done', savedNow >= savedOf);
     d.text('obj-cabin', `${g.cabinCount}/${CABIN.capacity}`);
     d.cls('obj-cabin-row', 'full', g.cabinFree <= 0);
 
@@ -411,7 +426,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod' }[target.kind];
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod', tower: 'Radio mast' }[target.kind];
       d.text('compass-label', `${label} · ${Math.round(dist / 5)} m`);
     }
     d.hidden('compass', !showCompass);
@@ -476,6 +491,29 @@ export class Hud {
         ctx.strokeStyle = '#1d1a2b';
         ctx.stroke();
       }
+    }
+    g.towers.forEach((t, i) => {
+      if (t.state === 'up') return;
+      const tip = g.towerTip(i);
+      const foot = g.island.towers[i];
+      const [x0, y0] = toMap(foot.x, foot.z);
+      const [x1, y1] = toMap(tip.x, tip.z);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#d33';
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    });
+    if (g.snowball) {
+      const [x, y] = toMap(g.snowball.x, g.snowball.z);
+      ctx.beginPath();
+      ctx.arc(x, y, 2 + g.snowball.radius / 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.strokeStyle = '#1d1a2b';
+      ctx.stroke();
     }
     for (const r of g.rods) {
       if (r.state === 'cooled') continue;

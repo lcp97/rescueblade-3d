@@ -1,4 +1,4 @@
-import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, FIRE, FUEL_ROD, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
+import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, COMM_TOWER, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -19,7 +19,7 @@ export interface MissionStats {
   treasures: number;
 }
 
-export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod';
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod' | 'tower';
 
 /** Flames.ls: #FLAME, then #DOWSED while the embers shrink, then #NULL. */
 export interface FireState {
@@ -88,6 +88,26 @@ export interface TransformerState {
   arc: 'man' | 'copter' | null;
   /** Where along the transformer the arc starts (boltOffset: 96 - 48 * random(3)). */
   from: number;
+}
+
+/** SnowBall.ls: rolled and grown by the rotor wash. */
+export interface SnowballState {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  radius: number;
+  /** The wash is blowing on it this tick. */
+  blown: boolean;
+  ploshCount: number;
+}
+
+/** CommTower.ls: #NULL leaning, #GRABBED on the cable, #UP. */
+export interface TowerState {
+  state: 'leaning' | 'cable' | 'up';
+  /** Lean from the vertical, degrees (the original's -tiltAngle). */
+  tilt: number;
 }
 
 /** WaterNozzle.ls */
@@ -166,6 +186,12 @@ export type GameEvent =
   | { type: 'rodCooled'; index: number; x: number; y: number; z: number }
   | { type: 'valveShut'; index: number; x: number; z: number }
   | { type: 'steamOn'; index: number; x: number; z: number }
+  | { type: 'dugOut'; index: number; x: number; z: number }
+  | { type: 'freed'; index: number }
+  | { type: 'snowHiss'; x: number; z: number }
+  | { type: 'snowballLost' }
+  | { type: 'towerHooked'; index: number }
+  | { type: 'towerUp'; index: number; x: number; z: number }
   | WinchEvent;
 
 /**
@@ -187,6 +213,8 @@ export class Game {
   rods: RodState[];
   valves: ValveState[];
   transformers: TransformerState[];
+  snowball: SnowballState | null;
+  towers: TowerState[];
   private plantSeed = 4321;
   /** Tick of the last lightning flash (Lightning.ls), or -1. */
   lightningTick = -1;
@@ -255,6 +283,9 @@ export class Game {
     this.rods = this.island.rods.map((r) => ({ ...r, startY: r.y, state: 'in', glow: 50, glowPtr: 1 }));
     this.valves = this.island.valves.map(() => ({ state: 'steam', angle: STEAM_VALVE.rest, vel: 0, shutTicks: 0, scalding: false }));
     this.transformers = this.island.transformers.map(() => ({ arc: null, from: 0 }));
+    this.snowball = this.island.snowball ? this.newSnowball() : null;
+    this.towers = this.island.towers.map(() => ({ state: 'leaning', tilt: COMM_TOWER.startTilt }));
+    for (const s of this.survivors) if (s.buried) s.lump = SNOW_SURVIVOR.lumpStart;
     this.wreck = this.island.wreck ? { bob: 0, spray: 1, sprayAlong: -100, bobPtr: 37, sprayPtr: 1 } : null;
     this.stepWind();
     this.timeBonus = level.timeBonus;
@@ -263,7 +294,7 @@ export class Game {
     this.padsToVisit =
       level.goal === 'pickups'
         ? [this.island.baseTile]
-        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant'
+        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant' || level.goal === 'snow'
           ? []
           : this.island.helipads.map((p) => p.tile);
     if (mode === 'mission') this.copter.damage = level.startDamage;
@@ -312,7 +343,9 @@ export class Game {
     this.wreckSpray();
     this.stepHose(input, events);
     this.stepWinch(input, events);
+    this.stepSnow(events);
     this.stepFires(events);
+    this.meltSnowball(events);
     this.stepPlant(events);
     this.runToCopter(events);
     this.landSurvivors(events);
@@ -673,6 +706,170 @@ export class Game {
     });
   }
 
+  private newSnowball(): SnowballState {
+    const { x, z } = this.island.snowball!;
+    const r = SNOWBALL.startRadius;
+    return { x, z, y: this.island.terrainHeight(x, z) + r * 0.9, vx: 0, vz: 0, radius: r, blown: false, ploshCount: 0 };
+  }
+
+  /** Pins the man to (x, y, z) and makes the copter pull against it; returns how far the cable is stretched. */
+  private anchorCable(x: number, y: number, z: number): { over: number; up: number; dx: number; dz: number } {
+    const c = this.copter;
+    const w = this.winch;
+    const [hx, hy, hz] = hookPoint(c);
+    const dx = x - hx;
+    const dy = y - hy;
+    const dz = z - hz;
+    const d = Math.hypot(dx, dy, dz);
+    const over = d - w.length;
+    if (over > 0 && d > 1e-6 && c.contact === 'none') {
+      const pull = Math.min(over * LOAD.rod, LOAD.maxPull);
+      c.vx += (dx / d) * pull;
+      c.vy += (dy / d) * pull;
+      c.vz += (dz / d) * pull;
+    }
+    w.x = x;
+    w.y = y + WINCH.feet;
+    w.z = z;
+    w.vx = w.vy = w.vz = 0;
+    return { over, up: d > 1e-6 ? -dy / d : 0, dx: -dx, dz: -dz };
+  }
+
+  /** Level 7: snow lumps (SnowSurvivor.ls), the snowball (SnowBall.ls) and the radio masts (CommTower.ls). */
+  private stepSnow(events: GameEvent[]): void {
+    if (!this.level.snow) return;
+    const c = this.copter;
+    const w = this.winch;
+    const alive = this.mission !== 'briefing' && c.damage < 100;
+    const S = SNOW_SURVIVOR;
+
+    // The cable guy (or the copter, with the cable in) near a buried researcher blows his snow away.
+    this.survivors.forEach((s, i) => {
+      s.blowing = false;
+      if (s.lump === undefined || s.state !== 'waiting' || s.lump <= S.lumpMin || !alive) return;
+      if (Math.hypot(w.x - s.x, w.z - s.z) < S.blowReach && Math.abs(w.y - s.y) < S.blowHeight) {
+        s.blowing = true;
+        s.lump = Math.max(S.lumpMin, s.lump - S.blowRate);
+        if (s.lump <= S.lumpMin) events.push({ type: 'dugOut', index: i, x: s.x, z: s.z });
+      }
+    });
+    // Hooked but frozen in: the cable must pull up for 40 ticks.
+    const it = w.item;
+    if (it?.kind === 'stuck') {
+      const s = this.survivors[it.index];
+      const a = this.anchorCable(s.x, s.y + 12, s.z);
+      if (a.over > 0 && a.up > 0) s.pull = (s.pull ?? 0) + 1;
+      if ((s.pull ?? 0) > S.pullTicks) {
+        w.item = { kind: 'survivor', index: it.index };
+        events.push({ type: 'freed', index: it.index });
+        events.push({ type: 'grab', kind: 'survivor', speech: w.speech });
+      }
+    }
+
+    // Radio masts: hook the tip, pull towards upright from above.
+    const T = COMM_TOWER;
+    this.island.towers.forEach((spot, i) => {
+      const st = this.towers[i];
+      if (st.state === 'up') return;
+      const tip = this.towerTip(i);
+      if (st.state === 'leaning') {
+        if (alive && !w.item && w.length > 0 && Math.hypot(w.x - tip.x, w.y - WINCH.feet - tip.y, w.z - tip.z) < T.grabRadius) {
+          st.state = 'cable';
+          w.item = { kind: 'tower', index: i };
+          events.push({ type: 'towerHooked', index: i });
+        }
+        return;
+      }
+      const a = this.anchorCable(tip.x, tip.y, tip.z);
+      // The copter is on the far side from the lean and above the tip: the mast comes up.
+      const back = c.x - tip.x;
+      const backZ = c.z - tip.z;
+      const against = -(back * Math.cos(spot.lean) + backZ * Math.sin(spot.lean));
+      if (a.over > 0 && a.up > 0 && against > 0) st.tilt -= T.pullStep;
+      if (st.tilt <= 0) {
+        st.tilt = 0;
+        st.state = 'up';
+        w.item = null;
+        events.push({ type: 'towerUp', index: i, x: spot.x, z: spot.z });
+        if (this.mission === 'running') this.addPoints(T.points, spot.x, spot.base + T.height, spot.z, events);
+      }
+    });
+
+    // The snowball.
+    const b = this.snowball;
+    if (!b) return;
+    const B = SNOWBALL;
+    b.blown = false;
+    const d = Math.hypot(b.x - c.x, b.z - c.z);
+    if (alive && d < B.reach && c.y - b.y < B.above && c.y > b.y - b.radius) {
+      const k = Math.max(0, 1 - Math.abs(d - B.reach / 2) / (B.reach / 2));
+      const nx = d > 1e-3 ? (b.x - c.x) / d : Math.cos(c.heading);
+      const nz = d > 1e-3 ? (b.z - c.z) / d : Math.sin(c.heading);
+      b.vx += nx * B.push * k;
+      b.vz += nz * B.push * k;
+      if (b.radius < B.maxRadius) b.radius += B.grow;
+      b.blown = true;
+    }
+    const isl = this.island;
+    b.vx *= B.friction;
+    b.vz *= B.friction;
+    const nx = b.x + b.vx;
+    const nz = b.z + b.vz;
+    const ground = isl.terrainHeight(nx, nz);
+    if (isl.surfaceAt(nx, nz).height > ground + 2) {
+      // Bumped into a building or a mast: it bounces back.
+      b.vx *= -0.5;
+      b.vz *= -0.5;
+    } else {
+      b.x = nx;
+      b.z = nz;
+    }
+    b.y = isl.terrainHeight(b.x, b.z) + b.radius * 0.9;
+    if (isl.terrainHeight(b.x, b.z) < -b.radius) {
+      // Rolled into the sea: a new one at the start (remake).
+      this.snowball = this.newSnowball();
+      events.push({ type: 'snowballLost' });
+      return;
+    }
+    // Every 4 ticks it smothers fires like a splash of water (gPloshX = Xpos).
+    if (++b.ploshCount >= B.ploshEvery) {
+      b.ploshCount = 0;
+      this.hose.splashes.push({ x: b.x, y: b.y, z: b.z });
+    }
+  }
+
+  /** SnowBall.ls gPloshX = -2: a fire took its splash, so it shrinks and slows. */
+  private meltSnowball(events: GameEvent[]): void {
+    const b = this.snowball;
+    if (!b || b.ploshCount !== 0) return;
+    if (!this.fires.some((f) => f.state === 'burning' && Math.hypot(f.x - b.x, f.z - b.z) < FIRE.hitRadius)) return;
+    if (b.radius > SNOWBALL.minRadius) b.radius -= SNOWBALL.melt;
+    b.vx *= SNOWBALL.slow;
+    b.vz *= SNOWBALL.slow;
+    events.push({ type: 'snowHiss', x: b.x, z: b.z });
+  }
+
+  /** Where the cable guy grabs mast i: 100 px up the mast. */
+  towerTip(i: number): { x: number; y: number; z: number } {
+    const spot = this.island.towers[i];
+    const a = (this.towers[i].tilt * Math.PI) / 180;
+    const along = COMM_TOWER.grabAlong;
+    return {
+      x: spot.x + Math.cos(spot.lean) * Math.sin(a) * along,
+      y: spot.base + Math.cos(a) * along,
+      z: spot.z + Math.sin(spot.lean) * Math.sin(a) * along,
+    };
+  }
+
+  /** Level 7 (Mission.ls gRescueCount): researchers on board or home, masts up and fires out. */
+  get snowDone(): number {
+    return (
+      this.survivors.filter((s) => s.state === 'aboard' || s.state === 'home').length +
+      this.towers.filter((t) => t.state === 'up').length +
+      this.fires.filter((f) => f.state !== 'burning').length
+    );
+  }
+
   /** SteamValve.ls STEAM.height without the random flicker: valveAngle + 70 + 40. */
   steamHeight(i: number): number {
     const st = this.valves[i];
@@ -747,7 +944,7 @@ export class Game {
 
   /** Survivors in the cabin, counting one on the cable. */
   get cabinCount(): number {
-    const onCable = this.winch.item?.kind === 'survivor' ? 1 : 0;
+    const onCable = this.winch.item?.kind === 'survivor' || this.winch.item?.kind === 'stuck' ? 1 : 0;
     return this.survivors.filter((s) => s.state === 'aboard').length + onCable;
   }
 
@@ -1031,6 +1228,7 @@ export class Game {
     if (this.level.goal === 'rescue') return this.rescued >= this.rescueTarget;
     if (this.level.goal === 'fires') return this.fires.every((f) => f.state !== 'burning');
     if (this.level.goal === 'plant') return this.rescued >= this.rescueTarget && this.hazardsDone >= this.hazardTarget;
+    if (this.level.goal === 'snow') return this.snowDone >= this.hazardTarget;
     return this.allBuoysRung;
   }
 
@@ -1057,6 +1255,13 @@ export class Game {
         if (r.state === 'out' || (r.state === 'in' && !this.winch.item)) options.push({ x: r.x, z: r.z, kind: 'rod' });
       }
       if (options.length === 0) for (const f of this.fires) if (f.state === 'burning') options.push({ x: f.x, z: f.z, kind: 'fire' });
+    }
+    if (this.level.goal === 'snow') {
+      if (!this.winch.item) for (const s of this.survivors) if (s.state === 'waiting') options.push({ x: s.x, z: s.z, kind: 'survivor' });
+      this.towers.forEach((t, i) => {
+        if (t.state === 'leaning') options.push({ x: this.island.towers[i].x, z: this.island.towers[i].z, kind: 'tower' });
+      });
+      for (const f of this.fires) if (f.state === 'burning') options.push({ x: f.x, z: f.z, kind: 'fire' });
     }
     if (this.level.goal === 'rescue' || this.level.goal === 'plant') {
       const aboard = this.survivors.filter((s) => s.state === 'aboard').length;

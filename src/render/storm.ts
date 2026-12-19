@@ -91,7 +91,16 @@ export class StormLayer {
     this.l.hemi.color.copy(night ? new THREE.Color(0x8d86c8) : this.base.sky);
     this.l.hemi.groundColor.copy(night ? new THREE.Color(0x5a3a3a) : this.base.ground);
     this.l.sun.color.copy(night ? new THREE.Color(0xc8d4ff) : this.base.sunColor);
-    if (night) {
+    if (game.level.theme === 'snow') {
+      // Arctic sky (ARCTIC_1): deep blue overhead, pink at the horizon.
+      skyMat.color.set(0xd9d2ff);
+      fog.color.set(0xe9d9f0);
+      (this.l.scene.background as THREE.Color).set(0xe9d9f0);
+      fog.near = this.base.near;
+      fog.far = this.base.far;
+      this.l.hemi.intensity = this.base.hemi;
+      this.l.sun.intensity = this.base.sun;
+    } else if (night) {
       // Dark purple sky turning red at the horizon, under a big moon.
       skyMat.color.set(0x3d2a5a);
       fog.color.set(0x3a2232);

@@ -14,6 +14,7 @@ import {
   buildReactor,
   buildRodLab,
   buildRodPod,
+  buildSnowCabin,
   buildTransformer,
   buildHelipad,
   buildLighthouse,
@@ -47,6 +48,11 @@ const SCRUB_DRY = new THREE.Color(0xa8a06c);
 const SCRUB_DEEP = new THREE.Color(0x56643a);
 const ASPHALT = new THREE.Color(0x55565b);
 const APRON = new THREE.Color(0xa7a59b);
+/** Snow island (level 7). */
+const SNOW_LOW = new THREE.Color(0xf2f6fb);
+const SNOW_HIGH = new THREE.Color(0xe3ecf7);
+const SNOW_BLUE = new THREE.Color(0xc9d8ec);
+const ICE = new THREE.Color(0xb8d4e0);
 const PLANT_KINDS = new Set(['cooling', 'reactor', 'rodLab', 'rodPod', 'valve', 'transformer']);
 
 /** Grid spacing of the terrain mesh, in stage pixels. */
@@ -107,10 +113,25 @@ function footpaths(island: Island): (x: number, z: number) => number {
 
 const tmp = new THREE.Color();
 /** Terrain colour from height, slope, a few noise layers and the footpaths. */
-function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0): THREE.Color {
+function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false): THREE.Color {
   const n1 = valueNoise(x, z, 90, 11);
   const n2 = valueNoise(x, z, 28, 12);
   const n3 = valueNoise(x, z, 9, 13);
+  if (snow) {
+    if (h < -2) {
+      out.copy(ICE).lerp(SEABED, smooth01(-2, -40, h + n2 * 3));
+      return out.multiplyScalar(1 + n3 * 0.04);
+    }
+    // Drifts with blue shade in hollows, grey rock on steep faces, an icy shore.
+    out.copy(SNOW_LOW).lerp(SNOW_HIGH, smooth01(0, 80, h + n1 * 14));
+    out.lerp(tmp.copy(SNOW_BLUE), smooth01(0.2, 0.9, -n2 * 0.8 - n1 * 0.4) * 0.6);
+    out.multiplyScalar(1 + n3 * 0.03);
+    const rock = tmp.copy(ROCK).lerp(ROCK_DARK, smooth01(-0.3, 0.6, n3 + n2 * 0.5));
+    out.lerp(rock, smooth01(0.55, 0.95, slope + n2 * 0.08) * 0.8);
+    out.lerp(tmp.copy(ICE), 1 - smooth01(-2, 3, h + n3 * 0.4));
+    out.lerp(tmp.copy(SNOW_BLUE).multiplyScalar(0.92), path * smooth01(4, 8, h) * 0.5);
+    return out;
+  }
   if (h < -2) {
     out.copy(WET_SAND).lerp(SEABED, smooth01(-2, -40, h + n2 * 3));
     return out.multiplyScalar(1 + n3 * 0.04);
@@ -178,7 +199,7 @@ export function buildTerrain(island: Island): THREE.Group {
     const z = pos.getZ(i);
     const h = pos.getY(i);
     const slope = Math.sqrt(Math.max(0, 1 - nor.getY(i) ** 2)) / Math.max(0.2, nor.getY(i));
-    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0);
+    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow');
     colors.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -476,6 +497,11 @@ export function buildWorld(island: Island): WorldView {
       rig.root.rotation.y = -o.angle;
       group.add(rig.root);
       flares.push(rig.flare);
+    } else if (o.kind === 'cabin') {
+      const cabin = buildSnowCabin(o.halfWidth, o.halfDepth, o.top - o.base);
+      cabin.position.set(o.x, o.base - 3, o.z);
+      cabin.rotation.y = -o.angle + Math.PI;
+      group.add(cabin);
     } else if (PLANT_KINDS.has(o.kind)) {
       group.add(buildPlantPart(island, o));
     } else if (o.kind === 'lighthouse') {
@@ -652,7 +678,8 @@ function buildBeachDecor(island: Island): THREE.Group {
     if (island.scenery.some((s) => s.kind !== 'grass' && s.kind !== 'flower' && Math.hypot(x - s.x, z - s.z) < 14)) continue;
     if (pier && Math.hypot(x - pier.x, z - pier.z) < 30) continue;
     const roll = rand();
-    const kind = roll < 0.4 ? 0 : roll < 0.65 ? 1 : roll < 0.8 ? 2 : 3;
+    // An icy shore has no shells or starfish, only driftwood and pebbles.
+    const kind = island.level.theme === 'snow' ? (roll < 0.3 ? 2 : 3) : roll < 0.4 ? 0 : roll < 0.65 ? 1 : roll < 0.8 ? 2 : 3;
     const obj = protos[kind][Math.floor(rand() * 3)];
     holder.position.set(x, y - 0.3, z);
     holder.rotation.set(0, rand() * Math.PI * 2, 0);

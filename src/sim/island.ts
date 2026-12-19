@@ -25,7 +25,7 @@ export interface Helipad {
 
 export interface Obstacle {
   /** 'rigPart': a taller block on the rig (derrick, quarters), solid but drawn with the rig. */
-  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck' | 'cooling' | 'reactor' | 'rodLab' | 'stack' | 'transformer' | 'valve' | 'rodPod';
+  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck' | 'cooling' | 'reactor' | 'rodLab' | 'stack' | 'transformer' | 'valve' | 'rodPod' | 'cabin' | 'mastFoot';
   x: number;
   z: number;
   halfWidth: number;
@@ -87,6 +87,16 @@ export interface SurvivorSpot {
   wreckSeat?: [number, number, number];
   /** Level 6: waiting on a roof, so he will not run to a landed copter. */
   roof?: boolean;
+  /** Level 7 (SnowSurvivor.ls): buried under a lump of snow, then stuck until pulled free. */
+  buried?: boolean;
+}
+
+/** CommTower.ls: a radio mast standing at (x, z), leaning towards `lean` (radians, world). */
+export interface TowerSpot {
+  x: number;
+  z: number;
+  base: number;
+  lean: number;
 }
 
 /** A wrecked ship listing in the swell (ShipWreck.ls). */
@@ -269,6 +279,9 @@ export class Island {
   readonly rods: RodSpot[] = [];
   readonly transformers: HazardSpot[] = [];
   readonly valves: HazardSpot[] = [];
+  readonly towers: TowerSpot[] = [];
+  /** Level 7 SnowBall.ls start. */
+  snowball: { x: number; z: number } | null = null;
   wreck: WreckSpot | null = null;
   /** Current tick, set by the game each step: the swell moves with it. */
   tick = 0;
@@ -324,7 +337,7 @@ export class Island {
     }
 
     // Lighthouse on the highest stretch of coast (not in the original map).
-    if (level.theme !== 'industrial') {
+    if (!level.theme || level.theme === 'tropical') {
       let best = -1;
       for (let i = 0; i < this.count; i++) {
         const near = this.helipads.some((p) => Math.abs(((p.tile - i + this.count + this.count / 2) % this.count) - this.count / 2) < 3);
@@ -370,6 +383,7 @@ export class Island {
     this.placeOilRig();
     this.placeWreck();
     this.placePlant();
+    this.placeSnow();
     this.placeScenery();
     this.placeRafts();
     this.placeTraffic();
@@ -631,8 +645,10 @@ export class Island {
       [Scenery.CoolingTower]: ['cooling', 46, 46, 150],
       [Scenery.Reactor]: ['reactor', 56, 46, 104],
       [Scenery.RodLab]: ['rodLab', 50, 38, 88],
+      [Scenery.SnowCabin]: ['cabin', 50, 20, 34],
     };
-    const ring = 0.58;
+    // Level 7's fires and masts stand inland, clear of Rescue Control.
+    const ring = L.snow ? 0.4 : 0.58;
     const buildings = new Map<number, Obstacle>();
     scenery.forEach((sc, i) => {
       const size = SIZE[sc as Scenery];
@@ -671,11 +687,11 @@ export class Island {
       const [x, z] = this.polar(t, this.coastRadius(t) * ring);
       return { x, z, y: this.terrainHeight(x, z), roof: false };
     };
-    P.fires.forEach(([sx, sy], k) => {
+    (P.fires ?? []).forEach(([sx, sy], k) => {
       const f = spot(sx, sy, k, 30);
       this.fires.push({ x: f.x, z: f.z, y: f.y, bare: true });
     });
-    P.workers.forEach(([sx, sy], k) => {
+    (P.workers ?? []).forEach(([sx, sy], k) => {
       const w = spot(sx, sy, k, 12);
       this.survivors.push({ x: w.x, z: w.z, y: w.y, raft: false, roof: w.roof || undefined });
     });
@@ -688,16 +704,48 @@ export class Island {
       list.push({ x, z, base, top: base + h, angle });
     };
     const T = TRANSFORMER;
-    for (const sx of P.transformers) hazard(sx, 0.45, T.halfWidth, T.halfDepth, T.height, 'transformer', this.transformers);
+    for (const sx of P.transformers ?? []) hazard(sx, 0.45, T.halfWidth, T.halfDepth, T.height, 'transformer', this.transformers);
     const V = STEAM_VALVE;
-    for (const sx of P.valves) hazard(sx, ring, V.halfWidth, V.halfDepth, V.height, 'valve', this.valves);
+    for (const sx of P.valves ?? []) hazard(sx, ring, V.halfWidth, V.halfDepth, V.height, 'valve', this.valves);
     const R = FUEL_ROD;
-    const pods: HazardSpot[] = [];
-    hazard(P.rodPods, ring, R.podHalfWidth, R.podHalfDepth, R.podHeight, 'rodPod', pods);
-    const pod = pods[0];
-    for (const dx of P.rods) {
-      const [x, z] = this.offset(pod, dx * 1.4, 0);
-      this.rods.push({ x, z, y: pod.top + R.showing - R.length });
+    if (P.rodPods !== undefined) {
+      const pods: HazardSpot[] = [];
+      hazard(P.rodPods, ring, R.podHalfWidth, R.podHalfDepth, R.podHeight, 'rodPod', pods);
+      const pod = pods[0];
+      for (const dx of P.rods ?? []) {
+        const [x, z] = this.offset(pod, dx * 1.4, 0);
+        this.rods.push({ x, z, y: pod.top + R.showing - R.length });
+      }
+    }
+  }
+
+  /**
+   * Level 7: the researchers buried in the snow, the snowball and the two
+   * leaning radio masts (each over one of the fires, as in score frame 32).
+   */
+  private placeSnow(): void {
+    const L = this.level;
+    const S = L.snow;
+    if (!S) return;
+    const ring = 0.55;
+    for (const sx of S.researchers) {
+      const t = stripPosition(L, sx);
+      const [x, z] = this.polar(t, this.coastRadius(t) * ring);
+      this.survivors.push({ x, z, y: this.terrainHeight(x, z), raft: false, buried: true });
+    }
+    {
+      const t = stripPosition(L, S.snowball);
+      const [x, z] = this.polar(t, this.coastRadius(t) * ring);
+      this.snowball = { x, z };
+    }
+    for (const sx of S.towers) {
+      const t = stripPosition(L, sx);
+      // The fire burns at the foot of the mast; the mast leans out to sea.
+      const [x, z] = this.polar(t, this.coastRadius(t) * 0.4 + 40);
+      const base = this.terrainHeight(x, z);
+      const lean = (t / this.count) * Math.PI * 2;
+      this.towers.push({ x, z, base, lean });
+      this.obstacles.push({ kind: 'mastFoot', x, z, halfWidth: 8, halfDepth: 8, angle: lean, base, top: base + 14 });
     }
   }
 
@@ -727,6 +775,7 @@ export class Island {
     for (const f of this.fires) placed.push({ x: f.x, z: f.z, r: 70 });
     for (const w of this.survivors) placed.push({ x: w.x, z: w.z, r: 16 });
     const industrial = this.level.theme === 'industrial';
+    const snowy = this.level.theme === 'snow';
     const fits = (x: number, z: number, r: number): boolean => placed.every((p) => Math.hypot(x - p.x, z - p.z) >= r + p.r);
     const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number): boolean => {
       const r = SCENERY_FOOTPRINT[kind] * scale;
@@ -782,7 +831,7 @@ export class Island {
 
     // Palms along the beaches, broadleaf trees, bushes and rocks inland.
     let big = 0;
-    for (let k = 0; k < 1600 && big < (industrial ? 70 : 210); k++) {
+    for (let k = 0; k < 1600 && big < (snowy ? 45 : industrial ? 70 : 210); k++) {
       const t = rand() * this.count;
       const u = Math.sqrt(rand()) * 0.97;
       const r = this.coastRadius(t) * u;
@@ -791,7 +840,10 @@ export class Island {
       if (y < 3 || blocked(x, z, 30) || pierBlocked(x, z)) continue;
       if (slope(x, z) > 0.9) continue;
       let kind: SceneryItem['kind'];
-      if (industrial) {
+      if (snowy) {
+        // Rocks breaking through the snow.
+        kind = 'rock';
+      } else if (industrial) {
         // Scrub and rubble round the plant.
         kind = rand() < 0.55 ? 'bush' : 'rock';
       } else if (u > 0.74) {
@@ -805,7 +857,7 @@ export class Island {
     }
 
     // Grass tufts and flowers on gentle grassy slopes.
-    for (let k = 0, tufts = 0; k < 6000 && tufts < (industrial ? 900 : 2600); k++) {
+    for (let k = 0, tufts = 0; k < 6000 && tufts < (snowy ? 0 : industrial ? 900 : 2600); k++) {
       const t = rand() * this.count;
       const r = this.coastRadius(t) * Math.sqrt(rand()) * 0.9;
       const [x, z] = this.polar(t, r);
@@ -816,7 +868,7 @@ export class Island {
 
     // Beach umbrellas in small groups on the sand.
     let groups = 0;
-    for (let k = 0; k < 400 && groups < (industrial ? 0 : 4); k++) {
+    for (let k = 0; k < 400 && groups < (industrial || snowy ? 0 : 4); k++) {
       const t = rand() * this.count;
       const [dx, dz] = this.polar(t, 1);
       let r = this.coastRadius(t) * 0.75;

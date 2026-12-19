@@ -341,6 +341,28 @@ function handle(events: GameEvent[]): void {
       case 'steamOn':
         sound.play('steam', 12, { pan: { x: e.x, y: 40, z: e.z } });
         break;
+      // Level 7 (SnowSurvivor.ls, CommTower.ls, SnowBall.ls channels).
+      case 'dugOut':
+        sound.play('dug-out', 4);
+        hud.toast('Researcher dug out! Winch them up');
+        break;
+      case 'freed':
+        sound.play('heave-out', 4);
+        break;
+      case 'towerHooked':
+        sound.play('heave', 4);
+        break;
+      case 'towerUp':
+        sound.play('heave-out', 4);
+        sound.play('points', 3);
+        hud.toast('Radio mast back up!');
+        break;
+      case 'snowHiss':
+        sound.play('hose', 3, { ifFree: true, pan: { x: e.x, y: 20, z: e.z } });
+        break;
+      case 'snowballLost':
+        hud.toast('The SnowBall rolled into the sea');
+        break;
       case 'start':
         hud.hidePanel();
         (document.activeElement as HTMLElement | null)?.blur();
@@ -549,7 +571,8 @@ function frame(now: number): void {
     if (steam) sound.play('steam', 12, { ifFree: true, volume: 0.7, pan: { x: steam.x, y: 40, z: steam.z } });
     else sound.stop(12);
     // A rod on the cable strains (HEAVEP_1 while #GRABBED).
-    if (game.winch.item?.kind === 'rod') sound.play('heave', 4, { ifFree: true, volume: 0.8 });
+    const strain = game.winch.item?.kind;
+    if (strain === 'rod' || strain === 'stuck' || strain === 'tower') sound.play('heave', 4, { ifFree: true, volume: 0.8 });
     if (near && Math.hypot(near.x - c.x, near.z - c.z) < 700) {
       sound.play('flames', 7, { ifFree: true, volume: 0.8, pan: { x: near.x, y: near.y + 40, z: near.z } });
     }
