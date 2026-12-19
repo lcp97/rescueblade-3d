@@ -15,6 +15,8 @@ export enum Scenery {
   HqLeft = 1,
   HqRight = 2,
   Palm = 3,
+  /** Burning palm tree (member 139, PALMTR_2): Flames.ls sits on it. */
+  BurningPalm = 7,
 }
 
 export interface LevelMap {
@@ -37,7 +39,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires';
 
 /** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
 export interface RaftDef {
@@ -91,6 +93,8 @@ export interface LevelDef {
   oilRigStageX?: number;
   /** Word for the people to rescue in the HUD and debrief. */
   peopleName?: string;
+  /** The copter carries the water nozzle (WaterNozzle.ls): holding the winch key sprays. */
+  hose?: boolean;
 }
 
 /** Parses the original map text. Throws when the three rows differ in length. */
@@ -183,6 +187,35 @@ export const LEVEL2: LevelDef = {
   copterStageX: 257,
 };
 
+/** Level 3 map, identical to extracted/rescueblade/assets/texts/6_003__Level3.txt. */
+export const LEVEL3_MAP_TEXT = `1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+50,50,48,30,20,0,-20,10,20,50,70,80,70,50,20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,10,20,10,0,0,10,30
+0,0,0,0,7,6,7,0,5,0,0,7,0,3,0,0,0,4,0,1,2,0,0,0,0,3,0,7,0,0,0,0,6,5,0,3,0,0,7,0,0,6,0,0`;
+
+export const LEVEL3: LevelDef = {
+  id: 'rb3',
+  number: 3,
+  name: 'Fire fighting',
+  goal: 'fires',
+  startDamage: 0,
+  completeText: 'Great fire fighting!',
+  briefingHint:
+    'Five palm trees are on fire. <b>Hold the winch key</b> to spray water from the hose under the copter, ' +
+    'and push the stick to swing the jet towards the flames (hold the brake too to stay put while you aim). ' +
+    'Keep your distance: flying near a fire fans it ' +
+    'and burns the copter. Tap the winch key as usual to lower the cable guy for fuel and tools.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 150 * 30, damage: 10 }, silver: { ticks: 270 * 30, damage: 30 } },
+  map: parseMap(LEVEL3_MAP_TEXT),
+  missionText: 'HOLD DOWN the winch key to spray!\nExtinguish all\nburning Palm Trees!',
+  timeBonus: 5000,
+  buoyStageX: [],
+  copterStageX: 257,
+  hose: true,
+};
+
 /** Level 4 map, identical to extracted/rescueblade/assets/texts/6_004__Level4.txt. */
 export const LEVEL4_MAP_TEXT = `0,0,0,0,0,3,1,1,2,0,0,0,3,1,1,1,1,1,1,1,5,4,1,1,1,1,1,1,2,0,0,0,0,0,0,0,3,1,1,2,0,0,0,0
 0,0,0,0,0,0,0,10,10,0,0,0,0,0,-20,25,40,50,20,0,0,0,0,10,30,40,40,30,10,0,0,0,0,0,0,0,0,10,20,10,0,0,0,0
@@ -222,7 +255,7 @@ export const LEVEL4: LevelDef = {
 };
 
 /** Levels built so far, in menu order. */
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL4];
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4];
 
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have

@@ -5,6 +5,7 @@ import { TileType } from '../sim/level';
 import type { Person } from './people';
 import { TICK_RATE, WINCH } from '../sim/constants';
 import { repaintCopter } from './copter';
+import { FireLayer } from './fire';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 
@@ -136,6 +137,7 @@ export class SceneView {
   private quality: 'low' | 'medium' | 'high' = 'high';
   private padBeacons: Beacon[] = [];
   private wreck: Wreck;
+  private fire: FireLayer;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
@@ -183,6 +185,7 @@ export class SceneView {
     );
     this.cable.visible = false;
     this.scene.add(this.cable);
+    this.fire = new FireLayer(this.scene);
     this.buildPickups();
 
     // Rotor wash: spray off the water and sand kicked up under the copter.
@@ -240,6 +243,7 @@ export class SceneView {
     };
     for (const sv of this.survivors) drop(sv.root);
     for (const r of this.rafts) drop(r);
+    this.fire.build(this.game.fires, this.quality === 'high');
     for (const t of this.traffic) {
       drop(t.model.root);
       drop(t.ladder);
@@ -553,6 +557,7 @@ export class SceneView {
     this.renderWinch(alpha);
     this.renderSurvivors(dt);
     this.renderTraffic(dt);
+    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, this.time, dt, g.wind);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * 0.02) * 200;

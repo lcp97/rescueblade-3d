@@ -1,4 +1,4 @@
-import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, GULL, MISSION, REMAKE, SURVIVOR, TICK_RATE, TRAFFIC, WIND } from './constants';
+import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, FIRE, GULL, MISSION, NOZZLE, REMAKE, SURVIVOR, TICK_RATE, TRAFFIC, WIND, WINCH } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -19,7 +19,46 @@ export interface MissionStats {
   treasures: number;
 }
 
-export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor';
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire';
+
+/** Flames.ls: #FLAME, then #DOWSED while the embers shrink, then #NULL. */
+export interface FireState {
+  x: number;
+  y: number;
+  z: number;
+  /** Flame height (thisHeight) and its speed (heightVel). */
+  height: number;
+  vel: number;
+  hits: number;
+  state: 'burning' | 'dying' | 'out';
+}
+
+/** A drop of water from the hose (WaterPlosh.ls). */
+export interface DropState {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  /** Ticks since it left the nozzle (the sprite grows as it falls). */
+  age: number;
+}
+
+/** WaterNozzle.ls */
+export interface HoseState {
+  spraying: boolean;
+  /** Ticks the winch key has been held (sprayWait). */
+  holdTicks: number;
+  /** Nozzle swing in degrees from straight down, as a world-space vector (x, z). */
+  swingX: number;
+  swingZ: number;
+  dropDelay: number;
+  drops: DropState[];
+  /** Where drops hit the ground or the sea this tick. */
+  splashes: { x: number; y: number; z: number }[];
+}
 
 /** YellowCopter.ls: #FLY, then #HIT, falling into the sea and sinking. */
 export interface TrafficState {
@@ -71,6 +110,9 @@ export type GameEvent =
   | { type: 'survivorsHome'; count: number; x: number; z: number }
   | { type: 'boarded'; x: number; y: number; z: number }
   | { type: 'trafficHit'; index: number; x: number; y: number; z: number }
+  | { type: 'sprayStart' }
+  | { type: 'sprayStop' }
+  | { type: 'fireOut'; index: number; x: number; y: number; z: number }
   | WinchEvent;
 
 /**
@@ -86,6 +128,8 @@ export class Game {
   survivors: SurvivorState[];
   gulls: GullState[];
   traffic: TrafficState[];
+  fires: FireState[];
+  hose: HoseState;
   /** Current wind as an acceleration (px/tick²) and its strength from 0 to 1. */
   wind = { x: 0, z: 0, strength: 0, angle: 0 };
   /** Multiplies the wind; 0 gives the calm of the original. */
@@ -136,6 +180,16 @@ export class Game {
       const [x, y, z, heading] = this.island.trafficAt(i, 0);
       return { state: 'fly', x, y, z, heading, spin: 0, roll: 0, lapTick: 0 };
     });
+    this.fires = this.island.fires.map((f) => ({ ...f, height: FIRE.maxHeight, vel: 0, hits: 0, state: 'burning' }));
+    this.hose = {
+      spraying: false,
+      holdTicks: 0,
+      swingX: 0,
+      swingZ: 0,
+      dropDelay: NOZZLE.dropEvery,
+      drops: Array.from({ length: NOZZLE.pool }, () => ({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0 })),
+      splashes: [],
+    };
     this.stepWind();
     this.timeBonus = level.timeBonus;
     // Level 2 only asks to land back at the base once every pickup is on board;
@@ -143,7 +197,7 @@ export class Game {
     this.padsToVisit =
       level.goal === 'pickups'
         ? [this.island.baseTile]
-        : level.goal === 'rescue'
+        : level.goal === 'rescue' || level.goal === 'fires'
           ? []
           : this.island.helipads.map((p) => p.tile);
     if (mode === 'mission') this.copter.damage = level.startDamage;
@@ -173,7 +227,9 @@ export class Game {
     const c = this.copter;
     if (this.mode === 'free') c.fuel = 100;
     const damageBefore = c.damage;
-    const ev = stepCopter(c, input, this.island);
+    // Remake: spraying with the brake held, the stick only aims the jet and the copter holds still.
+    const aimOnly = !!this.level.hose && this.hose.spraying && input.brake;
+    const ev = stepCopter(c, aimOnly ? { ...input, pitch: 0, roll: 0 } : input, this.island);
     if (this.mode === 'free') c.fuel = 100;
     if (ev.splash) events.push({ type: 'splash' });
     if (ev.hit) events.push({ type: 'hit' });
@@ -185,7 +241,9 @@ export class Game {
     this.collideBuoys(events);
     this.collideGulls(events);
     this.collideTraffic(events);
+    this.stepHose(input, events);
     this.stepWinch(input, events);
+    this.stepFires(events);
     this.runToCopter(events);
     this.landSurvivors(events);
     if (this.mission === 'running') {
@@ -242,6 +300,120 @@ export class Game {
     this.gulls.forEach((g, i) => {
       if (g.state !== 'fly') return;
       [g.x, g.y, g.z] = this.island.gullAt(i, t);
+    });
+  }
+
+  /**
+   * WaterNozzle.ls: holding the winch key for 15 ticks starts the hose and
+   * winds the cable up; the stick swings the nozzle towards where it pushes,
+   * and it drifts back to straight down. A drop leaves every 3 ticks.
+   */
+  private stepHose(input: Controls, events: GameEvent[]): void {
+    const h = this.hose;
+    h.splashes = [];
+    const c = this.copter;
+    if (this.level.hose) {
+      const alive = (this.mission === 'running' || this.mission === 'complete') && c.damage < 100;
+      const held = alive && !!input.winch;
+      if (held) {
+        if (!h.spraying && ++h.holdTicks >= NOZZLE.holdTicks) {
+          h.spraying = true;
+          // cableGuy.cableState = #GOUP; the release that ends the spray must not lower it again.
+          this.winch.lowering = false;
+          this.winch.heldTicks = Math.max(this.winch.heldTicks, WINCH.tapTicks);
+          events.push({ type: 'sprayStart' });
+        }
+      } else {
+        h.holdTicks = 0;
+        if (h.spraying) {
+          h.spraying = false;
+          events.push({ type: 'sprayStop' });
+        }
+      }
+      // Arrow keys swing the nozzle (nozzleAngle +/- 6, then * 0.95).
+      const fx = Math.cos(c.heading);
+      const fz = Math.sin(c.heading);
+      const dx = input.pitch * fx - input.roll * fz;
+      const dz = input.pitch * fz + input.roll * fx;
+      h.swingX = (h.swingX + dx * NOZZLE.swingStep) * NOZZLE.swingDecay;
+      h.swingZ = (h.swingZ + dz * NOZZLE.swingStep) * NOZZLE.swingDecay;
+      if (h.spraying) {
+        if (++h.dropDelay >= NOZZLE.dropEvery) {
+          h.dropDelay = 0;
+          const d = h.drops.find((dd) => !dd.active);
+          if (d) {
+            const a = (Math.hypot(h.swingX, h.swingZ) * Math.PI) / 180;
+            const n = Math.hypot(h.swingX, h.swingZ) || 1;
+            const side = NOZZLE.dropSpeed * Math.sin(a);
+            Object.assign(d, {
+              active: true,
+              x: c.x,
+              y: c.y - NOZZLE.dropBelow,
+              z: c.z,
+              vx: (side * h.swingX) / n,
+              vy: -NOZZLE.dropSpeed * Math.cos(a),
+              vz: (side * h.swingZ) / n,
+              age: 0,
+            });
+          }
+        }
+      } else {
+        h.dropDelay = NOZZLE.dropEvery;
+      }
+    }
+    // WaterPlosh.ls: the drops fly on even after the hose stops.
+    for (const d of h.drops) {
+      if (!d.active) continue;
+      d.vy -= NOZZLE.gravity;
+      d.x += d.vx;
+      d.y += d.vy;
+      d.z += d.vz;
+      d.vx *= NOZZLE.dragH;
+      d.vz *= NOZZLE.dragH;
+      d.vy *= NOZZLE.dragV;
+      d.age++;
+      const ground = this.island.surfaceAt(d.x, d.z).height;
+      if (d.y <= ground) {
+        d.active = false;
+        h.splashes.push({ x: d.x, y: ground, z: d.z });
+      }
+    }
+  }
+
+  /**
+   * Flames.ls: each flame springs back to full height; a splash close by
+   * knocks it down, and the copter close by fans it and gets burnt. It goes
+   * out below 40 px or after 50 hits, for 500 points.
+   */
+  private stepFires(events: GameEvent[]): void {
+    const c = this.copter;
+    const splashes = [...this.hose.splashes];
+    this.fires.forEach((f, i) => {
+      if (f.state === 'out') return;
+      if (f.state === 'dying') {
+        f.height -= FIRE.dieRate;
+        if (f.height <= 2) f.state = 'out';
+        return;
+      }
+      f.vel += (FIRE.maxHeight - f.height) * FIRE.spring;
+      // One splash per tick puts out one bit of one fire (gPloshX = -2).
+      const k = splashes.findIndex((p) => Math.hypot(p.x - f.x, p.z - f.z) < FIRE.hitRadius);
+      if (k >= 0) {
+        splashes.splice(k, 1);
+        f.vel -= FIRE.hitKnock;
+        f.hits++;
+      }
+      if (this.mission !== 'briefing' && Math.hypot(c.x - f.x, c.z - f.z) < FIRE.heatRadius && c.y < f.y + f.height + FIRE.heatAbove) {
+        if (c.damage < 100) c.damage = Math.min(100, c.damage + FIRE.heatDamage);
+        f.vel += FIRE.heatFan;
+      }
+      f.vel *= FIRE.damping;
+      f.height += f.vel;
+      if (f.height < FIRE.outHeight || f.hits >= FIRE.outHits) {
+        f.state = 'dying';
+        events.push({ type: 'fireOut', index: i, x: f.x, y: f.y, z: f.z });
+        if (this.mission === 'running') this.addPoints(FIRE.points, f.x, f.y + 60, f.z, events);
+      }
     });
   }
 
@@ -586,6 +758,7 @@ export class Game {
   get goalsDone(): boolean {
     if (this.level.goal === 'pickups') return this.pickups.every((p) => p.state === 'delivered');
     if (this.level.goal === 'rescue') return this.rescued >= this.rescueTarget;
+    if (this.level.goal === 'fires') return this.fires.every((f) => f.state !== 'burning');
     return this.allBuoysRung;
   }
 
@@ -602,6 +775,9 @@ export class Game {
     for (const b of this.buoys) if (!b.rung) options.push({ x: b.x, z: b.z, kind: 'buoy' });
     if (this.level.goal === 'pickups' && !this.winch.item) {
       for (const p of this.pickups) if (p.state === 'waiting') options.push({ x: p.x, z: p.z, kind: 'pickup' });
+    }
+    if (this.level.goal === 'fires') {
+      for (const f of this.fires) if (f.state === 'burning') options.push({ x: f.x, z: f.z, kind: 'fire' });
     }
     if (this.level.goal === 'rescue') {
       const aboard = this.survivors.filter((s) => s.state === 'aboard').length;

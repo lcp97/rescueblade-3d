@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { COPTER } from '../constants';
+import { COPTER, FIRE } from '../constants';
+
+const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL4, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -946,5 +948,107 @@ describe('level 4: oil rig', () => {
     expect(levelUnlocked(4, () => false)).toBe(false);
     expect(levelUnlocked(4, (id) => id === 'rb1')).toBe(false);
     expect(levelUnlocked(4, (id) => id === 'rb1' || id === 'rb2' || id === 'rb3')).toBe(true);
+  });
+});
+
+describe('level 3: fire fighting', () => {
+  test('five burning palms, on land, where the original map has them', () => {
+    const g = new Game(LEVEL3);
+    expect(g.fires.length).toBe(5);
+    for (const f of g.fires) {
+      expect(f.y).toBeGreaterThan(3);
+      expect(f.state).toBe('burning');
+      // On the tile of a scenery 7 palm (Flames.ls sprites sit on them).
+      expect(LEVEL3.map.scenery[Math.floor(g.island.stripAt(f.x, f.z))]).toBe(7);
+    }
+    expect(g.padsToVisit).toEqual([]);
+    expect(g.nextTarget()?.kind).toBe('fire');
+  });
+
+  test('holding the winch key sprays after 15 ticks and winds the cable up; a tap still lowers it', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    c.y = 200;
+    const hover = (winch: boolean) => (gg: Game) => ({ ...NO_CONTROLS, winch, lift: clamp((200 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) });
+    // Tap: the cable guy goes down, no water.
+    run(g, 3, hover(true));
+    run(g, 2, hover(false));
+    expect(g.winch.lowering).toBe(true);
+    expect(g.hose.spraying).toBe(false);
+    // Hold: after 15 ticks the hose starts and the cable winds up.
+    const ev = run(g, 20, hover(true));
+    expect(ev.some((e) => e.type === 'sprayStart')).toBe(true);
+    expect(g.hose.spraying).toBe(true);
+    expect(g.winch.lowering).toBe(false);
+    expect(g.hose.drops.some((d) => d.active)).toBe(true);
+    // Letting go stops the water and does not lower the cable again.
+    const ev2 = run(g, 2, hover(false));
+    expect(ev2.some((e) => e.type === 'sprayStop')).toBe(true);
+    expect(g.winch.lowering).toBe(false);
+  });
+
+  test('the stick swings the nozzle towards where it pushes, and it drifts back', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    c.heading = 0;
+    run(g, 30, { ...NO_CONTROLS, pitch: 1 });
+    // Forward is +x at heading 0: nozzleAngle settles towards 6 / 0.05 * 0.95 = 114 degrees.
+    expect(g.hose.swingX).toBeGreaterThan(60);
+    expect(Math.abs(g.hose.swingZ)).toBeLessThan(1);
+    run(g, 90, NO_CONTROLS);
+    expect(Math.abs(g.hose.swingX)).toBeLessThan(2);
+  });
+
+  test('spraying from beside a fire puts it out and finishes the mission with the last one', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    for (const f of g.fires.slice(1)) f.state = 'out';
+    const f = g.fires[0];
+    // Hover beside the fire, clear of the heat, pushing towards it: the jet swings forward onto it.
+    c.heading = 0;
+    const hold = (gg: Game) => {
+      gg.copter.x = f.x - 130;
+      gg.copter.z = f.z;
+      gg.copter.vx = gg.copter.vz = 0;
+      gg.copter.heading = 0;
+      return { ...NO_CONTROLS, winch: true, pitch: 1, lift: clamp((f.y + 180 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    };
+    c.y = f.y + 180;
+    const ev = run(g, 600, hold);
+    expect(ev.some((e) => e.type === 'fireOut')).toBe(true);
+    expect(g.mission).toBe('complete');
+    expect(c.damage).toBe(0);
+  });
+
+  test('with the brake held while spraying, the stick aims the jet but the copter stays put', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const c = g.copter;
+    c.y = 200;
+    c.heading = 0;
+    const x0 = c.x;
+    run(g, 60, (gg) => ({ ...NO_CONTROLS, winch: true, brake: gg.hose.spraying, pitch: gg.hose.spraying ? 1 : 0, lift: clamp((200 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
+    expect(g.hose.swingX).toBeGreaterThan(60);
+    expect(Math.abs(c.x - x0)).toBeLessThan(5);
+  });
+
+  test('flying low over a fire fans it and burns the copter (1% per tick)', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const f = g.fires[0];
+    const c = g.copter;
+    const hold = (gg: Game) => {
+      gg.copter.x = f.x + 40;
+      gg.copter.z = f.z;
+      gg.copter.vx = gg.copter.vz = 0;
+      return { ...NO_CONTROLS, lift: clamp((f.y + 120 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) };
+    };
+    c.y = f.y + 120;
+    run(g, 10, hold);
+    expect(c.damage).toBeGreaterThanOrEqual(9);
+    expect(f.height).toBeGreaterThan(FIRE_MAX);
   });
 });

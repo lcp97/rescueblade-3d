@@ -465,6 +465,44 @@ export function buildPalm(seed = 1): THREE.Group {
   return root;
 }
 
+/** A palm on fire (Flames.ls on member 139): charred trunk and scorched, drooping fronds. */
+export function buildBurntPalm(seed = 1): THREE.Group {
+  const rand = rng(seed);
+  const root = new THREE.Group();
+  const lean = 5 + rand() * 6;
+  const top = new THREE.Vector3(lean * 1.3, 48, 0);
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(lean * 0.2, 16, 0),
+    new THREE.Vector3(lean * 0.7, 33, 0),
+    top,
+  ]);
+  root.add(trunk(curve, 3.8, 2.2, 9, 0x3b2d24));
+  const crown = new THREE.Group();
+  crown.position.copy(top);
+  const burnt = [0x4a3a2a, 0x2e2620, 0x5c4630];
+  const n = 6;
+  for (let i = 0; i < n; i++) {
+    const geo = frondGeometry(14 + rand() * 8, 3.5, 0.9 + rand() * 0.3);
+    const leaf = new THREE.Mesh(geo, toonDouble(burnt[i % burnt.length]));
+    leaf.rotation.order = 'YZX';
+    leaf.rotation.y = (i / n) * Math.PI * 2 + rand() * 0.5;
+    leaf.rotation.z = -0.3 + (rand() - 0.5) * 0.4;
+    crown.add(leaf);
+  }
+  root.add(crown);
+  // Scorched ground round the foot.
+  const scorch = new THREE.Mesh(
+    new THREE.CircleGeometry(26, 20).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x1d1714, transparent: true, opacity: 0.55, depthWrite: false }),
+  );
+  scorch.position.y = 0.6;
+  scorch.userData.noOutline = true;
+  root.add(scorch);
+  shadows(root, true, false);
+  return root;
+}
+
 /** Round broadleaf tree for the island interior. */
 export function buildTree(seed = 1): THREE.Group {
   const rand = rng(seed);

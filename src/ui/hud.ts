@@ -120,11 +120,12 @@ export class Hud {
     $('obj-buoys-row').hidden = L.goal !== 'pads-buoys';
     $('obj-pads-row').hidden = L.goal !== 'pads-buoys';
     $('obj-pickups-row').hidden = L.goal !== 'pickups';
+    $('obj-fires-row').hidden = L.goal !== 'fires';
     $('obj-survivors-row').hidden = game.survivors.length === 0;
     $('obj-cabin-row').hidden = game.survivors.length === 0;
     // A rescue level: the survivors are the mission, not a bonus, and it ends at Rescue Control.
     const rescue = L.goal === 'rescue';
-    $('obj-base').hidden = rescue;
+    $('obj-base').hidden = rescue || L.goal === 'fires';
     $('obj-survivors-row').classList.toggle('bonus', !rescue);
     $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
     this.displayDamage = game.copter.damage;
@@ -244,7 +245,9 @@ export class Hud {
           ]
         : g.level.goal === 'pickups'
           ? [['Pickups', `${g.pickups.filter((p) => p.state === 'delivered').length}/${g.pickups.length}`, '']]
-          : []) as [string, string, string][]),
+          : g.level.goal === 'fires'
+            ? [['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, '']]
+            : []) as [string, string, string][]),
       ...((g.survivors.length
         ? [[`${g.level.peopleName ?? 'Survivors'} saved`, `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
         : []) as [string, string, string][]),
@@ -340,6 +343,9 @@ export class Hud {
     d.cls('obj-base', 'done', g.mission === 'complete');
     const saved = g.survivors.filter((s) => s.state === 'home').length;
     const got = g.pickups.filter((p) => p.state === 'delivered').length;
+    const out = g.fires.filter((f) => f.state !== 'burning').length;
+    d.text('obj-fires', `${out}/${g.fires.length}`);
+    d.cls('obj-fires-row', 'done', out === g.fires.length);
     d.text('obj-pickups', `${got}/${g.pickups.length}`);
     d.cls('obj-pickups-row', 'done', got === g.pickups.length);
     const savedOf = g.level.goal === 'rescue' ? g.rescueTarget : g.survivors.length;
@@ -386,7 +392,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor' }[target.kind];
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire' }[target.kind];
       d.text('compass-label', `${label} · ${Math.round(dist / 5)} m`);
     }
     d.hidden('compass', !showCompass);
@@ -451,6 +457,18 @@ export class Hud {
         ctx.strokeStyle = '#1d1a2b';
         ctx.stroke();
       }
+    }
+    for (const f of g.fires) {
+      if (f.state !== 'burning') continue;
+      const [x, y] = toMap(f.x, f.z);
+      ctx.beginPath();
+      ctx.moveTo(x, y - 6);
+      ctx.quadraticCurveTo(x + 5, y, x, y + 4);
+      ctx.quadraticCurveTo(x - 5, y, x, y - 6);
+      ctx.fillStyle = '#ff8a2a';
+      ctx.fill();
+      ctx.strokeStyle = '#1d1a2b';
+      ctx.stroke();
     }
     for (const o of g.island.obstacles) {
       if (o.kind !== 'oilrig') continue;
