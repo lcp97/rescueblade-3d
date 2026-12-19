@@ -31,7 +31,8 @@ export type SoundName =
   | 'get-fuel'
   | 'get-tools'
   | `guy-up-${1 | 2 | 3 | 4 | 5 | 6 | 7}`
-  | 'grab-gull';
+  | 'grab-gull'
+  | 'hose';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -74,6 +75,7 @@ const NAMES: SoundName[] = [
   'guy-up-6',
   'guy-up-7',
   'grab-gull',
+  'hose',
 ];
 
 export class Sound {
@@ -179,6 +181,12 @@ export class Sound {
     };
     this.channels.set(channel, src);
     src.start();
+  }
+
+  /** Stops one channel (puppetSound(n, 0)). */
+  stop(channel: number): void {
+    this.channels.get(channel)?.stop();
+    this.channels.delete(channel);
   }
 
   /** Stops every channel (Mission.ls does this when leaving a level). */

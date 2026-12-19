@@ -299,6 +299,15 @@ function knock(strength: number, sparks = true): void {
 function handle(events: GameEvent[]): void {
   for (const e of events) {
     switch (e.type) {
+      case 'sprayStart':
+        sound.play('hose', 8);
+        break;
+      case 'sprayStop':
+        sound.stop(8);
+        break;
+      case 'fireOut':
+        sound.play('points', 3);
+        break;
       case 'start':
         hud.hidePanel();
         (document.activeElement as HTMLElement | null)?.blur();
@@ -491,6 +500,18 @@ function frame(now: number): void {
   sound.setEngine(game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
   const l = view.listener();
   sound.setListener(l.pos, l.forward);
+  // Hose loop while spraying, and the crackle of the nearest fire (Flames.ls channel 2).
+  if (screen === 'level' && !paused) {
+    if (game.hose.spraying) sound.play('hose', 8, { ifFree: true });
+    let near: (typeof game.fires)[number] | null = null;
+    for (const f of game.fires) {
+      if (f.state !== 'burning') continue;
+      if (!near || Math.hypot(f.x - c.x, f.z - c.z) < Math.hypot(near.x - c.x, near.z - c.z)) near = f;
+    }
+    if (near && Math.hypot(near.x - c.x, near.z - c.z) < 700) {
+      sound.play('flames', 7, { ifFree: true, volume: 0.8, pan: { x: near.x, y: near.y + 40, z: near.z } });
+    }
+  }
 
   hints.update(game, paused ? 0 : dt);
   view.render(prev, cur, paused ? 1 : acc / TICK_SECONDS, paused ? 0 : dt);

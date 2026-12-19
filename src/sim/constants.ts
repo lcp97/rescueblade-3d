@@ -284,3 +284,46 @@ export const TRAFFIC = {
   /** Remake: the survivor hangs this far under the skids, on a rope ladder. */
   riderBelow: 56,
 } as const;
+
+/** WaterNozzle.ls and WaterPlosh.ls: the hose under the copter (levels 3 and 6). */
+export const NOZZLE = {
+  /** Hold the winch key this long to start spraying (sprayWait >= 15); the cable winds up. */
+  holdTicks: 15,
+  /** Swing per tick towards the pushed direction, and decay back to straight down. */
+  swingStep: 6,
+  swingDecay: 0.95,
+  /** One drop of water every 3 ticks from a pool of 10 sprites. */
+  dropEvery: 3,
+  pool: 10,
+  /** Launch speed along the nozzle, px per tick, from 10 px under the copter. */
+  dropSpeed: 8,
+  dropBelow: 10,
+  /** Per tick: gravity, then drag on the horizontal and vertical speed. */
+  gravity: 0.8,
+  dragH: 0.98,
+  dragV: 0.95,
+} as const;
+
+/** Flames.ls: burning palm trees. */
+export const FIRE = {
+  /** Sprite height of a full flame. */
+  maxHeight: 183,
+  /** Spring back towards full height, and damping of that speed. */
+  spring: 0.018,
+  damping: 0.8,
+  /** A splash within this distance knocks the flame down (original: 100 px on the strip). */
+  hitRadius: 100,
+  hitKnock: 6.4,
+  /** Out below this height or after this many hits. */
+  outHeight: 40,
+  outHits: 50,
+  points: 500,
+  /** The copter within 80 px fans the flames and takes 1% damage per tick. */
+  heatRadius: 80,
+  heatDamage: 1,
+  heatFan: 2,
+  /** Remake: the heat reaches this far above the top of the flame. */
+  heatAbove: 60,
+  /** Dying embers shrink by this much per tick (#DOWSED). */
+  dieRate: 1,
+} as const;

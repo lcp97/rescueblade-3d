@@ -109,6 +109,14 @@ export interface TrafficRoute {
   rider: boolean;
 }
 
+/** A burning palm tree (Flames.ls on scenery 7). */
+export interface FireSpot {
+  x: number;
+  z: number;
+  /** Ground height at the foot of the palm. */
+  y: number;
+}
+
 /** A seagull's circle (SeaGull.ls flies along the strip; here they circle). */
 export interface GullFlight {
   cx: number;
@@ -227,6 +235,7 @@ export class Island {
   readonly survivors: SurvivorSpot[] = [];
   readonly gulls: GullFlight[] = [];
   readonly rafts: RaftSpot[] = [];
+  readonly fires: FireSpot[] = [];
   readonly traffic: TrafficRoute[] = [];
   /** Wooden pier next to the base: start on the shore, direction out to sea. */
   pier: { x: number; z: number; angle: number; length: number } | null = null;
@@ -566,6 +575,20 @@ export class Island {
       return lx > -40 && lx < p.length + 20 && Math.abs(lz) < 40;
     };
 
+    // Burning palms first: nothing else may grow into the fire.
+    scenery.forEach((s, i) => {
+      if (s !== Scenery.BurningPalm) return;
+      for (let k = 0; k < 400; k++) {
+        const t = i + 0.3 + rand() * 0.4;
+        const r = this.coastRadius(t) * (0.5 + rand() * 0.3);
+        const [x, z] = this.polar(t, r);
+        const y = this.terrainHeight(x, z);
+        if (y < 4 || slope(x, z) > 0.4 || blocked(x, z, 60) || pierBlocked(x, z) || !fits(x, z, 70)) continue;
+        this.fires.push({ x, z, y });
+        placed.push({ x, z, r: 70 });
+        return;
+      }
+    });
     if (this.level.mapPickups) this.placeMapPickups(blocked, pierBlocked, slope, fits, placed);
     if (this.level.testProps) this.placePickups(blocked, pierBlocked, slope, fits, placed);
     if (this.level.bonusSurvivors) this.placeSurvivors(blocked, pierBlocked, slope, fits, placed);
