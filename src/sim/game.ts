@@ -1,4 +1,4 @@
-import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, FIRE, GULL, MISSION, NOZZLE, REMAKE, SURVIVOR, TICK_RATE, TRAFFIC, WIND, WINCH } from './constants';
+import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, FIRE, GULL, MISSION, NOZZLE, REMAKE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -31,6 +31,17 @@ export interface FireState {
   vel: number;
   hits: number;
   state: 'burning' | 'dying' | 'out';
+}
+
+/** ShipWreck.ls: rocking hull and the spray of waves crashing over it (the "crumpus"). */
+export interface WreckState {
+  /** Rise and fall of the hull, px. */
+  bob: number;
+  /** Height of the crash of spray (crumpus.height), and where it is along the hull (crumpusX). */
+  spray: number;
+  sprayAlong: number;
+  bobPtr: number;
+  sprayPtr: number;
 }
 
 /** A drop of water from the hose (WaterPlosh.ls). */
@@ -113,6 +124,8 @@ export type GameEvent =
   | { type: 'sprayStart' }
   | { type: 'sprayStop' }
   | { type: 'fireOut'; index: number; x: number; y: number; z: number }
+  | { type: 'crumpus'; x: number; z: number }
+  | { type: 'lightning'; x: number; z: number }
   | WinchEvent;
 
 /**
@@ -130,6 +143,11 @@ export class Game {
   traffic: TrafficState[];
   fires: FireState[];
   hose: HoseState;
+  wreck: WreckState | null;
+  /** Tick of the last lightning flash (Lightning.ls), or -1. */
+  lightningTick = -1;
+  lightningAt = { x: 0, z: 0 };
+  private stormSeed = 12345;
   /** Current wind as an acceleration (px/tick²) and its strength from 0 to 1. */
   wind = { x: 0, z: 0, strength: 0, angle: 0 };
   /** Multiplies the wind; 0 gives the calm of the original. */
@@ -190,6 +208,7 @@ export class Game {
       drops: Array.from({ length: NOZZLE.pool }, () => ({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0 })),
       splashes: [],
     };
+    this.wreck = this.island.wreck ? { bob: 0, spray: 1, sprayAlong: -100, bobPtr: 37, sprayPtr: 1 } : null;
     this.stepWind();
     this.timeBonus = level.timeBonus;
     // Level 2 only asks to land back at the base once every pickup is on board;
@@ -218,7 +237,9 @@ export class Game {
   step(input: Controls): GameEvent[] {
     const events: GameEvent[] = [];
     this.tick++;
+    this.island.tick = this.tick;
     this.stepWind();
+    this.stepSea(events);
     this.stepGullFlight();
     this.stepTraffic();
     this.stepBuoys(events);
@@ -241,6 +262,7 @@ export class Game {
     this.collideBuoys(events);
     this.collideGulls(events);
     this.collideTraffic(events);
+    this.wreckSpray();
     this.stepHose(input, events);
     this.stepWinch(input, events);
     this.stepFires(events);
@@ -301,6 +323,73 @@ export class Game {
       if (g.state !== 'fly') return;
       [g.x, g.y, g.z] = this.island.gullAt(i, t);
     });
+  }
+
+  /**
+   * SeaSwell.ls, LifeRaft.ls and ShipWreck.ls: what floats rides the swell, the
+   * wreck rocks and waves crash over it; Lightning.ls flashes now and then.
+   */
+  private stepSea(events: GameEvent[]): void {
+    const isl = this.island;
+    if (isl.swell) {
+      for (const s of this.survivors) {
+        if (s.state === 'waiting' && s.raftIndex !== undefined) {
+          const r = isl.rafts[s.raftIndex];
+          s.y = 3 + isl.swellAt(r.x, r.z);
+        }
+      }
+      for (const p of this.pickups) if (p.floating && p.state === 'waiting') p.y = isl.swellAt(p.x, p.z);
+    }
+    const w = this.wreck;
+    if (w && isl.wreck) {
+      // swellListPointer + 2 over a 180-step list of 15 * cos(2 deg * i).
+      w.bobPtr = (w.bobPtr + 2) % 180;
+      w.bob = WRECK.bobAmplitude * Math.cos((w.bobPtr * WRECK.bobStep * Math.PI) / 360);
+      w.sprayPtr = (w.sprayPtr + 1) % 180;
+      w.sprayAlong += 2;
+      const h = WRECK.sprayMax * Math.cos((w.sprayPtr * WRECK.sprayStep * Math.PI) / 180);
+      if (h < 1) {
+        w.spray = 1;
+        w.sprayAlong = -100;
+      } else {
+        w.spray = h;
+      }
+      if (w.sprayAlong === -90) {
+        const [x, z] = isl.wreckPoint(0, 0);
+        events.push({ type: 'crumpus', x, z });
+      }
+      for (const s of this.survivors) {
+        if (s.state !== 'waiting' || !s.wreckSeat) continue;
+        const [x, z] = isl.wreckPoint(s.wreckSeat[0], s.wreckSeat[1]);
+        s.x = x;
+        s.z = z;
+        s.y = s.wreckSeat[2] + w.bob;
+      }
+    }
+    if (this.level.storm) {
+      // Small deterministic generator, so a replay of the same inputs flashes the same.
+      this.stormSeed = (Math.imul(this.stormSeed, 1103515245) + 12345) >>> 0;
+      if ((this.stormSeed >>> 8) / 16777216 < STORM.flashChance) {
+        const c = this.copter;
+        const a = ((this.stormSeed & 255) / 256) * Math.PI * 2;
+        this.lightningTick = this.tick;
+        this.lightningAt = { x: c.x + Math.cos(a) * 900, z: c.z + Math.sin(a) * 900 };
+        events.push({ type: 'lightning', ...this.lightningAt });
+      }
+    }
+  }
+
+  /** ShipWreck.ls: a copter low over the wreck while a wave crashes is pushed down and tipped. */
+  private wreckSpray(): void {
+    const w = this.wreck;
+    const spot = this.island.wreck;
+    if (!w || !spot) return;
+    const c = this.copter;
+    const [sx, sz] = this.island.wreckPoint(w.sprayAlong, 0);
+    if (Math.hypot(c.x - sx, c.z - sz) >= WRECK.sprayRadius) return;
+    if (c.y - (WRECK.deck + w.bob) >= w.spray) return;
+    c.vy -= WRECK.sprayPush;
+    c.pitch += WRECK.sprayTilt;
   }
 
   /**
@@ -494,7 +583,7 @@ export class Game {
     const landed = (c.contact === 'ground' || c.contact === 'pad') && Math.abs(c.vy) < 1;
     let free = this.cabinFree;
     const near = this.survivors
-      .filter((s) => s.state === 'waiting' && !s.raft && s.carrier === undefined && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
+      .filter((s) => s.state === 'waiting' && !s.raft && s.carrier === undefined && !s.wreckSeat && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
       .sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
     for (const s of this.survivors) if (!near.includes(s)) s.running = false;
     for (const s of near) {
@@ -738,7 +827,7 @@ export class Game {
 
   /** Height of a buoy's waterline, with the original 5 px swell. */
   buoyY(b: BuoyState): number {
-    return BUOY.bobAmplitude * Math.cos(((b.bob * 360) / BUOY.bobPeriodTicks) * (Math.PI / 180));
+    return this.island.swellAt(b.anchorX, b.anchorZ) + BUOY.bobAmplitude * Math.cos(((b.bob * 360) / BUOY.bobPeriodTicks) * (Math.PI / 180));
   }
 
   /** Survivors who reached Rescue Control (Survivor.ls #HOME: gRescueCount). */

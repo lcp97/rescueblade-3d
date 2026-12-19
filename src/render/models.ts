@@ -465,6 +465,66 @@ export function buildPalm(seed = 1): THREE.Group {
   return root;
 }
 
+/**
+ * A cargo ship run aground and listing (ShipWreck.ls): rusty hull with the
+ * bow up, a broken mast, the bridge, railings and scattered crates. Keel
+ * along x, about 300 px long; origin at the waterline, deck near y = 26.
+ */
+export function buildShipWreck(): THREE.Group {
+  const root = new THREE.Group();
+  const HULL = 0x7a2a22;
+  const RUST = 0x9c5a2e;
+  const DECKC = 0x5d5f63;
+  // Hull: a lofted box, pointed at the bow (+x), square stern.
+  const shape = new THREE.Shape();
+  shape.moveTo(-150, -28);
+  shape.lineTo(110, -28);
+  shape.quadraticCurveTo(150, -20, 158, 0);
+  shape.quadraticCurveTo(150, 20, 110, 28);
+  shape.lineTo(-150, 28);
+  shape.closePath();
+  const hullGeo = new THREE.ExtrudeGeometry(shape, { depth: 60, bevelEnabled: true, bevelThickness: 3, bevelSize: 3, bevelSegments: 2 });
+  hullGeo.rotateX(-Math.PI / 2);
+  hullGeo.translate(0, -34, 0);
+  root.add(mesh(hullGeo, HULL));
+  // Rust streaks and the white boot line at the waterline.
+  root.add(boxes([[-20, 2, 29.5, 250, 3, 1], [-20, 2, -29.5, 250, 3, 1]], WHITE));
+  root.add(boxes([[-60, 14, 30, 6, 18, 1], [10, 12, 30, 5, 22, 1], [80, 15, 30, 4, 14, 1], [-110, 13, -30, 6, 20, 1], [40, 12, -30, 5, 16, 1]], RUST));
+  // Deck with hatches.
+  root.add(boxes([[0, 26.5, 0, 296, 1.2, 54]], DECKC));
+  root.add(boxes([[-40, 29, 0, 40, 4, 34], [20, 29, 0, 40, 4, 34], [80, 29, 0, 34, 4, 30]], 0x2f6f5a, 1));
+  // A torn-open hatch and a hole in the side, water rushing in.
+  root.add(boxes([[20, 33, 10, 30, 1.5, 14]], 0x2f6f5a));
+  root.add(mesh(new THREE.CircleGeometry(9, 14), 0x1d1a1a, 50, 8, 30.6));
+  // Bridge at the stern.
+  root.add(boxes([[-120, 42, 0, 34, 30, 46]], WHITE, 2));
+  root.add(boxes([[-112, 52, 0, 20, 10, 48]], WHITE, 1));
+  const wins: number[][] = [];
+  for (let k = -2; k <= 2; k++) wins.push([-102.6, 52, k * 8, 0.8, 5, 6]);
+  root.add(boxes(wins, 0x2b4f66));
+  root.add(mesh(new THREE.CylinderGeometry(5, 6, 18, 12), 0x2a2d38, -130, 66, 0));
+  root.add(boxes([[-130, 72, 0, 11, 3, 11]], 0xd8262b));
+  // Broken foremast, leaning over.
+  const mast = rod(new THREE.Vector3(100, 27, 0), new THREE.Vector3(118, 82, 14), 2.2, 0xb9bec7, 8);
+  root.add(mast);
+  root.add(rod(new THREE.Vector3(110, 58, 7), new THREE.Vector3(96, 66, -16), 1.2, 0xb9bec7, 6));
+  // Railings.
+  const rail: number[][] = [];
+  for (let k = -7; k <= 6; k++) rail.push([k * 20, 31, 27, 0.8, 8, 0.8], [k * 20, 31, -27, 0.8, 8, 0.8]);
+  rail.push([-10, 35, 27, 280, 0.8, 0.8], [-10, 35, -27, 280, 0.8, 0.8]);
+  root.add(boxes(rail, WHITE));
+  // Loose containers on deck, one tipped over.
+  root.add(boxes([[60, 36, -14, 26, 12, 12]], 0x2f6fd0, 1));
+  const c2 = boxes([[0, 0, 0, 26, 12, 12]], 0xf2b51c, 1);
+  c2.position.set(-70, 34, 12);
+  c2.rotation.set(0.2, 0.4, 0.5);
+  root.add(c2);
+  addOutline(root, 0.8);
+  shadows(root, true, true);
+  mergeRigid(root);
+  return root;
+}
+
 /** A palm on fire (Flames.ls on member 139): charred trunk and scorched, drooping fronds. */
 export function buildBurntPalm(seed = 1): THREE.Group {
   const rand = rng(seed);

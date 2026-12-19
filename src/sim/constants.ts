@@ -327,3 +327,36 @@ export const FIRE = {
   /** Dying embers shrink by this much per tick (#DOWSED). */
   dieRate: 1,
 } as const;
+
+/** SeaSwell.ls: the sea tiles rise and fall (swellHeight 15 on level 5). */
+export const SWELL = {
+  /** Phase step along the strip: 40 degrees per 128 px tile ((i * 10 + counter) mod 90, 4 degrees a step). */
+  k: (40 * Math.PI) / 180 / 128,
+  /** Phase step per tick: 4 degrees. */
+  w: (4 * Math.PI) / 180,
+  /** Remake: the waves roll in from this direction (radians). */
+  dir: 0.6,
+} as const;
+
+/** ShipWreck.ls: a wreck rocking in the swell, waves crashing over it (the "crumpus"). */
+export const WRECK = {
+  /** Rocking: 15 px, 2 degrees a step, two steps a tick. */
+  bobAmplitude: 15,
+  bobStep: 4,
+  /** The crash of spray grows to 12 x 15 = 180 px, on a 2-degree cosine cycle. */
+  sprayMax: 180,
+  sprayStep: 2,
+  /** Reach of the spray along the wreck, and its push on the copter per tick. */
+  sprayRadius: 100,
+  sprayPush: 0.1,
+  sprayTilt: 0.5,
+  /** Remake: height of the deck above the waterline, and half the length and beam of the hull. */
+  deck: 26,
+  halfLength: 150,
+  halfBeam: 30,
+} as const;
+
+/** Lightning.ls: one chance in 200 per tick of a flash. */
+export const STORM = {
+  flashChance: 1 / 200,
+} as const;

@@ -6,7 +6,7 @@ const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -1050,5 +1050,100 @@ describe('level 3: fire fighting', () => {
     run(g, 10, hold);
     expect(c.damage).toBeGreaterThanOrEqual(9);
     expect(f.height).toBeGreaterThan(FIRE_MAX);
+  });
+});
+
+describe('level 5: storm rescue', () => {
+  test('seven on the wreck, five on two rafts, one under the yellow helicopter', () => {
+    const g = new Game(LEVEL5);
+    expect(g.survivors.length).toBe(13);
+    expect(g.survivors.filter((s) => s.wreckSeat).length).toBe(7);
+    expect(g.island.rafts.length).toBe(2);
+    expect(g.survivors.filter((s) => s.raft).length).toBe(5);
+    expect(g.survivors.filter((s) => s.carrier === 0).length).toBe(1);
+    expect(g.buoys.length).toBe(3);
+    expect(g.rescueTarget).toBe(12);
+    const w = g.island.wreck!;
+    expect(g.island.terrainHeight(w.x, w.z)).toBeLessThan(-20);
+    expect(Math.hypot(w.x, w.z)).toBeLessThan(g.island.playRadius);
+  });
+
+  test('the swell lifts and drops the sea and what floats on it (SeaSwell.ls)', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    const r = g.island.rafts[0];
+    const s = g.survivors.find((v) => v.raftIndex === 0)!;
+    const ys: number[] = [];
+    for (let i = 0; i < 90; i++) {
+      g.step(NO_CONTROLS);
+      ys.push(s.y);
+      expect(s.y).toBeCloseTo(3 + g.island.swellAt(r.x, r.z));
+    }
+    // 4 degrees a tick: a full swell in 90 ticks, 15 px either way.
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(25);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(30.01);
+    // Calm seas elsewhere.
+    expect(new Game(LEVEL4).island.swellAt(100, 100)).toBe(0);
+  });
+
+  test('wreck survivors stay on deck as it rocks', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    run(g, 40, NO_CONTROLS);
+    for (const s of g.survivors.filter((v) => v.wreckSeat)) {
+      const [x, z] = g.island.wreckPoint(s.wreckSeat![0], s.wreckSeat![1]);
+      expect(s.x).toBeCloseTo(x);
+      expect(s.z).toBeCloseTo(z);
+      expect(s.y).toBeCloseTo(s.wreckSeat![2] + g.wreck!.bob);
+    }
+  });
+
+  test('a crashing wave pushes a low copter down (the crumpus)', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    const w = g.wreck!;
+    let pushed = false;
+    for (let i = 0; i < 200 && !pushed; i++) {
+      const [sx, sz] = g.island.wreckPoint(w.sprayAlong, 0);
+      const c = g.copter;
+      c.x = sx;
+      c.z = sz;
+      c.y = 90;
+      c.vx = c.vy = c.vz = 0;
+      c.pitch = 0;
+      const big = w.spray > 100;
+      g.step(NO_CONTROLS);
+      if (big && c.pitch > 0) pushed = true;
+    }
+    expect(pushed).toBe(true);
+  });
+
+  test('lightning is deterministic', () => {
+    const flashes = () => {
+      const g = new Game(LEVEL5);
+      g.start();
+      const ticks: number[] = [];
+      for (let i = 0; i < 2000; i++) if (g.step(NO_CONTROLS).some((e) => e.type === 'lightning')) ticks.push(g.tick);
+      return ticks;
+    };
+    const a = flashes();
+    expect(a.length).toBeGreaterThan(2);
+    expect(flashes()).toEqual(a);
+  });
+
+  test('completes once twelve reach Rescue Control', () => {
+    const g = new Game(LEVEL5);
+    g.start();
+    const base = g.island.helipads.find((p) => p.isBase)!;
+    const c = g.copter;
+    c.x = base.x;
+    c.z = base.z;
+    c.y = base.top + COPTER.skidOffset + 2;
+    c.vx = c.vy = c.vz = 0;
+    g.survivors.slice(0, 11).forEach((s) => (s.state = 'home'));
+    g.survivors[11].state = 'aboard';
+    run(g, 60, { ...NO_CONTROLS, lift: -1 });
+    expect(g.rescued).toBe(12);
+    expect(g.mission).toBe('complete');
   });
 });
