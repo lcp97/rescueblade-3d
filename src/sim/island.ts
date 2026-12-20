@@ -539,9 +539,10 @@ export class Island {
     return h;
   }
 
-  private obstacleTop(x: number, z: number): number {
+  private obstacleTop(x: number, z: number, reach = Infinity): number {
     let top = -Infinity;
     for (const o of this.obstacles) {
+      if (o.top > reach) continue;
       const dx = x - o.x;
       const dz = z - o.z;
       const c = Math.cos(-o.angle);
@@ -553,15 +554,19 @@ export class Island {
     return top;
   }
 
-  /** What the copter touches at (x, z), in the original tile-type vocabulary. */
-  surfaceAt(x: number, z: number): SurfaceInfo {
+  /**
+   * What the copter touches at (x, z), in the original tile-type vocabulary.
+   * Roofs, decks and pads higher than `reach` are left out: from below they
+   * are walls, not landing spots.
+   */
+  surfaceAt(x: number, z: number, reach = Infinity): SurfaceInfo {
     for (let i = 0; i < this.helipads.length; i++) {
       const p = this.helipads[i];
-      if (Math.hypot(x - p.x, z - p.z) <= p.radius) {
+      if (p.top <= reach && Math.hypot(x - p.x, z - p.z) <= p.radius) {
         return { type: TileType.Helipad, height: p.top, pad: i };
       }
     }
-    const roof = this.obstacleTop(x, z);
+    const roof = this.obstacleTop(x, z, reach);
     if (roof > -Infinity) return { type: TileType.Ground, height: roof, pad: -1 };
     const h = this.terrainHeight(x, z);
     if (h > 0.5) return { type: TileType.Ground, height: h, pad: -1 };

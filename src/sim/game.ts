@@ -1,3 +1,4 @@
+import { solidsOf, sphereVsBox, sphereVsSolid } from './collide';
 import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, COPTER, ICEBERG, MISSILE, VOLCANO, VOLCANO_COPTER, VOLCANO_GUY, VOLCANO_MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
@@ -255,6 +256,9 @@ export type GameEvent =
   | { type: 'padVisited'; pad: number }
   | { type: 'splash' }
   | { type: 'hit' }
+  | { type: 'rotorStrike'; x: number; y: number; z: number }
+  | { type: 'leaves'; x: number; y: number; z: number }
+  | { type: 'rolledOver' }
   | { type: 'refuel' }
   | { type: 'warning' }
   | { type: 'start' }
@@ -467,6 +471,9 @@ export class Game {
     if (this.mode === 'free') c.fuel = 100;
     if (ev.splash) events.push({ type: 'splash' });
     if (ev.hit) events.push({ type: 'hit' });
+    if (ev.strike) events.push({ type: 'rotorStrike', x: ev.strike[0], y: ev.strike[1], z: ev.strike[2] });
+    if (ev.leaves) events.push({ type: 'leaves', x: ev.leaves[0], y: ev.leaves[1], z: ev.leaves[2] });
+    if (ev.rolledOver) events.push({ type: 'rolledOver' });
     if (ev.refuel) events.push({ type: 'refuel' });
     if (c.contact === 'none' && c.fuel > 0 && c.damage < 100) {
       c.vx += this.wind.x;
@@ -1575,8 +1582,13 @@ export class Game {
         if (this.mission === 'running') this.addPoints(SURVIVOR.pickupPoints, s.x, s.y + 20, s.z, events);
         continue;
       }
-      const nx = s.x + (dx / d) * CABIN.runSpeed;
-      const nz = s.z + (dz / d) * CABIN.runSpeed;
+      // Remake: walk around trunks, rocks and buildings instead of through them.
+      const step = this.freeStep(s, dx / d, dz / d, CABIN.runSpeed);
+      if (!step) {
+        s.running = false;
+        continue;
+      }
+      const [nx, nz] = step;
       const ny = this.island.terrainHeight(nx, nz);
       // They will not wade into the sea.
       if (ny < 1) {
@@ -1586,8 +1598,38 @@ export class Game {
       s.running = true;
       s.x = nx;
       s.z = nz;
-      s.y = Math.max(ny, this.island.surfaceAt(nx, nz).height);
+      s.y = ny;
     }
+  }
+
+  /**
+   * The next step of someone walking towards (ux, uz): straight on if the
+   * way is clear, else turned a little more each try to the side they
+   * already picked. Null when boxed in.
+   */
+  private freeStep(s: { x: number; z: number; y: number; detour?: number }, ux: number, uz: number, speed: number): [number, number] | null {
+    const isl = this.island;
+    const blocked = (x: number, z: number): boolean => {
+      const y = isl.terrainHeight(x, z) + 6;
+      if (solidsOf(isl).near(x, z).some((o) => !o.soft && sphereVsSolid(x, y, z, 4, o))) return true;
+      return isl.obstacles.some((o) => sphereVsBox(x, y, z, 4, o) !== null);
+    };
+    const side = s.detour ?? 1;
+    for (const turn of [0, 0.5, 1, 1.5, 2]) {
+      for (const sign of turn === 0 ? [1] : [side, -side]) {
+        const a = turn * sign;
+        const vx = ux * Math.cos(a) - uz * Math.sin(a);
+        const vz = ux * Math.sin(a) + uz * Math.cos(a);
+        const nx = s.x + vx * speed;
+        const nz = s.z + vz * speed;
+        if (!blocked(nx, nz)) {
+          if (turn > 0) s.detour = sign;
+          else s.detour = undefined;
+          return [nx, nz];
+        }
+      }
+    }
+    return null;
   }
 
   /**

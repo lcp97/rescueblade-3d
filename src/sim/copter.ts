@@ -1,4 +1,5 @@
-import { AUTOROTATION, COPTER, ETL, GROUND_EFFECT, REMAKE } from './constants';
+import { copterPoint, rotorProbes, sphereContact } from './collide';
+import { AUTOROTATION, COLLISION, COPTER, ETL, GROUND_EFFECT, REMAKE, SLOPE } from './constants';
 import { Island } from './island';
 import { TileType } from './level';
 
@@ -53,12 +54,25 @@ export interface CopterState {
   etl: number;
   /** Engine stopped by an empty tank while the copter is still in one piece. */
   autorotating: boolean;
+  /** Remake: closing speed of a knock against something solid this tick (px/tick). */
+  bump: number;
+  /** Remake: ticks until the next rotor strike or leaf shower counts. */
+  strikeCooldown: number;
+  leafCooldown: number;
+  /** Remake: tipped over on a steep slope. */
+  rolledOver: boolean;
+  /** Remake: sliding down a slope that is too steep to sit on. */
+  sliding: boolean;
 }
 
 export interface CopterEvents {
   splash: boolean;
   hit: boolean;
   refuel: boolean;
+  /** Remake: where the rotor hit something hard, or shredded leaves. */
+  strike?: [number, number, number];
+  leaves?: [number, number, number];
+  rolledOver?: boolean;
 }
 
 const RAD = Math.PI / 180;
@@ -86,6 +100,11 @@ export function createCopter(island: Island): CopterState {
     rotor: 1,
     etl: 0,
     autorotating: false,
+    bump: 0,
+    strikeCooldown: 0,
+    leafCooldown: 0,
+    rolledOver: false,
+    sliding: false,
   };
 }
 
@@ -188,12 +207,17 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   c.y += c.vy;
 
   // doGroundHeight: diff is how far the skids would be below the surface next tick.
-  const surf = island.surfaceAt(c.x, c.z);
+  // Remake: a roof or a deck is a landing spot only when the skids come
+  // down on it; from the side it is a wall (see collideWorld).
+  const surf = island.surfaceAt(c.x, c.z, c.y - COPTER.skidOffset + Math.min(0, c.vy) + COLLISION.stepUp);
   c.groundY = surf.height;
   const wasAirborne = c.contact === 'none';
   c.impact = 0;
   c.pad = -1;
-  const diff = surf.height - (c.y - COPTER.skidOffset + c.vy);
+  // Remake: on land the skids touch at four points and the copter sits on the slope.
+  const land = surf.type === TileType.Ground && surf.height <= island.terrainHeight(c.x, c.z) + 0.01 ? groundTilt(c, island) : null;
+  const support = land ? land.support : surf.height;
+  const diff = support - (c.y - COPTER.skidOffset + c.vy);
   const hSpeed = Math.hypot(c.vx, c.vz);
   if (diff >= 0) {
     switch (surf.type) {
@@ -236,16 +260,25 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
         c.contact = 'ground';
         if (wasAirborne) c.impact = Math.max(0.3, diff);
         c.vy += diff;
-        if (diff > COPTER.hardLandingVertical || hSpeed > COPTER.hardLandingHorizontal) {
+        if (diff > COPTER.hardLandingVertical || (hSpeed > COPTER.hardLandingHorizontal && !c.sliding)) {
           c.damage += Math.max(0, hSpeed * 2 + (diff - COPTER.hardLandingVertical) * 2);
           ev.hit = true;
         }
-        c.vx = 0;
-        c.vz = 0;
-        tiltDamp(c);
+        if (land) {
+          // Rest on the skids now, with no spring left to throw the copter up again.
+          c.y += c.vy;
+          c.vy = 0;
+          sitOnSlope(c, land, ev);
+        } else {
+          c.vx = 0;
+          c.vz = 0;
+          c.sliding = false;
+          tiltDamp(c);
+        }
     }
   } else {
     c.contact = 'none';
+    c.sliding = false;
   }
   // Remake rule: a copter that stays in the water, or sinks into it, is wrecked.
   if (c.contact === 'sea' || c.contact === 'shore') {
@@ -262,7 +295,161 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
 
   c.x += c.vx;
   c.z += c.vz;
+  collideWorld(c, island, ev);
   return ev;
+}
+
+interface GroundTilt {
+  /** Skid height that keeps all four contact points on or above the ground. */
+  support: number;
+  /** Tilt that would rest the skids on the slope, in degrees. */
+  pitch: number;
+  roll: number;
+  /** Ground slope under the centre (degrees) and its downhill direction. */
+  slope: number;
+  downX: number;
+  downZ: number;
+}
+
+/** Ground under the four skid contact points. */
+function groundTilt(c: CopterState, island: Island): GroundTilt {
+  const L = SLOPE.halfLength;
+  const T = SLOPE.halfTrack;
+  const fx = Math.cos(c.heading);
+  const fz = Math.sin(c.heading);
+  const h = (a: number, s: number) => island.terrainHeight(c.x + fx * a - fz * s, c.z + fz * a + fx * s);
+  const fl = h(L, -T);
+  const fr = h(L, T);
+  const rl = h(-L, -T);
+  const rr = h(-L, T);
+  const pitch = (Math.atan2((rl + rr - fl - fr) / 2, 2 * L) * 180) / Math.PI;
+  const roll = (Math.atan2((fl + rl - fr - rr) / 2, 2 * T) * 180) / Math.PI;
+  // Corner heights relative to the skid centre, with the copter resting on
+  // the slope (as far as it can lean before tipping over).
+  const lim = (v: number, m: number) => Math.max(-m, Math.min(m, v));
+  const tp = Math.tan((lim(pitch, SLOPE.noseOver) * Math.PI) / 180);
+  const tr = Math.tan((lim(roll, SLOPE.rollover) * Math.PI) / 180);
+  // The skids are rails: their middles can sit on a bump too.
+  const support = Math.max(
+    fl + L * tp - T * tr,
+    fr + L * tp + T * tr,
+    rl - L * tp - T * tr,
+    rr - L * tp + T * tr,
+    h(0, -T) - T * tr,
+    h(0, T) + T * tr,
+  );
+  // Slope over the skids' footprint (small bumps do not count): uphill gradient on the ground plane.
+  const up = (rl + rr - fl - fr) / 2 / (2 * L); // rise per px going backwards
+  const right = (fr + rr - fl - rl) / 2 / (2 * T); // rise per px going right
+  const gx = -fx * up - fz * right;
+  const gz = -fz * up + fx * right;
+  const g = Math.hypot(gx, gz);
+  return {
+    support,
+    pitch,
+    roll,
+    slope: (Math.atan(g) * 180) / Math.PI,
+    downX: g > 1e-6 ? -gx / g : 0,
+    downZ: g > 1e-6 ? -gz / g : 0,
+  };
+}
+
+/** Sits the copter on the slope: it tilts with the ground, slides when too steep, tips over when far too steep. */
+function sitOnSlope(c: CopterState, g: GroundTilt, ev: CopterEvents): void {
+  c.pitch += (g.pitch - c.pitch) * SLOPE.settle;
+  c.roll += (g.roll - c.roll) * SLOPE.settle;
+  if (!c.rolledOver && c.damage < 100 && (Math.abs(g.roll) > SLOPE.rollover || Math.abs(g.pitch) > SLOPE.noseOver)) {
+    c.rolledOver = true;
+    c.damage = 100;
+    ev.rolledOver = true;
+    ev.hit = true;
+  }
+  if (g.slope > SLOPE.slide) {
+    const a = SLOPE.slideAccel * (Math.sin((g.slope * Math.PI) / 180) - Math.sin((SLOPE.slide * Math.PI) / 180));
+    c.vx = c.vx * SLOPE.slideFriction + g.downX * a;
+    c.vz = c.vz * SLOPE.slideFriction + g.downZ * a;
+    c.sliding = true;
+  } else {
+    c.vx = 0;
+    c.vz = 0;
+    c.sliding = false;
+  }
+}
+
+const ROTOR = rotorProbes();
+const HARD = [...COLLISION.hull, COLLISION.tail];
+
+/**
+ * Remake: the copter's hull, tail and rotor against trees, rocks, buildings
+ * and hillsides. Hard things push the copter back and hurt by the closing
+ * speed; the rotor hitting them is a strike; leaves are only shredded.
+ */
+function collideWorld(c: CopterState, island: Island, ev: CopterEvents): void {
+  c.bump = 0;
+  if (c.strikeCooldown > 0) c.strikeCooldown--;
+  if (c.leafCooldown > 0) c.leafCooldown--;
+  let close = 0;
+  let foliage = false;
+  const push = (nx: number, ny: number, nz: number, depth: number, e: number) => {
+    c.x += nx * depth;
+    c.y += ny * depth;
+    c.z += nz * depth;
+    const vn = c.vx * nx + c.vy * ny + c.vz * nz;
+    if (vn < 0) {
+      c.vx -= (1 + e) * vn * nx;
+      c.vy -= (1 + e) * vn * ny;
+      c.vz -= (1 + e) * vn * nz;
+      return -vn;
+    }
+    return 0;
+  };
+  for (const p of HARD) {
+    const [px, py, pz] = copterPoint(c, p.a, p.s, p.h);
+    // The hull rests on its skids, so only the tail boom feels the hillside.
+    const k = sphereContact(px, py, pz, p.r, island, p === COLLISION.tail);
+    if (!k) continue;
+    if (k.soft) {
+      foliage = true;
+      continue;
+    }
+    close = Math.max(close, push(k.nx, k.ny, k.nz, k.depth, COLLISION.restitution));
+  }
+  // The rotor only reaches the ground near hills or when the copter is low.
+  const nearGround = c.y - c.groundY < COLLISION.rotorHeight + COLLISION.rotorRadius + 60;
+  for (const p of ROTOR) {
+    const [px, py, pz] = copterPoint(c, p.a, p.s, p.h);
+    const k = sphereContact(px, py, pz, p.r, island, nearGround);
+    if (!k) continue;
+    if (k.soft) {
+      foliage = true;
+      c.vx *= COLLISION.leafDrag;
+      c.vz *= COLLISION.leafDrag;
+      if (c.leafCooldown === 0) {
+        c.leafCooldown = COLLISION.leafCooldown;
+        c.damage += COLLISION.leafDamage;
+        ev.leaves = [px, py, pz];
+      }
+      continue;
+    }
+    push(k.nx, k.ny, k.nz, k.depth, COLLISION.rotorStrikeBounce);
+    if (c.strikeCooldown === 0 && c.rotor > 0.2) {
+      c.strikeCooldown = COLLISION.strikeCooldown;
+      c.damage += COLLISION.rotorStrikeDamage;
+      ev.strike = [px, py, pz];
+      ev.hit = true;
+      close = Math.max(close, COLLISION.safeSpeed + 1);
+    }
+  }
+  if (foliage) {
+    c.vx *= COLLISION.foliageDrag;
+    c.vz *= COLLISION.foliageDrag;
+  }
+  if (close > COLLISION.safeSpeed) {
+    c.damage += COLLISION.knockDamage + (close - COLLISION.safeSpeed) * COLLISION.damagePerSpeed;
+    ev.hit = true;
+  }
+  c.bump = close;
+  c.damage = Math.min(100, c.damage);
 }
 
 function smooth(a: number, b: number, x: number): number {
