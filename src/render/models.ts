@@ -1490,3 +1490,257 @@ export function buildWeatherBalloon(): THREE.Group {
   root.add(mesh(new RoundedBoxGeometry(6, 5, 6, 1, 1), 0xf7f3ea, 0, -27, 0));
   return root;
 }
+
+/** "DECON 01" with the radiation trefoil, for the side of the decontamination ship. */
+function deconTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#6f7480';
+  g.fillRect(0, 0, 256, 64);
+  g.fillStyle = '#f2c21b';
+  g.fillRect(6, 6, 52, 52);
+  g.fillStyle = '#1d1a2b';
+  g.beginPath();
+  g.arc(32, 32, 5, 0, Math.PI * 2);
+  g.fill();
+  for (let k = 0; k < 3; k++) {
+    const a = (k * Math.PI * 2) / 3 - Math.PI / 2;
+    g.beginPath();
+    g.moveTo(32, 32);
+    g.arc(32, 32, 22, a - 0.5, a + 0.5);
+    g.closePath();
+    g.fill();
+  }
+  g.fillStyle = '#f2c21b';
+  g.beginPath();
+  g.arc(32, 32, 8, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#1d1a2b';
+  g.beginPath();
+  g.arc(32, 32, 5, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#f7f3ea';
+  g.font = 'bold 34px sans-serif';
+  g.textBaseline = 'middle';
+  g.fillText('DECON 01', 70, 34);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * The decontamination ship DECON 01 (ShipGreenPace.ls), the level 8 base.
+ * Bow at +x, deck at y = 34, bridge aft at x = -86, the hold amidships at
+ * x = -8; the helideck at x = +80 is the base pad, placed by the world.
+ */
+export function buildDeconShip(): THREE.Group {
+  const root = new THREE.Group();
+  const HULL = 0x6f7480;
+  const SUPER = 0xc9ccd3;
+  const shape = new THREE.Shape();
+  shape.moveTo(-132, -34);
+  shape.lineTo(100, -34);
+  shape.quadraticCurveTo(140, -30, 158, 0);
+  shape.quadraticCurveTo(140, 30, 100, 34);
+  shape.lineTo(-132, 34);
+  shape.closePath();
+  const hullGeo = new THREE.ExtrudeGeometry(shape, { depth: 64, bevelEnabled: true, bevelThickness: 3, bevelSize: 3, bevelSegments: 2 });
+  hullGeo.rotateX(-Math.PI / 2);
+  hullGeo.translate(0, -30, 0);
+  root.add(mesh(hullGeo, HULL));
+  // Red antifouling at the waterline and a white boot line.
+  root.add(boxes([[0, -2, 35.5, 262, 6, 1], [0, -2, -35.5, 262, 6, 1]], 0xb3352b));
+  root.add(boxes([[0, 2, 35.6, 262, 2, 1], [0, 2, -35.6, 262, 2, 1]], WHITE));
+  root.add(boxes([[0, 33.6, 0, 300, 1.2, 66]], 0x50545e));
+  // DECON 01 on both sides.
+  const tex = deconTexture();
+  for (const side of [1, -1]) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(64, 16), new THREE.MeshToonMaterial({ map: tex }));
+    p.position.set(20, 20, side * 36.2);
+    if (side < 0) p.rotation.y = Math.PI;
+    p.userData.noOutline = true;
+    root.add(p);
+  }
+  // Bridge and funnel aft.
+  root.add(boxes([[-86, 34 + 18, 0, 66, 36, 52]], SUPER, 2));
+  root.add(boxes([[-80, 34 + 44, 0, 44, 16, 56]], SUPER, 2));
+  const wins: number[][] = [];
+  for (let k = -3; k <= 3; k++) wins.push([-57.6, 78, k * 7, 0.8, 6, 5]);
+  for (let k = -4; k <= 4; k++) wins.push([-80 + k * 9, 60, 26.3, 6, 6, 0.8], [-80 + k * 9, 60, -26.3, 6, 6, 0.8]);
+  root.add(boxes(wins, 0x2b4f66));
+  root.add(mesh(new THREE.CylinderGeometry(7, 8, 26, 14), 0x3a3d4a, -108, 34 + 50, 0));
+  root.add(boxes([[-108, 34 + 62, 0, 17, 4, 17]], 0xf2c21b));
+  // Mast with radar.
+  root.add(rod(new THREE.Vector3(-74, 86, 0), new THREE.Vector3(-74, 120, 0), 1.4, 0xb9bec7, 6));
+  root.add(boxes([[-74, 112, 0, 22, 2, 3]], 0x3a3d4a));
+  root.add(mesh(new THREE.SphereGeometry(2, 8, 6), 0xe8262b, -74, 121, 0));
+  // The hold: an open hatch with hazard stripes round it.
+  root.add(boxes([[-8, 35.5, 0, 66, 3, 48]], 0xf2c21b));
+  const stripes: number[][] = [];
+  for (let k = -5; k <= 5; k++) stripes.push([-8 + k * 6, 37.2, 23.5, 3, 0.6, 1.5, 0.6], [-8 + k * 6, 37.2, -23.5, 3, 0.6, 1.5, 0.6]);
+  root.add(boxes(stripes, 0x1d1a2b));
+  root.add(boxes([[-8, 36.4, 0, 56, 2, 40]], 0x14161c));
+  // Railings round the deck.
+  const rail: number[][] = [];
+  for (let k = -6; k <= 6; k++) rail.push([k * 20, 38, 33, 0.8, 8, 0.8], [k * 20, 38, -33, 0.8, 8, 0.8]);
+  rail.push([0, 42, 33, 250, 0.8, 0.8], [0, 42, -33, 250, 0.8, 0.8]);
+  root.add(boxes(rail, WHITE));
+  addOutline(root, 0.8);
+  shadows(root, true, true);
+  return root;
+}
+
+/** The surfaced submarine (SUBMAR_2): bow at +x, deck at y = 12, conning tower at x = -62. */
+export function buildSubmarine(): THREE.Group {
+  const root = new THREE.Group();
+  const DARK = 0x3d3a4a;
+  const hull = new THREE.Mesh(latheX([
+    [-122, 0],
+    [-100, 10],
+    [-40, 16],
+    [80, 16],
+    [112, 11],
+    [124, 0],
+  ]), toon(DARK));
+  hull.scale.set(1, 1, 1.05);
+  hull.position.y = -4;
+  root.add(hull);
+  root.add(boxes([[0, 11.5, 0, 200, 1.5, 9]], 0x55516a));
+  // Conning tower with periscopes and planes.
+  root.add(boxes([[-62, 12 + 16, 0, 32, 32, 14]], DARK, 4));
+  root.add(boxes([[-62, 34, 0, 40, 1.6, 4]], DARK));
+  root.add(rod(new THREE.Vector3(-58, 44, 0), new THREE.Vector3(-58, 62, 0), 1, 0x8b8a96, 6));
+  root.add(rod(new THREE.Vector3(-66, 44, 0), new THREE.Vector3(-66, 56, 0), 0.8, 0x8b8a96, 6));
+  // Missile hatches on the fore deck, where the warheads sit.
+  for (const x of [18, 38, 57]) root.add(mesh(new THREE.CylinderGeometry(6, 6, 3, 14), 0x6b8a7a, x, 13, 0));
+  // Tail fins and propeller.
+  root.add(boxes([[-112, -4, 0, 14, 1.4, 34], [-112, -4, 0, 14, 26, 1.4]], DARK));
+  root.add(mesh(new THREE.CylinderGeometry(4, 4, 1.5, 8).rotateZ(Math.PI / 2), 0xb08a3a, -124, -4, 0));
+  addOutline(root, 0.8);
+  shadows(root, true, true);
+  mergeRigid(root);
+  return root;
+}
+
+/** A nuclear warhead (member 191): green-grey cone with a radiation band. Base at y = 0. */
+export function buildWarhead(): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(latheY([
+    [5, 0],
+    [5.2, 6],
+    [4, 11],
+    [0.5, 16],
+  ]), 0x4f6f55));
+  root.add(mesh(new THREE.CylinderGeometry(5.3, 5.3, 2, 14), 0xf2c21b, 0, 4, 0));
+  root.add(mesh(new THREE.CylinderGeometry(3, 3, 2, 10), 0x3a3d4a, 0, -0.5, 0));
+  addOutline(root, 0.4);
+  shadows(root, true, false);
+  mergeRigid(root);
+  return root;
+}
+
+/** The black helicopter's claw (Claw_001): a hub with four hooked prongs; opening sets how wide. */
+export function buildClaw(): { root: THREE.Group; prongs: THREE.Group[] } {
+  const root = new THREE.Group();
+  root.add(mesh(new THREE.CylinderGeometry(4, 5, 6, 10), 0x2b3550, 0, 0, 0));
+  const prongs: THREE.Group[] = [];
+  for (let k = 0; k < 4; k++) {
+    const p = new THREE.Group();
+    p.rotation.y = (k * Math.PI) / 2;
+    const arm = new THREE.Group();
+    arm.position.set(3.5, -3, 0);
+    arm.add(boxes([[1.5, -4, 0, 1.6, 8, 2], [0, -9, 0, 4, 1.6, 2]], 0x8b8a96));
+    p.add(arm);
+    root.add(p);
+    prongs.push(arm);
+  }
+  addOutline(root, 0.3);
+  return { root, prongs };
+}
+
+/** A whale (WHALE_1): head at +x, back just out of the water at y = 0. */
+export function buildWhale(): { root: THREE.Group; body: THREE.Group } {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const top = mesh(latheX([
+    [-60, 2],
+    [-40, 12],
+    [0, 22],
+    [40, 22],
+    [62, 10],
+    [66, 0],
+  ]), 0x2f4f55);
+  top.scale.set(1, 0.8, 1);
+  body.add(top);
+  const belly = mesh(latheX([
+    [-50, 2],
+    [-30, 10],
+    [0, 18],
+    [40, 18],
+    [58, 6],
+  ]), 0xe3e7ea);
+  belly.scale.set(1, 0.7, 1.02);
+  belly.position.y = -6;
+  body.add(belly);
+  // Flukes and flippers.
+  body.add(boxes([[-68, 0, 0, 16, 1.6, 38]], 0x2f4f55));
+  body.add(boxes([[22, -12, 20, 18, 1.6, 8, 0.4], [22, -12, -20, 18, 1.6, 8, -0.4]], 0x2f4f55));
+  // Eyes.
+  body.add(mesh(new THREE.SphereGeometry(1.6, 8, 6), 0x111111, 48, 2, 14));
+  body.add(mesh(new THREE.SphereGeometry(1.6, 8, 6), 0x111111, 48, 2, -14));
+  addOutline(body, 0.6);
+  shadows(root, true, false);
+  return { root, body };
+}
+
+/** An iceberg (ICEBER_1): a flat top at y = 40, ragged sides plunging into the sea. */
+export function buildIceberg(seed: number, radius: number, top: number): THREE.Group {
+  const root = new THREE.Group();
+  const rand = rng(seed);
+  const geo = new THREE.CylinderGeometry(radius, radius * 0.55, top + 70, 11, 4);
+  geo.translate(0, top - (top + 70) / 2, 0);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const bumps = Array.from({ length: 11 * 5 }, () => 0.82 + rand() * 0.3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const a = Math.atan2(z, x);
+    const k = bumps[Math.abs(Math.round((a / (Math.PI * 2)) * 11 + Math.round(y / 30) * 11)) % bumps.length];
+    const flatTop = y >= top - 0.01 ? 1 : k;
+    pos.setXYZ(i, x * flatTop, y + (y >= top - 0.01 ? 0 : (rand() - 0.5) * 4), z * flatTop);
+  }
+  geo.computeVertexNormals();
+  const ice = new THREE.Mesh(geo.toNonIndexed(), toon(0xd8f2f6, { flat: true }));
+  root.add(ice);
+  // A snow cap and a few ridges on top.
+  root.add(mesh(new THREE.CylinderGeometry(radius * 0.86, radius * 0.9, 2, 11), 0xf7fbff, 0, top + 0.6, 0));
+  root.add(boxes([[radius * 0.4, top + 4, -radius * 0.3, 18, 8, 12, 0.5], [-radius * 0.45, top + 3, radius * 0.35, 14, 6, 10, -0.3]], 0xeaf7fa, 2));
+  addOutline(root, 0.6);
+  shadows(root, true, true);
+  return root;
+}
+
+/** A homing missile (MISSIL_1): along +x, with its exhaust flame. */
+export function buildMissile(): { root: THREE.Group; flame: THREE.Mesh } {
+  const root = new THREE.Group();
+  root.add(mesh(new THREE.CylinderGeometry(1.6, 1.6, 12, 8).rotateZ(Math.PI / 2), 0xd8d8de));
+  root.add(mesh(new THREE.ConeGeometry(1.6, 4, 8).rotateZ(-Math.PI / 2), 0xe8262b, 8, 0, 0));
+  root.add(boxes([[-5, 0, 0, 3, 6, 0.6], [-5, 0, 0, 3, 0.6, 6]], 0x3a3d4a));
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(1.8, 8, 8).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb02e }));
+  flame.position.x = -10;
+  flame.userData.noOutline = true;
+  root.add(flame);
+  return { root, flame };
+}
+
+/** A bazooka on the gunner's shoulder (member 201). */
+export function buildBazooka(): THREE.Group {
+  const root = new THREE.Group();
+  root.add(mesh(new THREE.CylinderGeometry(1.4, 1.4, 16, 8).rotateZ(Math.PI / 2), 0x4a5a3a));
+  root.add(mesh(new THREE.CylinderGeometry(2, 1.4, 3, 8).rotateZ(Math.PI / 2), 0x3a3d4a, 8, 0, 0));
+  return root;
+}

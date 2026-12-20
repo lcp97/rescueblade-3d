@@ -64,7 +64,7 @@ export interface GullState {
  * Held by the game, which pins the man in place until it comes free: 'rod' a level 6 fuel rod,
  * 'stuck' a level 7 researcher still frozen in, 'tower' the tip of a level 7 radio mast.
  */
-export type CableItem = { kind: 'pickup' | 'survivor' | 'gull' | 'rod' | 'stuck' | 'tower'; index: number };
+export type CableItem = { kind: 'pickup' | 'survivor' | 'gull' | 'rod' | 'stuck' | 'tower' | 'warhead'; index: number };
 
 /** Everything the man can grab, and the wind he hangs in. */
 export interface WinchWorld {
@@ -118,6 +118,7 @@ function loadShare(w: WinchState, world: WinchWorld): number {
   if (it?.kind === 'pickup') share += LOAD[world.pickups[it.index].kind];
   else if (it?.kind === 'survivor') share += LOAD.survivor;
   else if (it?.kind === 'gull') share += LOAD.gull;
+  else if (it?.kind === 'warhead') share += LOAD.warhead;
   return share;
 }
 

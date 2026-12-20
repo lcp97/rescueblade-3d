@@ -470,10 +470,12 @@ function buildPlantPart(island: Island, o: Island['obstacles'][number]): THREE.O
 
 export function buildWorld(island: Island): WorldView {
   const group = new THREE.Group();
-  group.add(buildTerrain(island));
+  // Level 8 is open sea: no island, no surf line.
+  const openSea = !!island.level.sea;
+  if (!openSea) group.add(buildTerrain(island));
   const sea = new Sea(island.playRadius * 5, 140);
   group.add(sea.mesh);
-  group.add(buildFoam(island));
+  if (!openSea) group.add(buildFoam(island));
   const rand = rng(99);
 
   const pads = island.helipads.map((p) => {

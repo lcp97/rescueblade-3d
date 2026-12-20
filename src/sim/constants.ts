@@ -170,6 +170,7 @@ export const LOAD = {
   gull: 0.02,
   /** A fuel rod stuck in its pod: heavy, it holds the copter back. */
   rod: 0.6,
+  warhead: 0.2,
   /** Most the cable can yank the copter in one tick, px/tick. */
   maxPull: 0.35,
 } as const;
@@ -465,5 +466,91 @@ export const COMM_TOWER = {
   startTilt: 50,
   /** Degrees it straightens per tick while the cable pulls the right way. */
   pullStep: 0.5,
+  points: 500,
+} as const;
+
+/** WarHead.ls: unscrew a warhead from the submarine and drop it in the ship's hold. */
+export const WARHEAD = {
+  grabRadius: 12,
+  grabHeight: 14,
+  /** Ticks of a taut cable pulling up before it comes loose (pullCount > 40), rising 0.05 px a tick. */
+  pullTicks: 40,
+  rise: 0.05,
+  /** Dropped within 100 px of the ship and 40 px of its deck (remake: anywhere over the hold). */
+  holdReach: 100,
+  holdHeight: 40,
+  points: 500,
+  /** Ticks on the claw before the cable guy can snatch it back (stolenCount > 30). */
+  stolenTicks: 30,
+} as const;
+
+/** BlackCopter.ls: hovers high over the cable guy and lowers its claw on a warhead. */
+export const BLACK_COPTER = {
+  /** Hover height (locV 30 on a 280 px sea line) and its escape height with a warhead (locV 120). */
+  hover: 250,
+  escape: 160,
+  spring: 0.005,
+  damp: 0.95,
+  /** It aims ahead of the cable guy by 15 ticks of the copter's speed. */
+  lead: 15,
+  clawStep: 1.5,
+  /** The claw hangs 40 px under it, plus clawHeight. */
+  clawDrop: 40,
+  clawMax: 200,
+  grabRadius: 10,
+  /** Fleeing with a warhead: +0.3 px/tick² along its circle (remake: it laps the level). */
+  flee: 0.3,
+  /** Remake: it keeps this far from the player's copter. */
+  keepAway: 90,
+} as const;
+
+/** IceBerg.ls: the rotor wash tilts it, its spring rights it. */
+export const ICEBERG = {
+  reach: 60,
+  /** Copter 20 to 90 px above the berg's middle; the closer, the stronger the push. */
+  above: 90,
+  below: 20,
+  push: 0.001,
+  spring: 0.005,
+  damp: 0.9,
+  top: 40,
+  radius: 55,
+} as const;
+
+/** BergEnemy.ls and Missile.ls: soldiers slide off a tilted berg; the gunner fires homing missiles. */
+export const BERG_ENEMY = {
+  /** xSlide += tilt * 0.1, and over 55 px he falls in. */
+  slide: 0.1,
+  fallOff: 55,
+  /** Fires every 80 ticks (first after 30) while within the screen's reach of the copter. */
+  fireEvery: 80,
+  fireStart: 50,
+  range: 360,
+  sink: 2,
+} as const;
+
+export const MISSILE = {
+  /** Degrees it turns towards the copter each tick, speed gain and top speed. */
+  turn: 2.5,
+  accel: 0.2,
+  maxSpeed: 6,
+  /** Hit within 50 px across and 20 px up or down: 19% damage and a kick up. */
+  hitRadius: 50,
+  hitHeight: 20,
+  damage: 19,
+  kick: 2,
+  /** Remake: it gives up after this many ticks. */
+  life: 300,
+  boomTicks: 20,
+} as const;
+
+/** Whale.ls: touch its spout and it rolls over, slapping the cable guy away. */
+export const WHALE = {
+  /** The spout is 93 px up and 16 px back from its middle. */
+  spoutUp: 93,
+  spoutBack: 16,
+  touch: 12,
+  roll: 0.95,
+  slap: 50,
   points: 500,
 } as const;

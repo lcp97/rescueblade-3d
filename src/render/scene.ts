@@ -9,6 +9,7 @@ import { FireLayer } from './fire';
 import { StormLayer } from './storm';
 import { PlantLayer } from './plant';
 import { SnowLayer } from './snow';
+import { ArcticLayer } from './arctic';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 
@@ -144,6 +145,7 @@ export class SceneView {
   private storm: StormLayer;
   private plant: PlantLayer;
   private snow: SnowLayer;
+  private arctic: ArcticLayer;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
@@ -196,6 +198,7 @@ export class SceneView {
     this.fire = new FireLayer(this.scene);
     this.plant = new PlantLayer(this.scene);
     this.snow = new SnowLayer(this.scene);
+    this.arctic = new ArcticLayer(this.scene);
     this.buildPickups();
 
     // Rotor wash: spray off the water and sand kicked up under the copter.
@@ -256,6 +259,7 @@ export class SceneView {
     this.fire.build(this.game.fires, this.quality === 'high');
     this.plant.build(this.game);
     this.snow.build(this.game);
+    this.arctic.build(this.game);
     for (const t of this.traffic) {
       drop(t.model.root);
       drop(t.ladder);
@@ -297,8 +301,15 @@ export class SceneView {
       [0xf0b429, 0xe0b04a, 0xf6d2b0],
     ];
     const rig = this.game.level.oilRigStageX !== undefined;
+    // Level 8 sailors in navy blue.
+    const sailors: [number, number, number][] = [
+      [0x1f3f8f, 0x5a3a22, 0xf2c29a],
+      [0x27408a, 0x1d1a2b, 0xc98b5e],
+      [0x1f3f8f, 0xe0b04a, 0xf6d2b0],
+    ];
+    const navy = !!this.game.level.sea;
     this.survivors = this.game.survivors.map((s, i) => {
-      const [shirt, hair, skin] = s.carrier !== undefined ? looks[2] : (rig ? crew : looks)[i % 3];
+      const [shirt, hair, skin] = s.carrier !== undefined ? looks[2] : (navy ? sailors : rig ? crew : looks)[i % 3];
       const m = buildSurvivor(shirt, hair, skin);
       this.scene.add(m.root);
       return { ...m, homeTime: -1 };
@@ -592,6 +603,7 @@ export class SceneView {
     this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, this.time, dt, g.wind);
     this.plant.update(g, this.man, new THREE.Vector3(x, y, z), this.time, dt);
     this.snow.update(g, new THREE.Vector3(x, y, z), dt);
+    this.arctic.update(g, this.time, dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * (g.level.storm ? 0.2 : 0.02)) * 200;
@@ -696,7 +708,8 @@ export class SceneView {
   private renderSurvivors(dt: number): void {
     const t = this.time;
     const g = this.game;
-    const hq = g.island.obstacles.find((o) => o.kind === 'hq');
+    // On the ship they walk to the bridge.
+    const hq = g.island.obstacles.find((o) => o.kind === 'hq' || o.kind === 'shipPart');
     this.rafts.forEach((r, k) => {
       r.position.y = g.island.swellAt(r.position.x, r.position.z) + Math.sin(t * 1.6 + k) * 1.2;
       r.rotation.z = Math.sin(t * 1.1 + k) * 0.06;

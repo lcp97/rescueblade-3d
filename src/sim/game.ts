@@ -1,4 +1,4 @@
-import { AUTOROTATION, BUOY, BUOY_BODY, CABIN, COMM_TOWER, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
+import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, ICEBERG, MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -19,7 +19,7 @@ export interface MissionStats {
   treasures: number;
 }
 
-export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod' | 'tower';
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod' | 'tower' | 'warhead' | 'hold' | 'claw';
 
 /** Flames.ls: #FLAME, then #DOWSED while the embers shrink, then #NULL. */
 export interface FireState {
@@ -33,6 +33,77 @@ export interface FireState {
   state: 'burning' | 'dying' | 'out';
   /** Level 6: no palm tree under the flames. */
   bare?: boolean;
+}
+
+/** WarHead.ls: #ONGROUND, #GRABBED (being unscrewed), #ONCABLE, #ONCLAW, #HOME. */
+export interface WarheadState {
+  x: number;
+  y: number;
+  z: number;
+  state: 'deck' | 'stuck' | 'cable' | 'claw' | 'home';
+  grab: number;
+  /** pullCount: ticks pulled while stuck. */
+  pull: number;
+  /** stolenCount: ticks on the black helicopter's claw. */
+  stolen: number;
+  /** Snatched back from the claw: gCableItem = 1, so the claw cannot take it again. */
+  safe?: boolean;
+}
+
+/** IceBerg.ls: tilt in degrees as a vector pointing to the side that dips. */
+export interface BergState {
+  tx: number;
+  tz: number;
+  vx: number;
+  vz: number;
+  /** The rotor wash is on it this tick. */
+  blown: boolean;
+}
+
+/** BergEnemy.ls: #ONGROUND on the berg, then #PLOPPED into the sea. */
+export interface BergEnemyState {
+  state: 'on' | 'falling' | 'sunk';
+  x: number;
+  y: number;
+  z: number;
+  /** xSlide, as a vector over the berg's top. */
+  sx: number;
+  sz: number;
+  fire: number;
+}
+
+/** Missile.ls: #NULL, #FLY homing on the copter, #BOOM. */
+export interface MissileState {
+  state: 'idle' | 'fly' | 'boom';
+  x: number;
+  y: number;
+  z: number;
+  /** Unit direction of flight and speed (thisVel). */
+  dx: number;
+  dy: number;
+  dz: number;
+  speed: number;
+  age: number;
+}
+
+/** BlackCopter.ls: hovers over the cable guy; with a warhead on its claw it flees. */
+export interface BlackCopterState {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  heading: number;
+  /** clawHeight: how far the claw hangs below its 40 px rest. */
+  claw: number;
+  got: boolean;
+}
+
+/** Whale.ls: #WAITING, or #ROLL after the cable guy touched its spout. */
+export interface WhaleState {
+  state: 'wait' | 'roll';
+  tilt: number;
 }
 
 /** ShipWreck.ls: rocking hull and the spray of waves crashing over it (the "crumpus"). */
@@ -192,6 +263,16 @@ export type GameEvent =
   | { type: 'snowballLost' }
   | { type: 'towerHooked'; index: number }
   | { type: 'towerUp'; index: number; x: number; z: number }
+  | { type: 'warheadHooked'; index: number }
+  | { type: 'warheadLoose'; index: number }
+  | { type: 'warheadHome'; index: number; x: number; z: number }
+  | { type: 'warheadStolen'; index: number }
+  | { type: 'warheadBack'; index: number }
+  | { type: 'enemyPlop'; x: number; z: number }
+  | { type: 'missileLaunch'; x: number; y: number; z: number; voice: number }
+  | { type: 'missileHit'; x: number; y: number; z: number }
+  | { type: 'whaleSpout'; x: number; z: number }
+  | { type: 'whaleSlap'; x: number; y: number; z: number; voice: number }
   | WinchEvent;
 
 /**
@@ -215,6 +296,14 @@ export class Game {
   transformers: TransformerState[];
   snowball: SnowballState | null;
   towers: TowerState[];
+  warheads: WarheadState[];
+  bergs: BergState[];
+  bergEnemies: BergEnemyState[];
+  missile: MissileState;
+  blackCopter: BlackCopterState | null;
+  whale: WhaleState | null;
+  private missileCount = 0;
+  private slapCount = 1;
   private plantSeed = 4321;
   /** Tick of the last lightning flash (Lightning.ls), or -1. */
   lightningTick = -1;
@@ -286,6 +375,18 @@ export class Game {
     this.snowball = this.island.snowball ? this.newSnowball() : null;
     this.towers = this.island.towers.map(() => ({ state: 'leaning', tilt: COMM_TOWER.startTilt }));
     for (const s of this.survivors) if (s.buried) s.lump = SNOW_SURVIVOR.lumpStart;
+    this.warheads = this.island.warheads.map((h) => ({ ...h, state: 'deck', grab: 0, pull: 0, stolen: 0 }));
+    this.bergs = this.island.bergs.map(() => ({ tx: 0, tz: 0, vx: 0, vz: 0, blown: false }));
+    this.bergEnemies = this.island.bergEnemies.map((e) => {
+      const b = this.island.bergs[e.berg];
+      const sx = Math.cos(b.angle) * e.along;
+      const sz = Math.sin(b.angle) * e.along;
+      return { state: 'on', x: b.x + sx, y: b.top, z: b.z + sz, sx, sz, fire: BERG_ENEMY.fireStart };
+    });
+    this.missile = { state: 'idle', x: 0, y: -1000, z: 0, dx: 1, dy: 0, dz: 0, speed: 0, age: 0 };
+    const bc = this.island.blackCopter;
+    this.blackCopter = bc ? { x: bc.x, y: BLACK_COPTER.hover, z: bc.z, vx: 0, vy: 0, vz: 0, heading: 0, claw: 0, got: false } : null;
+    this.whale = this.island.whale ? { state: 'wait', tilt: 0 } : null;
     this.wreck = this.island.wreck ? { bob: 0, spray: 1, sprayAlong: -100, bobPtr: 37, sprayPtr: 1 } : null;
     this.stepWind();
     this.timeBonus = level.timeBonus;
@@ -294,7 +395,7 @@ export class Game {
     this.padsToVisit =
       level.goal === 'pickups'
         ? [this.island.baseTile]
-        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant' || level.goal === 'snow'
+        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant' || level.goal === 'snow' || level.goal === 'warheads'
           ? []
           : this.island.helipads.map((p) => p.tile);
     if (mode === 'mission') this.copter.damage = level.startDamage;
@@ -321,6 +422,7 @@ export class Game {
     this.stepGullFlight();
     this.stepTraffic();
     this.stepBuoys(events);
+    this.stepArctic(events);
     if (this.mission === 'briefing') return events;
 
     const c = this.copter;
@@ -344,6 +446,7 @@ export class Game {
     this.stepHose(input, events);
     this.stepWinch(input, events);
     this.stepSnow(events);
+    this.stepWarheads(events);
     this.stepFires(events);
     this.meltSnowball(events);
     this.stepPlant(events);
@@ -849,6 +952,314 @@ export class Game {
     events.push({ type: 'snowHiss', x: b.x, z: b.z });
   }
 
+  /** Level 8 (WarHead.ls): hook a warhead, unscrew it, carry it to the ship's hold. The black helicopter wants it. */
+  private stepWarheads(events: GameEvent[]): void {
+    if (!this.level.sea) return;
+    const c = this.copter;
+    const w = this.winch;
+    const W = WARHEAD;
+    const alive = this.mission !== 'briefing' && c.damage < 100;
+    const feet = w.y - WINCH.feet;
+    if (alive && !w.item && w.length >= WINCH.grabMinLength) {
+      this.warheads.forEach((h, i) => {
+        if (w.item || h.state !== 'deck') return;
+        if (Math.hypot(h.x - w.x, h.z - w.z) <= W.grabRadius && Math.abs(feet - (h.y + 6)) < W.grabHeight) {
+          if (++h.grab >= 2) {
+            h.state = 'stuck';
+            w.item = { kind: 'warhead', index: i };
+            events.push({ type: 'warheadHooked', index: i });
+          }
+        } else {
+          h.grab = 0;
+        }
+      });
+    }
+    const it = w.item;
+    if (it?.kind === 'warhead') {
+      const h = this.warheads[it.index];
+      if (h.state === 'stuck') {
+        // Screwed down: the cable pulls the copter back; pulling up turns it loose.
+        const a = this.anchorCable(h.x, h.y + 6, h.z);
+        if (a.over > 0 && a.up > 0) {
+          h.y += W.rise;
+          h.pull++;
+        }
+        if (h.pull > W.pullTicks) {
+          h.state = 'cable';
+          events.push({ type: 'warheadLoose', index: it.index });
+        }
+      } else if (h.state === 'cable') {
+        // #ONCABLE: cableState = #GODOWN, it cannot be wound in.
+        w.lowering = true;
+        h.x = w.x;
+        h.y = feet - 8;
+        h.z = w.z;
+        const ship = this.island.ship!;
+        const [hx, , hz] = this.island.holdPoint();
+        const dx = h.x - hx;
+        const dz = h.z - hz;
+        const along = dx * Math.cos(ship.angle) + dz * Math.sin(ship.angle);
+        const across = -dx * Math.sin(ship.angle) + dz * Math.cos(ship.angle);
+        if (Math.abs(along) < W.holdReach * 0.6 && Math.abs(across) < 40 && h.y - ship.deck < W.holdHeight) {
+          h.state = 'home';
+          h.x = hx;
+          h.y = ship.deck - 20;
+          h.z = hz;
+          w.item = null;
+          events.push({ type: 'warheadHome', index: it.index, x: hx, z: hz });
+          if (this.mission === 'running') this.addPoints(W.points, hx, ship.deck + 20, hz, events);
+        }
+      }
+    }
+    this.stepBlackCopter(alive, events);
+  }
+
+  /** BlackCopter.ls: it shadows the cable guy and lowers its claw on a warhead hanging from the cable. */
+  private stepBlackCopter(alive: boolean, events: GameEvent[]): void {
+    const b = this.blackCopter;
+    if (!b) return;
+    const B = BLACK_COPTER;
+    const c = this.copter;
+    const w = this.winch;
+    const it = w.item;
+    const carried = it?.kind === 'warhead' && this.warheads[it.index].state === 'cable' && !this.warheads[it.index].safe ? it.index : -1;
+    if (b.got) {
+      // Remake: with the warhead it laps the level, as the original scrolls off and comes round again.
+      const r = Math.hypot(b.x, b.z) || 1;
+      const ux = b.x / r;
+      const uz = b.z / r;
+      const ring = this.island.radius * 1.05;
+      b.vx += -uz * B.flee + ux * (ring - r) * B.spring;
+      b.vz += ux * B.flee + uz * (ring - r) * B.spring;
+      b.vy += (B.escape - b.y) * B.spring;
+      b.claw = Math.max(0, b.claw - B.clawStep);
+    } else {
+      const lead = carried >= 0 ? B.lead : 0;
+      b.vx += (w.x + c.vx * lead - b.x) * B.spring;
+      b.vz += (w.z + c.vz * lead - b.z) * B.spring;
+      b.vy += (B.hover - b.y) * B.spring;
+      if (carried >= 0 && alive) {
+        const clawY = b.y - B.clawDrop - b.claw;
+        b.claw = w.y < clawY ? Math.min(B.clawMax, b.claw + B.clawStep) : Math.max(0, b.claw - B.clawStep);
+      } else {
+        b.claw = Math.max(0, b.claw - B.clawStep);
+      }
+    }
+    // Remake: it keeps clear of the player's rotor.
+    const ax = b.x - c.x;
+    const az = b.z - c.z;
+    const d = Math.hypot(ax, az);
+    if (d < B.keepAway && d > 1e-3 && Math.abs(b.y - c.y) < 50) {
+      b.vx += (ax / d) * (B.keepAway - d) * 0.02;
+      b.vz += (az / d) * (B.keepAway - d) * 0.02;
+    }
+    b.vx *= B.damp;
+    b.vy *= B.damp;
+    b.vz *= B.damp;
+    b.x += b.vx;
+    b.y += b.vy;
+    b.z += b.vz;
+    if (Math.hypot(b.vx, b.vz) > 0.3) b.heading = Math.atan2(b.vz, b.vx);
+    const clawY = b.y - B.clawDrop - b.claw;
+    if (carried >= 0 && alive) {
+      const h = this.warheads[carried];
+      if (Math.hypot(h.x - b.x, h.z - b.z) < B.grabRadius + 4 && Math.abs(h.y + 6 - clawY) < B.grabRadius + 4) {
+        h.state = 'claw';
+        h.stolen = 0;
+        w.item = null;
+        b.got = true;
+        events.push({ type: 'warheadStolen', index: carried });
+      }
+    }
+    this.warheads.forEach((h, i) => {
+      if (h.state !== 'claw') return;
+      h.x = b.x;
+      h.y = clawY - 10;
+      h.z = b.z;
+      h.stolen++;
+      const feet = w.y - WINCH.feet;
+      if (
+        alive &&
+        h.stolen > WARHEAD.stolenTicks &&
+        !w.item &&
+        w.length >= WINCH.grabMinLength &&
+        Math.hypot(h.x - w.x, h.z - w.z) < WARHEAD.grabRadius + 4 &&
+        Math.abs(feet - (h.y + 6)) < WARHEAD.grabHeight + 4
+      ) {
+        h.state = 'cable';
+        h.safe = true;
+        w.item = { kind: 'warhead', index: i };
+        b.got = false;
+        events.push({ type: 'warheadBack', index: i });
+      }
+    });
+  }
+
+  /** Level 8: icebergs tilting in the rotor wash, soldiers sliding off, homing missiles, the whale. */
+  private stepArctic(events: GameEvent[]): void {
+    if (!this.level.sea) return;
+    const isl = this.island;
+    const c = this.copter;
+    const w = this.winch;
+    const alive = this.mission === 'running' && c.damage < 100;
+    const I = ICEBERG;
+    this.bergs.forEach((st, i) => {
+      const spot = isl.bergs[i];
+      const dx = c.x - spot.x;
+      const dz = c.z - spot.z;
+      const d = Math.hypot(dx, dz);
+      // The copter 20 to 90 px above the berg's middle (6 px under the sea line): the higher, the harder.
+      const h = c.y + 10 - (spot.top - 46);
+      st.blown = alive && d < I.reach && h > I.below && h < I.above;
+      if (st.blown) {
+        const push = (90 + h) * I.push;
+        st.vx += d > 1e-3 ? (dx / d) * push : push;
+        st.vz += d > 1e-3 ? (dz / d) * push : 0;
+      }
+      st.vx = (st.vx - st.tx * I.spring) * I.damp;
+      st.vz = (st.vz - st.tz * I.spring) * I.damp;
+      st.tx += st.vx;
+      st.tz += st.vz;
+    });
+
+    const E = BERG_ENEMY;
+    const m = this.missile;
+    this.bergEnemies.forEach((e, i) => {
+      const spot = isl.bergEnemies[i];
+      const berg = isl.bergs[spot.berg];
+      const bs = this.bergs[spot.berg];
+      if (e.state === 'on') {
+        e.sx += bs.tx * E.slide;
+        e.sz += bs.tz * E.slide;
+        const tilt = Math.hypot(bs.tx, bs.tz);
+        const down = tilt > 1e-6 ? (e.sx * bs.tx + e.sz * bs.tz) / tilt : 0;
+        e.x = berg.x + e.sx;
+        e.z = berg.z + e.sz;
+        e.y = berg.top - down * Math.sin((tilt * Math.PI) / 180);
+        if (Math.hypot(e.sx, e.sz) > E.fallOff) {
+          e.state = 'falling';
+          events.push({ type: 'enemyPlop', x: e.x, z: e.z });
+          return;
+        }
+        // The gunner fires while the copter is within a screen of him, one missile at a time.
+        if (spot.gunner && alive && Math.hypot(c.x - e.x, c.z - e.z) < E.range && ++e.fire > E.fireEvery && m.state === 'idle') {
+          e.fire = 0;
+          const ax = c.x - e.x;
+          const az = c.z - e.z;
+          const ad = Math.hypot(ax, az) || 1;
+          // Launched at 45 degrees up towards the copter's side (rotation 225 or 315).
+          m.state = 'fly';
+          m.x = e.x;
+          m.y = e.y + 30;
+          m.z = e.z;
+          m.dx = (ax / ad) * Math.SQRT1_2;
+          m.dy = Math.SQRT1_2;
+          m.dz = (az / ad) * Math.SQRT1_2;
+          m.speed = 0;
+          m.age = 0;
+          events.push({ type: 'missileLaunch', x: m.x, y: m.y, z: m.z, voice: this.missileCount++ % 2 });
+        }
+      } else if (e.state === 'falling') {
+        e.y -= E.sink;
+        if (e.y < -40) e.state = 'sunk';
+      }
+    });
+
+    const M = MISSILE;
+    if (m.state === 'fly') {
+      const tx = c.x - m.x;
+      const ty = c.y + 8 - m.y;
+      const tz = c.z - m.z;
+      const td = Math.hypot(tx, ty, tz) || 1;
+      const ux = tx / td;
+      const uy = ty / td;
+      const uz = tz / td;
+      const dot = Math.max(-1, Math.min(1, m.dx * ux + m.dy * uy + m.dz * uz));
+      const angle = Math.acos(dot);
+      const turn = (M.turn * Math.PI) / 180;
+      if (angle <= turn) {
+        m.dx = ux;
+        m.dy = uy;
+        m.dz = uz;
+      } else {
+        // Turn by 2.5 degrees in the plane of the current heading and the copter.
+        let px = ux - m.dx * dot;
+        let py = uy - m.dy * dot;
+        let pz = uz - m.dz * dot;
+        const pd = Math.hypot(px, py, pz) || 1;
+        px /= pd;
+        py /= pd;
+        pz /= pd;
+        const co = Math.cos(turn);
+        const si = Math.sin(turn);
+        m.dx = m.dx * co + px * si;
+        m.dy = m.dy * co + py * si;
+        m.dz = m.dz * co + pz * si;
+      }
+      if (m.speed < M.maxSpeed) m.speed += M.accel;
+      m.x += m.dx * m.speed;
+      m.y += m.dy * m.speed;
+      m.z += m.dz * m.speed;
+      m.age++;
+      if (Math.hypot(c.x - m.x, c.z - m.z) < M.hitRadius && Math.abs(c.y + 8 - m.y) < M.hitHeight && c.damage < 100) {
+        m.state = 'boom';
+        m.age = 0;
+        c.damage = Math.min(100, c.damage + M.damage);
+        c.vy += M.kick;
+        events.push({ type: 'missileHit', x: m.x, y: m.y, z: m.z });
+      } else if (m.y < isl.swellAt(m.x, m.z)) {
+        m.state = 'idle';
+        events.push({ type: 'enemyPlop', x: m.x, z: m.z });
+      } else if (m.age > M.life || m.y > 700) {
+        m.state = 'idle';
+      }
+    } else if (m.state === 'boom') {
+      if (++m.age > M.boomTicks) m.state = 'idle';
+    }
+
+    // Whale.ls: touch the spout and it rolls over, slapping the cable guy away.
+    const wh = this.whale;
+    const ws = isl.whale;
+    if (wh && ws) {
+      const [sx, sy, sz] = this.whaleSpout();
+      if (wh.state === 'wait') {
+        if (alive && w.length > 0 && Math.hypot(w.x - sx, w.z - sz) < WHALE.touch && Math.abs(w.y - WINCH.feet - sy) < WHALE.touch) {
+          wh.state = 'roll';
+          wh.tilt = 360;
+        }
+      } else {
+        const prev = wh.tilt;
+        wh.tilt *= WHALE.roll;
+        if (wh.tilt < 270 && prev >= 270) {
+          const ax = w.x - ws.x;
+          const az = w.z - ws.z;
+          const ad = Math.hypot(ax, az) || 1;
+          w.vx += (ax / ad) * WHALE.slap * 0.4;
+          w.vz += (az / ad) * WHALE.slap * 0.4;
+          w.vy += 6;
+          events.push({ type: 'whaleSlap', x: ws.x, y: 20, z: ws.z, voice: this.slapCount++ % 2 });
+          if (this.mission === 'running') this.addPoints(WHALE.points, ws.x, 60, ws.z, events);
+        }
+        if (wh.tilt < 2) {
+          wh.tilt = 0;
+          wh.state = 'wait';
+          events.push({ type: 'whaleSpout', x: ws.x, z: ws.z });
+        }
+      }
+    }
+  }
+
+  /** Top of the whale's spout: 93 px up and 16 px back from its middle, which lies 38 px under the sea. */
+  whaleSpout(): [number, number, number] {
+    const ws = this.island.whale!;
+    return [ws.x - Math.cos(ws.angle) * WHALE.spoutBack, WHALE.spoutUp - 38, ws.z - Math.sin(ws.angle) * WHALE.spoutBack];
+  }
+
+  /** Warheads safe in the ship's hold. */
+  get warheadsHome(): number {
+    return this.warheads.filter((h) => h.state === 'home').length;
+  }
+
   /** Where the cable guy grabs mast i: 100 px up the mast. */
   towerTip(i: number): { x: number; y: number; z: number } {
     const spot = this.island.towers[i];
@@ -1229,6 +1640,7 @@ export class Game {
     if (this.level.goal === 'fires') return this.fires.every((f) => f.state !== 'burning');
     if (this.level.goal === 'plant') return this.rescued >= this.rescueTarget && this.hazardsDone >= this.hazardTarget;
     if (this.level.goal === 'snow') return this.snowDone >= this.hazardTarget;
+    if (this.level.goal === 'warheads') return this.rescued >= this.rescueTarget && this.warheadsHome >= this.hazardTarget;
     return this.allBuoysRung;
   }
 
@@ -1263,7 +1675,19 @@ export class Game {
       });
       for (const f of this.fires) if (f.state === 'burning') options.push({ x: f.x, z: f.z, kind: 'fire' });
     }
-    if (this.level.goal === 'rescue' || this.level.goal === 'plant') {
+    if (this.level.goal === 'warheads') {
+      const it = this.winch.item;
+      const carried = it?.kind === 'warhead' ? this.warheads[it.index] : null;
+      if (carried?.state === 'cable') {
+        const [x, , z] = this.island.holdPoint();
+        return { x, z, kind: 'hold' };
+      }
+      if (carried) return { x: carried.x, z: carried.z, kind: 'warhead' };
+      const clawed = this.warheads.find((h) => h.state === 'claw');
+      if (clawed) return { x: clawed.x, z: clawed.z, kind: 'claw' };
+      if (!it) for (const h of this.warheads) if (h.state === 'deck') options.push({ x: h.x, z: h.z, kind: 'warhead' });
+    }
+    if (this.level.goal === 'rescue' || this.level.goal === 'plant' || this.level.goal === 'warheads') {
       const aboard = this.survivors.filter((s) => s.state === 'aboard').length;
       const enough = this.rescued + aboard >= this.rescueTarget;
       if (!this.winch.item && this.cabinFree > 0 && !enough) {

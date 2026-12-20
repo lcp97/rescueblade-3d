@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { COMM_TOWER, COPTER, FIRE, FUEL_ROD, SNOW_SURVIVOR, SNOWBALL } from '../constants';
+import { BERG_ENEMY, COMM_TOWER, COPTER, FIRE, FUEL_ROD, MISSILE, SNOW_SURVIVOR, SNOWBALL, WARHEAD, WINCH } from '../constants';
 
 const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
+import { hookPoint } from '../winch';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVEL8, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -1416,5 +1417,168 @@ describe('level 7: snow fields', () => {
   test('level 7 is in the level list', () => {
     expect(LEVELS.map((l) => l.id)).toContain('rb7');
     expect(LEVEL7.number).toBe(7);
+  });
+});
+
+describe('level 8: warheads', () => {
+  /** Holds the copter still at (x, y, z) every tick. */
+  const hold = (x: number, y: number, z: number) => (g: Game) => {
+    g.copter.x = x;
+    g.copter.y = y;
+    g.copter.z = z;
+    g.copter.vx = g.copter.vy = g.copter.vz = 0;
+    return NO_CONTROLS;
+  };
+
+  test('the open sea of score frame 34: ship base, submarine with three sailors and three warheads, a raft, three bergs', () => {
+    const g = new Game(LEVEL8);
+    const isl = g.island;
+    // No island anywhere: the sea floor is deep under the whole level.
+    for (const [x, z] of [[0, 0], [300, -200], [-700, 400]]) expect(isl.terrainHeight(x, z)).toBeLessThan(-100);
+    const base = isl.helipads.find((p) => p.isBase)!;
+    expect(base.ship).toBe(true);
+    expect(isl.start.y).toBe(base.top);
+    expect(g.survivors.length).toBe(6);
+    expect(g.survivors.filter((s) => s.raft).length).toBe(3);
+    expect(g.warheads.length).toBe(3);
+    expect(g.bergs.length).toBe(3);
+    expect(g.bergEnemies.length).toBe(9);
+    expect(isl.bergEnemies.filter((e) => e.gunner).length).toBe(3);
+    expect(g.blackCopter).not.toBeNull();
+    expect(g.whale).not.toBeNull();
+    expect(g.rescueTarget).toBe(6);
+  });
+
+  test('a hooked warhead is unscrewed by 40 ticks of pulling up, then hangs on the cable (WarHead.ls)', () => {
+    const g = new Game(LEVEL8);
+    g.start();
+    const h = g.warheads[0];
+    h.state = 'stuck';
+    g.winch.item = { kind: 'warhead', index: 0 };
+    const ev = run(g, 60, (gg) => {
+      gg.winch.length = 40;
+      return hold(h.x, h.y + 140, h.z)(gg);
+    });
+    expect(ev.some((e) => e.type === 'warheadLoose')).toBe(true);
+    expect(h.state).toBe('cable');
+    expect(h.pull).toBeGreaterThan(WARHEAD.pullTicks);
+    // It cannot be wound in (cableState = #GODOWN).
+    expect(g.winch.lowering).toBe(true);
+  });
+
+  test('lowered over the ship, the warhead drops into the hold for 500 points', () => {
+    const g = new Game(LEVEL8);
+    g.start();
+    const h = g.warheads[1];
+    h.state = 'cable';
+    g.winch.item = { kind: 'warhead', index: 1 };
+    // Keep the black helicopter out of it.
+    g.blackCopter = null;
+    const [hx, hy, hz] = g.island.holdPoint();
+    const score = g.score;
+    const ev = run(g, 200, hold(hx, hy + 90, hz));
+    expect(ev.some((e) => e.type === 'warheadHome')).toBe(true);
+    expect(h.state).toBe('home');
+    expect(g.warheadsHome).toBe(1);
+    expect(g.winch.item).toBeNull();
+    expect(g.score - score).toBeGreaterThanOrEqual(WARHEAD.points);
+  });
+
+  test('the black helicopter lowers its claw onto a carried warhead and flies off with it; it can be snatched back', () => {
+    const g = new Game(LEVEL8);
+    g.start();
+    const h = g.warheads[0];
+    h.state = 'cable';
+    g.winch.item = { kind: 'warhead', index: 0 };
+    const sub = g.island.sub!;
+    // Hover well away from the ship with the warhead dangling.
+    const ev = run(g, 900, (gg) => {
+      gg.winch.length = 60;
+      return hold(sub.x, 150, sub.z + 300)(gg);
+    });
+    expect(ev.some((e) => e.type === 'warheadStolen')).toBe(true);
+    expect(h.state).toBe('claw');
+    expect(g.blackCopter!.got).toBe(true);
+    expect(g.winch.item).toBeNull();
+    // Reach the claw with the cable guy after 30 ticks: back on the cable.
+    h.stolen = WARHEAD.stolenTicks + 1;
+    const back = run(g, 6, (gg) => {
+      const bc = gg.blackCopter!;
+      bc.vx = bc.vy = bc.vz = 0;
+      // Straight above it, with the cable guy's feet at the warhead on the claw.
+      hold(bc.x, bc.y + 65, bc.z)(gg);
+      const [, hy] = hookPoint(gg.copter);
+      const feetY = h.y + 6;
+      gg.winch.length = hy - (feetY + WINCH.feet);
+      gg.winch.x = bc.x;
+      gg.winch.y = feetY + WINCH.feet;
+      gg.winch.z = bc.z;
+      gg.winch.vx = gg.winch.vy = gg.winch.vz = 0;
+      return NO_CONTROLS;
+    });
+    expect(back.some((e) => e.type === 'warheadBack')).toBe(true);
+    expect(g.winch.item?.kind).toBe('warhead');
+  });
+
+  test('the rotor wash tilts a berg until its soldiers slide into the sea (IceBerg.ls, BergEnemy.ls)', () => {
+    const g = new Game(LEVEL8);
+    g.start();
+    const b = g.island.bergs[0];
+    const ev = run(g, 200, hold(b.x + 40, b.top + 30, b.z));
+    const st = g.bergs[0];
+    expect(Math.hypot(st.tx, st.tz)).toBeGreaterThan(5);
+    const mine = g.bergEnemies.filter((_, i) => g.island.bergEnemies[i].berg === 0);
+    expect(mine.every((e) => e.state !== 'on')).toBe(true);
+    expect(ev.filter((e) => e.type === 'enemyPlop').length).toBeGreaterThanOrEqual(3);
+  });
+
+  test('the gunner fires a homing missile that hits a hovering copter for 19% (Missile.ls)', () => {
+    const g = new Game(LEVEL8);
+    g.start();
+    const b = g.island.bergs[1];
+    const before = g.copter.damage;
+    const ev = run(g, 300, hold(b.x + 200, 120, b.z + 150));
+    expect(ev.some((e) => e.type === 'missileLaunch')).toBe(true);
+    expect(ev.some((e) => e.type === 'missileHit')).toBe(true);
+    expect(g.copter.damage - before).toBeGreaterThanOrEqual(MISSILE.damage);
+    // Out of range nobody fires.
+    const far = new Game(LEVEL8);
+    for (const e of far.island.bergEnemies) expect(Math.hypot(far.island.bergs[e.berg].x, far.island.bergs[e.berg].z)).toBeGreaterThan(BERG_ENEMY.range + 60);
+    far.start();
+    // In the middle of the level every gunner is more than a screen away.
+    const quiet = run(far, 300, hold(0, 200, 0));
+    expect(quiet.some((e) => e.type === 'missileLaunch')).toBe(false);
+    expect(BERG_ENEMY.range).toBeGreaterThan(0);
+  });
+
+  test('touching the whale spout makes it roll and slap the cable guy away for 500 points (Whale.ls)', () => {
+    const g = new Game(LEVEL8);
+    g.start();
+    const [sx, sy, sz] = g.whaleSpout();
+    const score = g.score;
+    const ev = run(g, 120, (gg) => {
+      if (gg.whale!.state === 'wait' && gg.tick < 20) {
+        gg.winch.length = 50;
+        gg.winch.x = sx;
+        gg.winch.y = sy + WINCH.feet;
+        gg.winch.z = sz;
+      }
+      return hold(sx + 30, sy + 100, sz)(gg);
+    });
+    expect(ev.some((e) => e.type === 'whaleSlap')).toBe(true);
+    expect(g.score - score).toBeGreaterThanOrEqual(500);
+  });
+
+  test('the mission ends with six sailors home and three warheads in the hold (Mission.ls)', () => {
+    const g = new Game(LEVEL8);
+    g.start();
+    for (const s of g.survivors) s.state = 'home';
+    g.warheads[0].state = 'home';
+    g.warheads[1].state = 'home';
+    run(g, 5, NO_CONTROLS);
+    expect(g.mission).toBe('running');
+    g.warheads[2].state = 'home';
+    run(g, 5, NO_CONTROLS);
+    expect(g.mission).toBe('complete');
   });
 });

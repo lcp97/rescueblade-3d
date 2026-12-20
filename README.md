@@ -11,7 +11,7 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 
 ## What is in the game
 
-RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Seven of the nine original levels are playable, each built from its original map, mission rules and score, plus a free flight mode.
+RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the nine original levels are playable, each built from its original map, mission rules and score, plus a free flight mode.
 
 | # | Level | Mission |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Seven of the ni
 | 5 | Storm rescue | Rescue twelve survivors from a shipwreck, rafts and a rope ladder in a storm |
 | 6 | Fuel rods | Save eight workers at a burning power plant, pull out and cool three fuel rods |
 | 7 | Snow fields | Dig out three researchers, stand up two radio masts and smother four fires with a snowball |
-| 8 | Warheads | not built yet |
+| 8 | Warheads | Rescue six sailors and lower three nuclear warheads into the ship's hold, away from the black helicopter |
 | 9 | The volcano | not built yet |
 
 ### Levels
@@ -34,6 +34,7 @@ RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Seven of the ni
 - **Level 5, "Storm rescue".** From the original map and score: a storm (`Lightning.ls` flashes, rain, dark sky) and a long swell (`SeaSwell.ls`, 15 px) that lifts the sea, rafts, buoys and floating fuel cans. A ship has run aground out at sea with seven survivors on deck (`ShipWreck.ls`): it rocks, and every few seconds a wave crashes along its side, pushing down and tipping a copter that hovers too low (the "crumpus"). Two rafts carry five more and the yellow helicopter's rope ladder one; twelve must reach Rescue Control, as in `Mission.ls`.
 - **Level 6, "Fuel rods".** From the original map and score: a power plant at night under a red moon, with eight cooling towers, two reactors and the fuel rod test lab where the map has them. Eight workers wait on the roofs and at the foot of the buildings, seven fires burn (`Flames.ls`), four transformers arc at the cable guy or the copter when he comes within 120 px (`Transformer.ls`, 0.5% a tick) and two steam valves scald him (`SteamValve.ls`, 2% a tick) until a splash from the hose knocks them shut for 70 ticks. Hook each of the three fuel rods with the cable guy and climb to pull it 65 px out of its pod, then spray it until it stops glowing (`FuelRod.ls`, 500 points). As in `Mission.ls`, seven fires out or rods cooled are needed; the original has no helipad and ends with all eight workers in the cabin, so the remake adds the base pad where the HQ sprite stands and asks for the eight workers at Rescue Control.
 - **Level 7, "Snow fields".** From the original map and score: a snowy island with research cabins, a transformer, three weather balloons drifting past and no hostile traffic. Three researchers are buried in lumps of snow: hover the cable guy over one to blow the lump away (`SnowSurvivor.ls`, 0.25 px a tick down to 6), then hook them and pull up for 40 ticks to break them free of the ice. Two radio masts lean over (`CommTower.ls`): hook the mast 100 px up and pull from the far side, above the hook, to stand it up (500 points). Four fires burn and there is no hose: push the SnowBall with the rotor wash (`SnowBall.ls`), it grows as it rolls and smothers a fire like a splash every 4 ticks, shrinking as it melts. As in `Mission.ls`, the mission ends at nine: three researchers aboard, two masts up and four fires out. The original has no helipad, so the remake adds a base where the HQ sprite stands.
+- **Level 8, "Warheads".** From the original map and score: open sea to the horizon in the Arctic, with the decontamination ship DECON 01 as the base (`ShipGreenPace.ls`). A surfaced submarine carries three sailors and three nuclear warheads, and three more sailors drift on a life raft. Hook a warhead and climb for 40 ticks to unscrew it (`WarHead.ls`); it then hangs on the cable, which cannot be wound in, until you lower it into the ship's hold (500 points). The black helicopter (`BlackCopter.ls`) shadows the cable guy and lowers its claw onto a carried warhead; if it gets one it flies off, and the cable guy can snatch it back after a second. Three icebergs carry soldiers (`IceBerg.ls`, `BergEnemy.ls`): hover over one and the rotor wash tilts it until they slide into the sea, before the gunner's homing missiles hit (`Missile.ls`, 19% damage). Touch the whale's spout and it rolls over and slaps the cable guy away (`Whale.ls`, 500 points). As in `Mission.ls`, the mission ends with the six sailors landed and the three warheads in the hold.
 - **Free flight.** The level 1 island with no goals, no clock and no fuel use.
 
 Every mission fails on 100% damage or when the copter is stranded on the ground with an empty tank.
@@ -72,7 +73,7 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 
 ### Menus, HUD and options
 
-- Main menu with the nine levels of the original (levels 1 to 7 playable so far) and the original lock-out: levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 once 4 to 6 are, counting only levels already built. An option in Options unlocks every level.
+- Main menu with the nine levels of the original (levels 1 to 8 playable so far) and the original lock-out: levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 once 4 to 6 are, counting only levels already built. An option in Options unlocks every level.
 - Best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Medals per level: bronze for finishing, silver and gold for beating the level's time and damage targets. The debrief shows the medal and the targets for the next one, and the menu shows the best medal for each level.
 - Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality (auto by default: it starts from a guess for the device and steps down by itself if the game runs slowly), vibration, camera shake, first-flight tips, unlock all levels. Every keyboard action can be remapped (two keys each).
