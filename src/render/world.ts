@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { SWELL } from '../sim/constants';
-import { Island, SceneryItem, rng, valueNoise } from '../sim/island';
+import { Island, SCENERY_FOOTPRINT, SceneryItem, rng, valueNoise } from '../sim/island';
+
+const SEA_SHALLOW = 0x48d3dc;
+const SEA_DEEP = 0x1f93c0;
+const SEA_SHALLOW_STORM = 0x5f9a96;
+const SEA_DEEP_STORM = 0x2a6274;
 import { mergeInCells, mergeRigid, Part, toPart } from './merge';
 import {
   buildBeachBits,
@@ -293,10 +298,90 @@ export function buildTerrain(island: Island): THREE.Group {
   return out;
 }
 
+/** Seabed heights baked into a texture, read by the sea shader: y from -SEABED_LOW to +SEABED_HIGH. */
+const SEABED_LOW = 60;
+const SEABED_HIGH = 12;
+const SEABED_SIZE = 512;
+
+/**
+ * Bakes the terrain round the coast into a small texture (one byte per texel),
+ * with the rocks and pier piles standing in the water stamped in, so the sea
+ * knows how deep it is everywhere: waves calm down in the shallows, the water
+ * turns turquoise over the sand and surf forms where it meets the shore.
+ */
+function bakeSeabed(island: Island, half: number): THREE.DataTexture {
+  const n = SEABED_SIZE;
+  const data = new Uint8Array(n * n);
+  const heights = new Float32Array(n * n);
+  const cell = (2 * half) / n;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      heights[j * n + i] = island.terrainHeight(-half + (i + 0.5) * cell, -half + (j + 0.5) * cell);
+    }
+  }
+  // Raise the seabed into a mound under a rock or pile: the sea foams round it.
+  const stamp = (x: number, z: number, r: number, top: number) => {
+    const i0 = Math.max(0, Math.floor((x - r * 1.6 + half) / cell));
+    const i1 = Math.min(n - 1, Math.ceil((x + r * 1.6 + half) / cell));
+    const j0 = Math.max(0, Math.floor((z - r * 1.6 + half) / cell));
+    const j1 = Math.min(n - 1, Math.ceil((z + r * 1.6 + half) / cell));
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(-half + (i + 0.5) * cell - x, -half + (j + 0.5) * cell - z) / r;
+        const h = top - Math.max(0, d - 0.6) * 9;
+        if (h > heights[j * n + i]) heights[j * n + i] = h;
+      }
+    }
+  };
+  for (const s of island.scenery) {
+    if (s.kind === 'shoreRock') stamp(s.x, s.z, SCENERY_FOOTPRINT.shoreRock * s.scale * 0.55, 1.5);
+  }
+  const p = island.pier;
+  if (p) {
+    const c = Math.cos(p.angle);
+    const s = Math.sin(p.angle);
+    for (let x = 4; x < p.length; x += 24) {
+      for (const z of [-8, 8]) stamp(p.x + x * c - z * s, p.z + x * s + z * c, 2.2, 0.6);
+    }
+  }
+  for (let k = 0; k < n * n; k++) {
+    const u = (heights[k] + SEABED_LOW) / (SEABED_LOW + SEABED_HIGH);
+    data[k] = Math.round(Math.min(1, Math.max(0, u)) * 255);
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Grid lines for the sea: every `fine` units across the coast (|v| < half),
+ * then further and further apart out to the horizon. Both axes share them,
+ * so the mesh has no cracks where the spacing changes.
+ */
+function seaLines(half: number, fine: number, outer: number): number[] {
+  const lines: number[] = [];
+  const steps = Math.ceil((2 * half) / fine);
+  for (let k = 0; k <= steps; k++) lines.push(-half + (k * 2 * half) / steps);
+  let v = half;
+  let step = fine;
+  while (v < outer) {
+    step = Math.min(step * 1.25, 90);
+    v = Math.min(outer, v + step);
+    lines.push(v);
+    lines.unshift(-v);
+  }
+  return lines;
+}
+
 /**
  * Animated low-poly sea. Waves are displaced in the vertex shader and the
  * material is flat shaded, so the facets come from screen-space derivatives
- * and nothing is recomputed on the CPU.
+ * and nothing is recomputed on the CPU. Round an island it reads the baked
+ * seabed: the waves die down in the shallows, the water lightens to
+ * turquoise over the sand, laps up and down the beach and draws its own surf.
  */
 export class Sea {
   readonly mesh: THREE.Mesh;
@@ -304,23 +389,108 @@ export class Sea {
   /** SeaSwell.ls: height in px (0 = calm), and the sim tick it is drawn at. */
   private readonly swell = { value: 0 };
   private readonly tick = { value: 0 };
+  private readonly shallow = { value: new THREE.Color(SEA_SHALLOW) };
+  private readonly deep = { value: new THREE.Color(SEA_DEEP) };
 
-  constructor(size: number, segments: number) {
-    const geo = new THREE.PlaneGeometry(size, size, segments, segments).rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshPhongMaterial({ color: 0x2aa7c9, specular: 0x9fe8ff, shininess: 60, transparent: true, opacity: 0.8, flatShading: true });
+  constructor(island: Island) {
+    const openSea = !!island.level.sea;
+    // The baked area: the whole terrain, plus a margin of open water.
+    const half = openSea ? 1 : island.radius * 1.4;
+    const outer = island.playRadius * 2.5;
+    const xs = openSea ? seaLines(outer / 70, outer / 70, outer) : seaLines(half, 11, outer);
+    const n = xs.length;
+    const pos = new Float32Array(n * n * 3);
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = (j * n + i) * 3;
+        pos[k] = xs[i];
+        pos[k + 2] = xs[j];
+      }
+    }
+    // Leave out the cells well inside the island: nobody sees water under a hill.
+    const dry = (x: number, z: number) => !openSea && island.terrainHeight(x, z) > 6;
+    const idx: number[] = [];
+    for (let j = 0; j < n - 1; j++) {
+      for (let i = 0; i < n - 1; i++) {
+        const x0 = xs[i];
+        const x1 = xs[i + 1];
+        const z0 = xs[j];
+        const z1 = xs[j + 1];
+        if (x1 - x0 < 20 && z1 - z0 < 20 && dry(x0, z0) && dry(x1, z0) && dry(x0, z1) && dry(x1, z1) && dry((x0 + x1) / 2, (z0 + z1) / 2)) continue;
+        const a = j * n + i;
+        idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const up = new Float32Array(n * n * 3);
+    for (let k = 1; k < up.length; k += 3) up[k] = 1;
+    geo.setAttribute('normal', new THREE.BufferAttribute(up, 3));
+    geo.setIndex(n * n > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+
+    const seabed = openSea ? null : bakeSeabed(island, half);
+    const mat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x2e5562, shininess: 60, transparent: true, opacity: 1, flatShading: true });
+    const swellDir = `vec2(${Math.cos(SWELL.dir).toFixed(6)}, ${Math.sin(SWELL.dir).toFixed(6)})`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
       shader.uniforms.uSwell = this.swell;
       shader.uniforms.uTick = this.tick;
+      shader.uniforms.uShallow = this.shallow;
+      shader.uniforms.uDeep = this.deep;
+      shader.uniforms.uSeabed = { value: seabed };
+      const common = `
+        uniform float uTime;
+        uniform sampler2D uSeabed;
+        varying vec2 vSeaXZ;
+        varying float vSeaY;
+        float seabedAt(vec2 xz) {
+          ${seabed ? `vec2 uv = (xz + ${half.toFixed(2)}) / ${(2 * half).toFixed(2)};
+          if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return -${SEABED_LOW.toFixed(1)};
+          return texture2D(uSeabed, uv).r * ${(SEABED_LOW + SEABED_HIGH).toFixed(1)} - ${SEABED_LOW.toFixed(1)};` : `return -${SEABED_LOW.toFixed(1)};`}
+        }`;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uSwell;\nuniform float uTick;')
+        .replace('#include <common>', `#include <common>\nuniform float uSwell;\nuniform float uTick;\n${common}`)
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          transformed.y += sin(position.x * 0.012 + uTime * 1.3) * 2.2
+          float seaDepth = -seabedAt(position.xz);
+          // Full waves out at sea, calm water in the shallows.
+          float calm = smoothstep(0.5, 22.0, seaDepth);
+          transformed.y += (sin(position.x * 0.012 + uTime * 1.3) * 2.2
             + cos(position.z * 0.015 + uTime * 1.1) * 1.8
-            + sin((position.x + position.z) * 0.03 + uTime * 2.1) * 0.8
-            + uSwell * sin((position.x * ${Math.cos(SWELL.dir).toFixed(6)} + position.z * ${Math.sin(SWELL.dir).toFixed(6)}) * ${SWELL.k.toFixed(8)} - uTick * ${SWELL.w.toFixed(8)});`,
+            + sin((position.x + position.z) * 0.03 + uTime * 2.1) * 0.8) * calm
+            + uSwell * smoothstep(${SWELL.calmDepth[0].toFixed(1)}, ${SWELL.calmDepth[1].toFixed(1)}, seaDepth) * sin(dot(position.xz, ${swellDir}) * ${SWELL.k.toFixed(8)} - uTick * ${SWELL.w.toFixed(8)});
+          // The water laps slowly up and down the beach.
+          transformed.y += (1.0 - smoothstep(0.0, 14.0, seaDepth)) * 0.55 * sin(uTime * 0.75 + dot(position.xz, vec2(0.004, 0.003)) * 6.2831);
+          vSeaXZ = position.xz;
+          vSeaY = transformed.y;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nuniform vec3 uShallow;\nuniform vec3 uDeep;\n${common}
+        float seaHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float seaNoise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(seaHash(i), seaHash(i + vec2(1.0, 0.0)), f.x), mix(seaHash(i + vec2(0.0, 1.0)), seaHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`)
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          // Water depth under this point, then colour and clarity from it.
+          float d = vSeaY - seabedAt(vSeaXZ);
+          float n1 = seaNoise(vSeaXZ * 0.06 + vec2(uTime * 0.05, 0.0));
+          float n2 = seaNoise(vSeaXZ * 0.21 - vec2(0.0, uTime * 0.12));
+          float deepness = smoothstep(0.0, 28.0, d);
+          diffuseColor.rgb = mix(uShallow, uDeep, deepness);
+          diffuseColor.a = mix(0.5, 0.86, smoothstep(0.0, 18.0, d));
+          // Surf: a broken white edge where the water meets the shore, and
+          // lines of foam rolling in over the shallows.
+          float edge = 1.0 - smoothstep(0.0, 0.7 + n1 * 1.6, d);
+          float roll = fract(d * 0.11 - uTime * 0.16 + n1 * 0.35);
+          float lines = smoothstep(0.82, 0.97, roll) * (1.0 - smoothstep(1.0, 9.0 + n2 * 4.0, d)) * smoothstep(0.32, 0.62, n2);
+          float foam = clamp(max(edge, lines * 0.8), 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * 0.92);
+          diffuseColor.a = mix(diffuseColor.a, 0.95, foam);`,
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
@@ -330,42 +500,17 @@ export class Sea {
   /** Storm colours: a darker, greyer sea. */
   setStorm(on: boolean): void {
     const mat = this.mesh.material as THREE.MeshPhongMaterial;
-    mat.color.set(on ? 0x2f6f80 : 0x2aa7c9);
-    mat.specular.set(on ? 0x6b8790 : 0x9fe8ff);
+    this.shallow.value.set(on ? SEA_SHALLOW_STORM : SEA_SHALLOW);
+    this.deep.value.set(on ? SEA_DEEP_STORM : SEA_DEEP);
+    mat.specular.set(on ? 0x34474d : 0x2e5562);
   }
 
-  /** `tick` may be fractional (interpolated between sim steps). Matches Island.swellAt. */
+  /** `tick` may be fractional (interpolated between sim steps). Matches Island.swellAt out at sea. */
   update(time: number, tick = 0, swell = 0): void {
     this.time.value = time;
     this.tick.value = tick;
     this.swell.value = swell;
   }
-}
-
-/** White surf following the coastline. */
-export function buildFoam(island: Island): THREE.Mesh {
-  const steps = 360;
-  const pos: number[] = [];
-  const idx: number[] = [];
-  for (let k = 0; k <= steps; k++) {
-    const t = (k / steps) * island.count;
-    // Find where the terrain crosses sea level along this ray.
-    let r = island.coastRadius(t) * 0.7;
-    const [dx, dz] = island.polar(t, 1);
-    while (r < island.radius * 1.4 && island.terrainHeight(dx * r, dz * r) > 0) r += 3;
-    for (const off of [-4, 10]) {
-      pos.push(dx * (r + off), 1.2, dz * (r + off));
-    }
-    if (k < steps) {
-      const a = k * 2;
-      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setIndex(idx);
-  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide });
-  return new THREE.Mesh(geo, mat);
 }
 
 export interface Floater {
@@ -517,12 +662,11 @@ function buildPlantPart(island: Island, o: Island['obstacles'][number]): THREE.O
 
 export function buildWorld(island: Island): WorldView {
   const group = new THREE.Group();
-  // Level 8 is open sea: no island, no surf line.
+  // Level 8 is open sea: no island.
   const openSea = !!island.level.sea;
   if (!openSea) group.add(buildTerrain(island));
-  const sea = new Sea(island.playRadius * 5, 140);
+  const sea = new Sea(island);
   group.add(sea.mesh);
-  if (!openSea) group.add(buildFoam(island));
   const rand = rng(99);
 
   const pads = island.helipads.map((p) => {

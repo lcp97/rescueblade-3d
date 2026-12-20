@@ -339,6 +339,8 @@ export const SWELL = {
   w: (4 * Math.PI) / 180,
   /** Remake: the waves roll in from this direction (radians). */
   dir: 0.6,
+  /** Remake: the swell fades from full at the second depth to none at the first, near the shore. */
+  calmDepth: [2, 24],
 } as const;
 
 /** ShipWreck.ls: a wreck rocking in the swell, waves crashing over it (the "crumpus"). */
