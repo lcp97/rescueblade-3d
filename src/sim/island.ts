@@ -1,4 +1,4 @@
-import { FUEL_ROD, ICEBERG, STEAM_VALVE, SWELL, TILE_WIDTH, TRAFFIC, TRANSFORMER, WRECK } from './constants';
+import { FUEL_ROD, ICEBERG, VOLCANO, STEAM_VALVE, SWELL, TILE_WIDTH, TRAFFIC, TRANSFORMER, WRECK } from './constants';
 import { LevelDef, TileType, Scenery, baseTileIndex, stripPosition } from './level';
 
 /**
@@ -430,6 +430,10 @@ export class Island {
     this.placePlant();
     this.placeSnow();
     this.placeSea();
+    if (level.volcano) {
+      const v = this.seaRing(level.volcano.blackCopter, 0);
+      this.blackCopter = { x: v.x, z: v.z };
+    }
     this.placeScenery();
     this.placeRafts();
     this.placeTraffic();
@@ -505,6 +509,14 @@ export class Island {
       return -depth + valueNoise(x, z, 90, 7) * Math.min(8, depth * 0.3);
     }
     const coast = this.sampleTiles(this.landHeight, t) * smoothstep(1, 0.86, u);
+    if (this.level.volcano) {
+      // A cone rising to a crater rim at a sixth of the radius, a bowl inside it.
+      const rimU = VOLCANO.rimU;
+      const cone = 35 + VOLCANO.rim * Math.pow((1 - u) / (1 - rimU), 1.5) + valueNoise(x, z, 120, 3) * 14 + valueNoise(x, z, 40, 5) * 6;
+      const peak = u > rimU ? cone : VOLCANO.rim + 35 - (VOLCANO.rim + 35 - VOLCANO.floor) * smoothstep(rimU, rimU * 0.45, u);
+      const w = smoothstep(0.85, 0.5, u);
+      return lerp(coast, Math.max(coast, peak), w);
+    }
     const hill =
       (45 + 95 * Math.pow(1 - u, 1.6) + valueNoise(x, z, 160, 3) * 22 + valueNoise(x, z, 60, 5) * 8) * (this.level.hills ?? 1);
     const w = smoothstep(0.8, 0.35, u);
@@ -658,6 +670,11 @@ export class Island {
     this.obstacles.push({ kind: 'shipPart', x: bx, z: bz, halfWidth: 34, halfDepth: 26, angle: r.angle, base: deck, top: deck + 62 });
     const [px, pz] = this.offset(ship, 80, 0);
     this.helipads.push({ tile: this.baseTile, isBase: true, x: px, z: pz, top: deck + 2, radius: 46, ship: true });
+  }
+
+  /** Level 9: the lava pool in the crater, radius and surface height. */
+  lavaPool(): { radius: number; y: number } {
+    return { radius: this.radius * VOLCANO.rimU * 0.55, y: VOLCANO.lava };
   }
 
   /** Where the ship's hold is: warheads dropped here are safe. */
@@ -885,7 +902,8 @@ export class Island {
     for (const f of this.fires) placed.push({ x: f.x, z: f.z, r: 70 });
     for (const w of this.survivors) placed.push({ x: w.x, z: w.z, r: 16 });
     const industrial = this.level.theme === 'industrial';
-    const snowy = this.level.theme === 'snow';
+    // Level 9 lava rock is as bare as the snow: rocks only.
+    const snowy = this.level.theme === 'snow' || this.level.theme === 'volcanic';
     const fits = (x: number, z: number, r: number): boolean => placed.every((p) => Math.hypot(x - p.x, z - p.z) >= r + p.r);
     const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number): boolean => {
       const r = SCENERY_FOOTPRINT[kind] * scale;

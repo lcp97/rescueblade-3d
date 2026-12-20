@@ -53,6 +53,12 @@ const SNOW_LOW = new THREE.Color(0xf2f6fb);
 const SNOW_HIGH = new THREE.Color(0xe3ecf7);
 const SNOW_BLUE = new THREE.Color(0xc9d8ec);
 const ICE = new THREE.Color(0xb8d4e0);
+/** Level 9 volcanic rock. */
+const BASALT = new THREE.Color(0x3a3230);
+const ASH = new THREE.Color(0x6e6560);
+const LAVA_OLD = new THREE.Color(0x6b3a2a);
+const BLACK_SAND = new THREE.Color(0x2e2a2a);
+const EMBER = new THREE.Color(0xd2581c);
 const PLANT_KINDS = new Set(['cooling', 'reactor', 'rodLab', 'rodPod', 'valve', 'transformer']);
 
 /** Grid spacing of the terrain mesh, in stage pixels. */
@@ -113,10 +119,26 @@ function footpaths(island: Island): (x: number, z: number) => number {
 
 const tmp = new THREE.Color();
 /** Terrain colour from height, slope, a few noise layers and the footpaths. */
-function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false): THREE.Color {
+function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false, volcanic = false): THREE.Color {
   const n1 = valueNoise(x, z, 90, 11);
   const n2 = valueNoise(x, z, 28, 12);
   const n3 = valueNoise(x, z, 9, 13);
+  if (volcanic) {
+    if (h < -2) {
+      out.copy(BLACK_SAND).lerp(SEABED, smooth01(-2, -40, h + n2 * 3));
+      return out.multiplyScalar(1 + n3 * 0.04);
+    }
+    // Black sand at the shore, ash and dark basalt up the cone, old lava flows in rust, the crater glowing.
+    out.copy(ASH).lerp(BASALT, smooth01(20, 120, h + n1 * 18));
+    out.lerp(tmp.copy(LAVA_OLD), smooth01(0.35, 0.85, n1 * 0.8 - n2 * 0.5) * 0.55);
+    out.multiplyScalar(1 + n3 * 0.07);
+    out.lerp(tmp.copy(BASALT).multiplyScalar(0.8), smooth01(0.5, 0.9, slope + n2 * 0.08) * 0.6);
+    out.lerp(tmp.copy(BLACK_SAND), 1 - smooth01(3, 9, h + n2 * 2));
+    out.lerp(tmp.copy(ASH).multiplyScalar(0.85), path * smooth01(4, 8, h) * 0.8);
+    const r = Math.hypot(x, z);
+    out.lerp(tmp.copy(EMBER), smooth01(110, 60, r + n2 * 12) * smooth01(130, 100, h) * 0.85);
+    return out;
+  }
   if (snow) {
     if (h < -2) {
       out.copy(ICE).lerp(SEABED, smooth01(-2, -40, h + n2 * 3));
@@ -199,7 +221,7 @@ export function buildTerrain(island: Island): THREE.Group {
     const z = pos.getZ(i);
     const h = pos.getY(i);
     const slope = Math.sqrt(Math.max(0, 1 - nor.getY(i) ** 2)) / Math.max(0.2, nor.getY(i));
-    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow');
+    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow', island.level.theme === 'volcanic');
     colors.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -601,8 +623,8 @@ function buildScenery(island: Island): { main: THREE.Group; detail: THREE.Group 
     palm: variants(buildPalm),
     tree: variants(buildTree),
     bush: variants(buildBush),
-    rock: variants((s) => buildRock(s)),
-    shoreRock: variants((s) => buildRock(s + 10, 0x8c8478)),
+    rock: variants((s) => (island.level.theme === 'volcanic' ? buildRock(s, 0x4d4340) : buildRock(s))),
+    shoreRock: variants((s) => buildRock(s + 10, island.level.theme === 'volcanic' ? 0x3d3533 : 0x8c8478)),
     grass: variants(buildGrass),
     flower: [1, 2, 3, 4].map((s) => buildFlowers(s)),
     umbrella: [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c)),
@@ -681,7 +703,7 @@ function buildBeachDecor(island: Island): THREE.Group {
     if (pier && Math.hypot(x - pier.x, z - pier.z) < 30) continue;
     const roll = rand();
     // An icy shore has no shells or starfish, only driftwood and pebbles.
-    const kind = island.level.theme === 'snow' ? (roll < 0.3 ? 2 : 3) : roll < 0.4 ? 0 : roll < 0.65 ? 1 : roll < 0.8 ? 2 : 3;
+    const kind = island.level.theme === 'snow' || island.level.theme === 'volcanic' ? (roll < 0.3 ? 2 : 3) : roll < 0.4 ? 0 : roll < 0.65 ? 1 : roll < 0.8 ? 2 : 3;
     const obj = protos[kind][Math.floor(rand() * 3)];
     holder.position.set(x, y - 0.3, z);
     holder.rotation.set(0, rand() * Math.PI * 2, 0);

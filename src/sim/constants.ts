@@ -554,3 +554,52 @@ export const WHALE = {
   slap: 50,
   points: 500,
 } as const;
+
+/** Level 9 terrain (remake): the island is a volcano with a crater in the middle. */
+export const VOLCANO = {
+  /** Crater rim at this fraction of the island radius, 35 + rim px high. */
+  rimU: 0.17,
+  rim: 150,
+  floor: 95,
+  /** The lava pool's surface: touching it is like a crash. */
+  lava: 100,
+  lavaDamage: 2,
+} as const;
+
+/** VolcanoCopter.ls: the black helicopter flies ahead of the copter and fires while it is chased. */
+export const VOLCANO_COPTER = {
+  /** It keeps 200 px ahead, plus 25 to 35 ticks of the copter's speed. */
+  ahead: 200,
+  lead: 30,
+  spring: 0.005,
+  /** Below stage y 150 it is pushed back up: 130 px above the ground here. */
+  minAbove: 130,
+  lift: 0.01,
+  damp: 0.95,
+  /** First missile after 80 ticks, then every 50 to 100, and only while the copter flies faster than 5 px a tick. */
+  firstWait: 80,
+  waitMin: 50,
+  waitRand: 50,
+  chaseSpeed: 5,
+  /** After ten missiles it flees (0.2 px/tick²), keeping 100 px from the copter. */
+  missiles: 10,
+  flee: 0.2,
+  fleeAbove: 55,
+  fleeSpring: 0.007,
+  /** Remake: it lets the cable guy go once the claw is this close to the ground. */
+  drop: 22,
+} as const;
+
+/** VolcanoMissile.ls: the same homing missile with a bigger bang. */
+export const VOLCANO_MISSILE = {
+  damage: 34,
+  kick: 5,
+  /** Launched pointing 20 degrees down. */
+  pitch: 20,
+} as const;
+
+/** VolcanoGuy.ls: the cable guy falls to the ground and jumps for joy (grav 1, jumpVel 10). */
+export const VOLCANO_GUY = {
+  gravity: 1,
+  jump: 10,
+} as const;

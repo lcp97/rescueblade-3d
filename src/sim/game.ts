@@ -1,4 +1,4 @@
-import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, ICEBERG, MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
+import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, COPTER, ICEBERG, MISSILE, VOLCANO, VOLCANO_COPTER, VOLCANO_GUY, VOLCANO_MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
 import { LevelDef } from './level';
@@ -19,7 +19,7 @@ export interface MissionStats {
   treasures: number;
 }
 
-export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod' | 'tower' | 'warhead' | 'hold' | 'claw';
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod' | 'tower' | 'warhead' | 'hold' | 'claw' | 'black' | 'guy';
 
 /** Flames.ls: #FLAME, then #DOWSED while the embers shrink, then #NULL. */
 export interface FireState {
@@ -84,6 +84,9 @@ export interface MissileState {
   dz: number;
   speed: number;
   age: number;
+  /** Damage and upward kick of a hit: 19% from a berg gunner, 34% from the volcano copter. */
+  damage: number;
+  kick: number;
 }
 
 /** BlackCopter.ls: hovers over the cable guy; with a warhead on its claw it flees. */
@@ -98,6 +101,22 @@ export interface BlackCopterState {
   /** clawHeight: how far the claw hangs below its 40 px rest. */
   claw: number;
   got: boolean;
+  /** Level 9 (VolcanoCopter.ls): #FIREMISSILES, then #FLEE after ten missiles. */
+  mode?: 'attack' | 'flee';
+  fire?: number;
+  wait?: number;
+  fired?: number;
+}
+
+/** VolcanoGuy.ls: the cable guy on the black helicopter's claw, then on the ground, jumping. */
+export interface VolcanoGuyState {
+  state: 'claw' | 'falling' | 'free';
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  jump: number;
+  jumpVel: number;
 }
 
 /** Whale.ls: #WAITING, or #ROLL after the cable guy touched its spout. */
@@ -272,6 +291,10 @@ export type GameEvent =
   | { type: 'missileLaunch'; x: number; y: number; z: number; voice: number }
   | { type: 'missileHit'; x: number; y: number; z: number }
   | { type: 'whaleSpout'; x: number; z: number }
+  | { type: 'volcanoFlee' }
+  | { type: 'guyDropped' }
+  | { type: 'guyFree'; x: number; y: number; z: number }
+  | { type: 'lava' }
   | { type: 'whaleSlap'; x: number; y: number; z: number; voice: number }
   | WinchEvent;
 
@@ -302,6 +325,8 @@ export class Game {
   missile: MissileState;
   blackCopter: BlackCopterState | null;
   whale: WhaleState | null;
+  volcanoGuy: VolcanoGuyState | null;
+  private volcanoSeed = 777;
   private missileCount = 0;
   private slapCount = 1;
   private plantSeed = 4321;
@@ -383,10 +408,17 @@ export class Game {
       const sz = Math.sin(b.angle) * e.along;
       return { state: 'on', x: b.x + sx, y: b.top, z: b.z + sz, sx, sz, fire: BERG_ENEMY.fireStart };
     });
-    this.missile = { state: 'idle', x: 0, y: -1000, z: 0, dx: 1, dy: 0, dz: 0, speed: 0, age: 0 };
+    this.missile = { state: 'idle', x: 0, y: -1000, z: 0, dx: 1, dy: 0, dz: 0, speed: 0, age: 0, damage: MISSILE.damage, kick: MISSILE.kick };
     const bc = this.island.blackCopter;
     this.blackCopter = bc ? { x: bc.x, y: BLACK_COPTER.hover, z: bc.z, vx: 0, vy: 0, vz: 0, heading: 0, claw: 0, got: false } : null;
     this.whale = this.island.whale ? { state: 'wait', tilt: 0 } : null;
+    this.volcanoGuy = null;
+    if (level.volcano && this.blackCopter) {
+      const b = this.blackCopter;
+      b.y = this.island.terrainHeight(b.x, b.z) + VOLCANO_COPTER.minAbove + 60;
+      Object.assign(b, { mode: 'attack', fire: 0, wait: VOLCANO_COPTER.firstWait, fired: 0 });
+      this.volcanoGuy = { state: 'claw', x: b.x, y: b.y - BLACK_COPTER.clawDrop - 10, z: b.z, vy: 0, jump: 0, jumpVel: VOLCANO_GUY.jump };
+    }
     this.wreck = this.island.wreck ? { bob: 0, spray: 1, sprayAlong: -100, bobPtr: 37, sprayPtr: 1 } : null;
     this.stepWind();
     this.timeBonus = level.timeBonus;
@@ -395,7 +427,7 @@ export class Game {
     this.padsToVisit =
       level.goal === 'pickups'
         ? [this.island.baseTile]
-        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant' || level.goal === 'snow' || level.goal === 'warheads'
+        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant' || level.goal === 'snow' || level.goal === 'warheads' || level.goal === 'volcano'
           ? []
           : this.island.helipads.map((p) => p.tile);
     if (mode === 'mission') this.copter.damage = level.startDamage;
@@ -423,6 +455,7 @@ export class Game {
     this.stepTraffic();
     this.stepBuoys(events);
     this.stepArctic(events);
+    this.stepVolcano(events);
     if (this.mission === 'briefing') return events;
 
     const c = this.copter;
@@ -476,7 +509,9 @@ export class Game {
     const c = this.copter;
     const alive = this.mission === 'running' || this.mission === 'complete';
     const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind: this.wind, cabinFree: this.cabinFree };
-    for (const e of stepWinch(this.winch, c, alive && !!input.winch, this.island, world)) {
+    // Level 9: the cable guy is in the black helicopter's claw, so there is no winch.
+    const held = alive && !!input.winch && !this.level.volcano;
+    for (const e of stepWinch(this.winch, c, held, this.island, world)) {
       events.push(e);
       if (e.type === 'deliver' && this.mission === 'running') {
         if (e.kind === 'gull') this.stats.gullsCaught++;
@@ -1157,6 +1192,8 @@ export class Game {
           m.dz = (az / ad) * Math.SQRT1_2;
           m.speed = 0;
           m.age = 0;
+          m.damage = MISSILE.damage;
+          m.kick = MISSILE.kick;
           events.push({ type: 'missileLaunch', x: m.x, y: m.y, z: m.z, voice: this.missileCount++ % 2 });
         }
       } else if (e.state === 'falling') {
@@ -1165,7 +1202,46 @@ export class Game {
       }
     });
 
+    this.stepMissile(events);
+
+    // Whale.ls: touch the spout and it rolls over, slapping the cable guy away.
+    const wh = this.whale;
+    const ws = isl.whale;
+    if (wh && ws) {
+      const [sx, sy, sz] = this.whaleSpout();
+      if (wh.state === 'wait') {
+        if (alive && w.length > 0 && Math.hypot(w.x - sx, w.z - sz) < WHALE.touch && Math.abs(w.y - WINCH.feet - sy) < WHALE.touch) {
+          wh.state = 'roll';
+          wh.tilt = 360;
+        }
+      } else {
+        const prev = wh.tilt;
+        wh.tilt *= WHALE.roll;
+        if (wh.tilt < 270 && prev >= 270) {
+          const ax = w.x - ws.x;
+          const az = w.z - ws.z;
+          const ad = Math.hypot(ax, az) || 1;
+          w.vx += (ax / ad) * WHALE.slap * 0.4;
+          w.vz += (az / ad) * WHALE.slap * 0.4;
+          w.vy += 6;
+          events.push({ type: 'whaleSlap', x: ws.x, y: 20, z: ws.z, voice: this.slapCount++ % 2 });
+          if (this.mission === 'running') this.addPoints(WHALE.points, ws.x, 60, ws.z, events);
+        }
+        if (wh.tilt < 2) {
+          wh.tilt = 0;
+          wh.state = 'wait';
+          events.push({ type: 'whaleSpout', x: ws.x, z: ws.z });
+        }
+      }
+    }
+  }
+
+  /** Missile.ls and VolcanoMissile.ls: it turns 2.5 degrees a tick towards the copter and speeds up to 6. */
+  private stepMissile(events: GameEvent[]): void {
     const M = MISSILE;
+    const m = this.missile;
+    const c = this.copter;
+    const isl = this.island;
     if (m.state === 'fly') {
       const tx = c.x - m.x;
       const ty = c.y + 8 - m.y;
@@ -1204,10 +1280,10 @@ export class Game {
       if (Math.hypot(c.x - m.x, c.z - m.z) < M.hitRadius && Math.abs(c.y + 8 - m.y) < M.hitHeight && c.damage < 100) {
         m.state = 'boom';
         m.age = 0;
-        c.damage = Math.min(100, c.damage + M.damage);
-        c.vy += M.kick;
+        c.damage = Math.min(100, c.damage + m.damage);
+        c.vy += m.kick;
         events.push({ type: 'missileHit', x: m.x, y: m.y, z: m.z });
-      } else if (m.y < isl.swellAt(m.x, m.z)) {
+      } else if (m.y < Math.max(isl.swellAt(m.x, m.z), isl.terrainHeight(m.x, m.z))) {
         m.state = 'idle';
         events.push({ type: 'enemyPlop', x: m.x, z: m.z });
       } else if (m.age > M.life || m.y > 700) {
@@ -1217,35 +1293,141 @@ export class Game {
       if (++m.age > M.boomTicks) m.state = 'idle';
     }
 
-    // Whale.ls: touch the spout and it rolls over, slapping the cable guy away.
-    const wh = this.whale;
-    const ws = isl.whale;
-    if (wh && ws) {
-      const [sx, sy, sz] = this.whaleSpout();
-      if (wh.state === 'wait') {
-        if (alive && w.length > 0 && Math.hypot(w.x - sx, w.z - sz) < WHALE.touch && Math.abs(w.y - WINCH.feet - sy) < WHALE.touch) {
-          wh.state = 'roll';
-          wh.tilt = 360;
+  }
+
+  /**
+   * Level 9 (VolcanoCopter.ls, VolcanoGuy.ls): the black helicopter keeps ahead of
+   * the copter and fires at it while it is chased fast; after ten missiles it flees
+   * low over the island and the cable guy drops off its claw.
+   */
+  private stepVolcano(events: GameEvent[]): void {
+    if (!this.level.volcano) return;
+    const isl = this.island;
+    const c = this.copter;
+    const b = this.blackCopter;
+    const guy = this.volcanoGuy;
+    const V = VOLCANO_COPTER;
+    const running = this.mission === 'running';
+    if (b && guy) {
+      const ground = isl.terrainHeight(b.x, b.z);
+      const speed = Math.hypot(c.vx, c.vz);
+      if (b.mode === 'attack') {
+        if (running) b.fire = (b.fire ?? 0) + 1;
+        // Ahead of the copter along its way (or its nose when it hovers).
+        const dx = speed > 0.5 ? c.vx / speed : Math.cos(c.heading);
+        const dz = speed > 0.5 ? c.vz / speed : Math.sin(c.heading);
+        const ahead = V.ahead + speed * V.lead;
+        b.vx += (c.x + dx * ahead - b.x) * V.spring;
+        b.vz += (c.z + dz * ahead - b.z) * V.spring;
+        b.vy += (c.y - b.y) * V.spring;
+        if (b.y < ground + V.minAbove) b.vy += (ground + V.minAbove - b.y) * V.lift;
+        const m = this.missile;
+        if (running && (b.fire ?? 0) > (b.wait ?? 0) && speed > V.chaseSpeed && m.state === 'idle') {
+          b.fire = 0;
+          b.fired = (b.fired ?? 0) + 1;
+          this.volcanoSeed = (Math.imul(this.volcanoSeed, 1103515245) + 12345) >>> 0;
+          b.wait = V.waitMin + ((this.volcanoSeed >>> 8) % V.waitRand);
+          // Launched 10 px under it, at the copter's bearing and 20 degrees down.
+          const ax = c.x - b.x;
+          const az = c.z - b.z;
+          const ad = Math.hypot(ax, az) || 1;
+          const pitch = (VOLCANO_MISSILE.pitch * Math.PI) / 180;
+          Object.assign(m, {
+            state: 'fly',
+            x: b.x,
+            y: b.y - 10,
+            z: b.z,
+            dx: (ax / ad) * Math.cos(pitch),
+            dy: -Math.sin(pitch),
+            dz: (az / ad) * Math.cos(pitch),
+            speed: 0,
+            age: 0,
+            damage: VOLCANO_MISSILE.damage,
+            kick: VOLCANO_MISSILE.kick,
+          });
+          events.push({ type: 'missileLaunch', x: m.x, y: m.y, z: m.z, voice: b.fired === 2 ? 2 : 1 });
+          if ((b.fired ?? 0) >= V.missiles) {
+            b.mode = 'flee';
+            events.push({ type: 'volcanoFlee' });
+          }
         }
       } else {
-        const prev = wh.tilt;
-        wh.tilt *= WHALE.roll;
-        if (wh.tilt < 270 && prev >= 270) {
-          const ax = w.x - ws.x;
-          const az = w.z - ws.z;
-          const ad = Math.hypot(ax, az) || 1;
-          w.vx += (ax / ad) * WHALE.slap * 0.4;
-          w.vz += (az / ad) * WHALE.slap * 0.4;
-          w.vy += 6;
-          events.push({ type: 'whaleSlap', x: ws.x, y: 20, z: ws.z, voice: this.slapCount++ % 2 });
-          if (this.mission === 'running') this.addPoints(WHALE.points, ws.x, 60, ws.z, events);
+        // #FLEE: away from the copter, down low over the island (remake), so the claw can let him go.
+        const ax = b.x - c.x;
+        const az = b.z - c.z;
+        const ad = Math.hypot(ax, az) || 1;
+        b.vx += (ax / ad) * V.flee;
+        b.vz += (az / ad) * V.flee;
+        if (ad < 100) {
+          b.vx += (ax / ad) * (ad / 100);
+          b.vz += (az / ad) * (ad / 100);
         }
-        if (wh.tilt < 2) {
-          wh.tilt = 0;
-          wh.state = 'wait';
-          events.push({ type: 'whaleSpout', x: ws.x, z: ws.z });
+        // Stay over the island: the further out, the harder it turns back.
+        const r = Math.hypot(b.x, b.z);
+        const out = r - isl.radius * 0.7;
+        if (out > 0) {
+          b.vx -= (b.x / r) * out * 0.004;
+          b.vz -= (b.z / r) * out * 0.004;
+        }
+        b.vy += (ground + V.fleeAbove - b.y) * V.fleeSpring;
+      }
+      b.vx *= V.damp;
+      b.vy *= V.damp;
+      b.vz *= V.damp;
+      b.x += b.vx;
+      b.y += b.vy;
+      b.z += b.vz;
+      b.y = Math.max(b.y, isl.terrainHeight(b.x, b.z) + 30);
+      if (Math.hypot(b.vx, b.vz) > 0.3) b.heading = Math.atan2(b.vz, b.vx);
+      const clawY = b.y - BLACK_COPTER.clawDrop - b.claw;
+
+      if (guy.state === 'claw') {
+        guy.x = b.x;
+        guy.y = clawY - 18;
+        guy.z = b.z;
+        if (b.mode === 'flee' && guy.y - isl.terrainHeight(guy.x, guy.z) < V.drop) {
+          guy.state = 'falling';
+          guy.vy = 0;
+          events.push({ type: 'guyDropped' });
+        }
+      } else if (guy.state === 'falling') {
+        guy.vy -= VOLCANO_GUY.gravity;
+        guy.y += guy.vy;
+        const g = isl.surfaceAt(guy.x, guy.z).height;
+        if (guy.y <= g) {
+          guy.y = g;
+          guy.state = 'free';
+          events.push({ type: 'guyFree', x: guy.x, y: guy.y, z: guy.z });
+        }
+      } else {
+        // #ONGROUND: jumping for joy.
+        guy.y = isl.surfaceAt(guy.x, guy.z).height;
+        guy.jumpVel -= VOLCANO_GUY.gravity;
+        guy.jump += guy.jumpVel;
+        if (guy.jump < 0) {
+          guy.jump = 0;
+          guy.jumpVel = VOLCANO_GUY.jump;
         }
       }
+    }
+
+    this.stepMissile(events);
+
+    // Remake: the lava in the crater burns like a crash landing.
+    const pool = isl.lavaPool();
+    if (running && Math.hypot(c.x, c.z) < pool.radius && c.y - COPTER.skidOffset < pool.y + 2) {
+      c.damage = Math.min(100, c.damage + VOLCANO.lavaDamage);
+      c.vy += 0.6;
+      if (this.tick % 10 === 0) events.push({ type: 'lava' });
+    }
+
+    // VolcanoLightning.ls: a flash now and then, about once every 200 ticks.
+    this.volcanoSeed = (Math.imul(this.volcanoSeed, 1103515245) + 12345) >>> 0;
+    if ((this.volcanoSeed >>> 8) % 200 === 50) {
+      const a = ((this.volcanoSeed & 255) / 256) * Math.PI * 2;
+      this.lightningTick = this.tick;
+      this.lightningAt = { x: c.x + Math.cos(a) * 900, z: c.z + Math.sin(a) * 900 };
+      events.push({ type: 'lightning', ...this.lightningAt });
     }
   }
 
@@ -1641,6 +1823,7 @@ export class Game {
     if (this.level.goal === 'plant') return this.rescued >= this.rescueTarget && this.hazardsDone >= this.hazardTarget;
     if (this.level.goal === 'snow') return this.snowDone >= this.hazardTarget;
     if (this.level.goal === 'warheads') return this.rescued >= this.rescueTarget && this.warheadsHome >= this.hazardTarget;
+    if (this.level.goal === 'volcano') return this.volcanoGuy?.state === 'free';
     return this.allBuoysRung;
   }
 
@@ -1674,6 +1857,12 @@ export class Game {
         if (t.state === 'leaning') options.push({ x: this.island.towers[i].x, z: this.island.towers[i].z, kind: 'tower' });
       });
       for (const f of this.fires) if (f.state === 'burning') options.push({ x: f.x, z: f.z, kind: 'fire' });
+    }
+    if (this.level.goal === 'volcano') {
+      const guy = this.volcanoGuy;
+      const b = this.blackCopter;
+      if (guy && guy.state !== 'claw') return { x: guy.x, z: guy.z, kind: 'guy' };
+      if (b) return { x: b.x, z: b.z, kind: 'black' };
     }
     if (this.level.goal === 'warheads') {
       const it = this.winch.item;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BLACK_COPTER, MISSILE } from '../sim/constants';
 import type { Game } from '../sim/game';
 import { buildCopter, CopterModel, repaintCopter } from './copter';
-import { buildBazooka, buildClaw, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead, buildWhale } from './models';
+import { buildBazooka, buildClaw, buildWinchMan, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead, buildWhale } from './models';
 import { buildPerson, Person } from './people';
 
 /**
@@ -22,6 +22,8 @@ export class ArcticLayer {
   private missile: { root: THREE.Group; flame: THREE.Mesh } | null = null;
   private boom: THREE.Mesh | null = null;
   private whale: { root: THREE.Group; body: THREE.Group } | null = null;
+  /** Level 9: the cable guy on the claw, then jumping for joy. */
+  private guy: { root: THREE.Group; legs: THREE.Object3D[] } | null = null;
   private black: { model: CopterModel; claw: { root: THREE.Group; prongs: THREE.Group[] }; cable: THREE.Mesh; rotor: number } | null = null;
   private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
   private sprayIndex = 0;
@@ -51,7 +53,8 @@ export class ArcticLayer {
     this.black = null;
     this.spray = [];
     const isl = game.island;
-    if (!game.level.sea) return;
+    this.guy = null;
+    if (!game.level.sea && !game.level.volcano) return;
 
     if (isl.ship) {
       const ship = buildDeconShip();
@@ -128,6 +131,10 @@ export class ArcticLayer {
       this.black = { model, claw, cable, rotor: 0 };
       this.smooth.set(game.blackCopter.x, game.blackCopter.y, game.blackCopter.z);
     }
+    if (game.volcanoGuy) {
+      this.guy = buildWinchMan();
+      this.group.add(this.guy.root);
+    }
     for (let i = 0; i < SPRAY; i++) {
       const m = new THREE.Mesh(this.sprayGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
       m.visible = false;
@@ -148,7 +155,7 @@ export class ArcticLayer {
   }
 
   update(game: Game, time: number, dt: number): void {
-    if (!game.level.sea) return;
+    if (!game.level.sea && !game.level.volcano) return;
     const isl = game.island;
     const k = 1 - Math.exp(-dt * 25);
     game.warheads.forEach((h, i) => {
@@ -244,6 +251,16 @@ export class ArcticLayer {
       this.black.cable.scale.set(1, Math.max(1, top - clawY - 12), 1);
     }
 
+    const guy = game.volcanoGuy;
+    if (this.guy && guy) {
+      const m = this.guy;
+      const hanging = guy.state === 'claw';
+      m.root.position.set(guy.x, guy.y + 5 + guy.jump * 0.7, guy.z);
+      m.root.rotation.set(0, hanging ? time * 0.8 : Math.atan2(c.x - guy.x, c.z - guy.z), 0);
+      const kick = hanging ? Math.sin(time * 6) * 0.5 : guy.state === 'falling' ? 0.8 : guy.jump > 0 ? 0.4 : 0;
+      m.legs[0].rotation.x = kick;
+      m.legs[1].rotation.x = hanging ? -kick : kick;
+    }
     for (const p of this.spray) {
       if (!p.mesh.visible) continue;
       p.age += dt;

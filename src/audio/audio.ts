@@ -53,7 +53,11 @@ export type SoundName =
   | 'missile-1'
   | 'missile-2'
   | 'missile-hit'
-  | 'enemy-plop';
+  | 'enemy-plop'
+  | 'help-me'
+  | 'guy-free'
+  | 'flee'
+  | 'taunt';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -121,6 +125,10 @@ const NAMES: SoundName[] = [
   'missile-2',
   'missile-hit',
   'enemy-plop',
+  'help-me',
+  'guy-free',
+  'flee',
+  'taunt',
 ];
 
 export class Sound {

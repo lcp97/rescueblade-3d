@@ -10,6 +10,7 @@ import { StormLayer } from './storm';
 import { PlantLayer } from './plant';
 import { SnowLayer } from './snow';
 import { ArcticLayer } from './arctic';
+import { VolcanoLayer } from './volcano';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 
@@ -146,6 +147,7 @@ export class SceneView {
   private plant: PlantLayer;
   private snow: SnowLayer;
   private arctic: ArcticLayer;
+  private volcano: VolcanoLayer;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
@@ -199,6 +201,7 @@ export class SceneView {
     this.plant = new PlantLayer(this.scene);
     this.snow = new SnowLayer(this.scene);
     this.arctic = new ArcticLayer(this.scene);
+    this.volcano = new VolcanoLayer(this.scene);
     this.buildPickups();
 
     // Rotor wash: spray off the water and sand kicked up under the copter.
@@ -260,6 +263,7 @@ export class SceneView {
     this.plant.build(this.game);
     this.snow.build(this.game);
     this.arctic.build(this.game);
+    this.volcano.build(this.game);
     for (const t of this.traffic) {
       drop(t.model.root);
       drop(t.ladder);
@@ -358,7 +362,7 @@ export class SceneView {
 
     const world = buildWorld(game.island);
     this.scene.add(world.group);
-    if (game.level.storm || game.level.night) {
+    if (game.level.storm || game.level.night || game.level.volcano) {
       // Storm clouds (grey, heavy and lower), or clouds at night.
       world.sea.setStorm(true);
       world.clouds.traverse((n) => {
@@ -604,6 +608,7 @@ export class SceneView {
     this.plant.update(g, this.man, new THREE.Vector3(x, y, z), this.time, dt);
     this.snow.update(g, new THREE.Vector3(x, y, z), dt);
     this.arctic.update(g, this.time, dt);
+    this.volcano.update(g, this.time, dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * (g.level.storm ? 0.2 : 0.02)) * 200;

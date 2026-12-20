@@ -388,11 +388,27 @@ function handle(events: GameEvent[]): void {
         break;
       case 'missileLaunch':
         sound.play(e.voice ? 'missile-2' : 'missile-1', 4, { ifFree: true, pan: { x: e.x, y: e.y, z: e.z } });
+        // VolcanoCopter.ls: a taunt with its second missile.
+        if (e.voice === 2) sound.play('taunt', 3);
+        break;
+      case 'volcanoFlee':
+        sound.play('flee', 3);
+        hud.toast('Out of missiles! It is getting away');
+        break;
+      case 'guyDropped':
+        hud.toast('It dropped the cable guy!');
+        break;
+      case 'guyFree':
+        sound.play('guy-free', 4);
+        break;
+      case 'lava':
+        sound.play('hit', 3, { ifFree: true });
+        hud.toast('Lava! Climb!');
         break;
       case 'missileHit':
         sound.play('missile-hit', 2);
         knock(1);
-        hud.toast('Missile hit! −19% damage');
+        hud.toast(`Missile hit! −${game.missile.damage}% damage`);
         break;
       case 'whaleSlap':
         sound.play(e.voice ? 'slap-2' : 'slap-1', 4);
@@ -401,6 +417,7 @@ function handle(events: GameEvent[]): void {
         sound.play('whale', 2, { ifFree: true, pan: { x: e.x, y: 0, z: e.z } });
         break;
       case 'start':
+        if (game.level.volcano) sound.play('help-me', 4);
         hud.hidePanel();
         (document.activeElement as HTMLElement | null)?.blur();
         break;
@@ -597,6 +614,8 @@ function frame(now: number): void {
     if (game.hose.spraying) sound.play('hose', 8, { ifFree: true });
     // Lightning.ls keeps the storm wind howling on its channel.
     if (game.level.storm) sound.play('storm-wind', 10, { ifFree: true, volume: 0.5 });
+    // VolcanoLightning.ls keeps the wind howling on channel 2.
+    if (game.level.volcano) sound.play('storm-wind', 10, { ifFree: true, volume: 0.35 });
     let near: (typeof game.fires)[number] | null = null;
     for (const f of game.fires) {
       if (f.state !== 'burning') continue;

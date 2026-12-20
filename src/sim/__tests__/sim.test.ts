@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { BERG_ENEMY, COMM_TOWER, COPTER, FIRE, FUEL_ROD, MISSILE, SNOW_SURVIVOR, SNOWBALL, WARHEAD, WINCH } from '../constants';
+import { BERG_ENEMY, COMM_TOWER, COPTER, FIRE, FUEL_ROD, MISSILE, SNOW_SURVIVOR, SNOWBALL, VOLCANO_COPTER, VOLCANO_MISSILE, WARHEAD, WINCH } from '../constants';
 
 const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
 import { SCENERY_FOOTPRINT } from '../island';
 import { hookPoint } from '../winch';
-import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVEL8, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
+import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVEL8, LEVEL9, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
 
 const clamp = (v: number, lim = 1) => Math.max(-lim, Math.min(lim, v));
 
@@ -1580,5 +1580,107 @@ describe('level 8: warheads', () => {
     g.warheads[2].state = 'home';
     run(g, 5, NO_CONTROLS);
     expect(g.mission).toBe('complete');
+  });
+});
+
+describe('level 9: the volcano', () => {
+  test('a volcanic island with a crater in the middle, a base pad, and the cable guy on the black helicopter\'s claw', () => {
+    const g = new Game(LEVEL9);
+    const isl = g.island;
+    // The crater rim stands above the lava pool in the middle.
+    const rim = isl.terrainHeight(isl.radius * 0.17, 0);
+    const floor = isl.terrainHeight(0, 0);
+    expect(rim).toBeGreaterThan(floor + 40);
+    expect(isl.lavaPool().y).toBeGreaterThan(floor);
+    expect(isl.helipads.some((p) => p.isBase)).toBe(true);
+    expect(g.blackCopter?.mode).toBe('attack');
+    expect(g.volcanoGuy?.state).toBe('claw');
+    expect(g.survivors.length).toBe(0);
+  });
+
+  test('there is no winch: the cable guy is the hostage', () => {
+    const g = new Game(LEVEL9);
+    g.start();
+    run(g, 20, (gg) => ({ ...NO_CONTROLS, winch: gg.tick % 4 < 2 }));
+    expect(g.winch.length).toBe(0);
+    expect(g.winch.lowering).toBe(false);
+  });
+
+  test('it only fires while the copter is chased fast, then flees after ten missiles (VolcanoCopter.ls)', () => {
+    const g = new Game(LEVEL9);
+    g.start();
+    const b = g.blackCopter!;
+    // Hovering: no missiles however long.
+    const calm = run(g, 400, (gg) => {
+      gg.copter.vx = gg.copter.vz = 0;
+      gg.copter.y = 200;
+      gg.copter.vy = 0;
+      return NO_CONTROLS;
+    });
+    expect(calm.some((e) => e.type === 'missileLaunch')).toBe(false);
+    // Flying fast (held at 6 px a tick, so nothing hits): ten missiles, then it flees.
+    g.copter.damage = 0;
+    let launches = 0;
+    for (let t = 0; t < 3000 && b.mode === 'attack'; t++) {
+      const ev = run(g, 1, (gg) => {
+        gg.copter.vx = 6;
+        gg.copter.vz = 0;
+        gg.copter.vy = 0;
+        gg.copter.y = 250;
+        gg.copter.damage = 0;
+        return NO_CONTROLS;
+      });
+      launches += ev.filter((e) => e.type === 'missileLaunch').length;
+    }
+    expect(launches).toBe(VOLCANO_COPTER.missiles);
+    expect(b.mode).toBe('flee');
+  });
+
+  test('a volcano missile costs 34%', () => {
+    const g = new Game(LEVEL9);
+    g.start();
+    const c = g.copter;
+    const m = g.missile;
+    Object.assign(m, { state: 'fly', x: c.x + 60, y: c.y + 8, z: c.z, dx: -1, dy: 0, dz: 0, speed: 6, age: 0, damage: VOLCANO_MISSILE.damage, kick: VOLCANO_MISSILE.kick });
+    const ev = run(g, 5, (gg) => {
+      gg.copter.vx = gg.copter.vy = gg.copter.vz = 0;
+      return NO_CONTROLS;
+    });
+    expect(ev.some((e) => e.type === 'missileHit')).toBe(true);
+    expect(c.damage).toBeGreaterThanOrEqual(VOLCANO_MISSILE.damage);
+  });
+
+  test('fleeing low, it drops the cable guy; once he lands the mission is complete (VolcanoGuy.ls, Mission.ls)', () => {
+    const g = new Game(LEVEL9);
+    g.start();
+    const b = g.blackCopter!;
+    b.mode = 'flee';
+    b.fired = VOLCANO_COPTER.missiles;
+    const ev = run(g, 600, (gg) => {
+      gg.copter.vx = gg.copter.vy = gg.copter.vz = 0;
+      return NO_CONTROLS;
+    });
+    expect(ev.some((e) => e.type === 'guyDropped')).toBe(true);
+    expect(ev.some((e) => e.type === 'guyFree')).toBe(true);
+    expect(g.volcanoGuy!.state).toBe('free');
+    expect(g.mission).toBe('complete');
+  });
+
+  test('the lava in the crater burns the copter', () => {
+    const g = new Game(LEVEL9);
+    g.start();
+    const pool = g.island.lavaPool();
+    run(g, 20, (gg) => {
+      gg.copter.x = 0;
+      gg.copter.z = 0;
+      gg.copter.y = pool.y + 10;
+      gg.copter.vx = gg.copter.vz = 0;
+      return NO_CONTROLS;
+    });
+    expect(g.copter.damage).toBeGreaterThan(10);
+  });
+
+  test('all nine levels are in the list', () => {
+    expect(LEVELS.map((l) => l.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 });
