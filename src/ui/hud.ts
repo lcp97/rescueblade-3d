@@ -1,4 +1,4 @@
-import { CABIN, MISSION } from '../sim/constants';
+import { CABIN, MISSION, VOLCANO_COPTER } from '../sim/constants';
 import { Game, MissionStats } from '../sim/game';
 import { formatTicks, LevelRecord, loadRecords, NewRecords } from './save';
 import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
@@ -38,6 +38,11 @@ function islandImage(island: Island, size: number, range: number): HTMLCanvasEle
       if (h > 7) [r, gg, b] = snow ? (h > 120 ? [214, 222, 240] : [238, 242, 250]) : h > 120 ? [168, 156, 134] : [96, 172, 70];
       else if (h > 0) [r, gg, b] = snow ? [206, 220, 232] : [240, 214, 140];
       else if (h > -16) [r, gg, b] = [74, 190, 200];
+      if (island.level.theme === 'volcanic' && h > 0) {
+        // Dark rock, with the lava glowing in the crater.
+        [r, gg, b] = h > 120 ? [92, 80, 76] : h > 7 ? [120, 108, 102] : [70, 64, 62];
+        if (Math.hypot(x, z) < island.lavaPool().radius) [r, gg, b] = [255, 120, 30];
+      }
       if (Math.hypot(x, z) > island.playRadius) a = 120;
       const k = (j * size + i) * 4;
       img.data.set([r, gg, b, a], k);
@@ -131,13 +136,15 @@ export class Hud {
     $('obj-rods-row').hidden = L.goal !== 'plant';
     $('obj-masts-row').hidden = L.goal !== 'snow';
     $('obj-warheads-row').hidden = L.goal !== 'warheads';
+    $('obj-missiles-row').hidden = L.goal !== 'volcano';
+    $('obj-guy-row').hidden = L.goal !== 'volcano';
     $('obj-hazards-row').hidden = L.goal !== 'plant' && L.goal !== 'snow';
     $('obj-hazards-label').textContent = L.goal === 'snow' ? 'Mission tasks' : 'Fires out + rods cooled';
     $('obj-survivors-row').hidden = game.survivors.length === 0;
     $('obj-cabin-row').hidden = game.survivors.length === 0;
     // A rescue level: the survivors are the mission, not a bonus, and it ends at Rescue Control.
     const rescue = L.goal === 'rescue' || L.goal === 'plant' || L.goal === 'snow' || L.goal === 'warheads';
-    $('obj-base').hidden = rescue || L.goal === 'fires';
+    $('obj-base').hidden = rescue || L.goal === 'fires' || L.goal === 'volcano';
     $('obj-survivors-row').classList.toggle('bonus', !rescue);
     $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
     this.displayDamage = game.copter.damage;
@@ -265,7 +272,9 @@ export class Hud {
                   ['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, ''],
                   ['Fuel rods cooled', `${g.rods.filter((r) => r.state === 'cooled').length}/${g.rods.length}`, ''],
                 ]
-              : g.level.goal === 'warheads'
+              : g.level.goal === 'volcano'
+                ? [['Missiles fired at you', String(g.blackCopter?.fired ?? 0), '']]
+                : g.level.goal === 'warheads'
                 ? [['Warheads in the hold', `${g.warheadsHome}/${g.warheads.length}`, '']]
                 : g.level.goal === 'snow'
                 ? [
@@ -374,6 +383,10 @@ export class Hud {
     const cooled = g.rods.filter((r) => r.state === 'cooled').length;
     d.text('obj-rods', `${cooled}/${g.rods.length}`);
     d.cls('obj-rods-row', 'done', cooled === g.rods.length);
+    const fired = g.blackCopter?.fired ?? 0;
+    d.text('obj-missiles', `${Math.min(fired, VOLCANO_COPTER.missiles)}/${VOLCANO_COPTER.missiles}`);
+    d.cls('obj-missiles-row', 'done', fired >= VOLCANO_COPTER.missiles);
+    d.cls('obj-guy-row', 'done', g.volcanoGuy?.state === 'free');
     d.text('obj-warheads', `${g.warheadsHome}/${g.warheads.length}`);
     d.cls('obj-warheads-row', 'done', g.warheadsHome === g.warheads.length);
     const masts = g.towers.filter((t) => t.state === 'up').length;
@@ -431,7 +444,7 @@ export class Hud {
       const rel = bearing - cameraYaw;
       d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod', tower: 'Radio mast', warhead: 'Warhead', hold: "Ship's hold", claw: 'Stolen warhead' }[target.kind];
+      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod', tower: 'Radio mast', warhead: 'Warhead', hold: "Ship's hold", claw: 'Stolen warhead', black: 'Black helicopter', guy: 'Cable guy' }[target.kind];
       d.text('compass-label', `${label} · ${Math.round(dist / 5)} m`);
     }
     d.hidden('compass', !showCompass);
@@ -598,6 +611,16 @@ export class Hud {
       ctx.fillStyle = '#1d1a2b';
       ctx.fill();
       ctx.strokeStyle = '#ff4d4d';
+      ctx.stroke();
+    }
+    const vg = g.volcanoGuy;
+    if (vg && vg.state !== 'claw') {
+      const [x, y] = toMap(vg.x, vg.z);
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#f0642d';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
       ctx.stroke();
     }
     if (g.missile.state === 'fly') {

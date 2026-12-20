@@ -25,6 +25,8 @@ export class StormLayer {
   private rainPos: Float32Array;
   private bolt: THREE.Line;
   private on = false;
+  /** Level 9 (VolcanoLightning.ls): flashes without the rain, under a red sky. */
+  private volcanic = false;
   private wreck: THREE.Group | null = null;
   private spray: THREE.Mesh[] = [];
   private readonly base: { hemi: number; sun: number; fog: THREE.Color; bg: THREE.Color; near: number; far: number; sky: THREE.Color; ground: THREE.Color; sunColor: THREE.Color };
@@ -84,6 +86,7 @@ export class StormLayer {
   /** New level: storm or fair weather, and the wreck if there is one. */
   setLevel(game: Game): void {
     this.on = !!game.level.storm;
+    this.volcanic = !!game.level.volcano;
     const fog = this.l.scene.fog as THREE.Fog;
     const skyMat = this.l.sky.material as THREE.MeshBasicMaterial;
     const night = !!game.level.night;
@@ -91,7 +94,19 @@ export class StormLayer {
     this.l.hemi.color.copy(night ? new THREE.Color(0x8d86c8) : this.base.sky);
     this.l.hemi.groundColor.copy(night ? new THREE.Color(0x5a3a3a) : this.base.ground);
     this.l.sun.color.copy(night ? new THREE.Color(0xc8d4ff) : this.base.sunColor);
-    if (game.level.theme === 'snow') {
+    if (this.volcanic) {
+      // VOLCAN backdrop: a smoky red sky, the ground lit by the glow of the lava.
+      skyMat.color.set(0xb0503a);
+      fog.color.set(0x5a2c26);
+      (this.l.scene.background as THREE.Color).set(0x5a2c26);
+      fog.near = 900;
+      fog.far = 3400;
+      this.l.hemi.color.set(0xd88a6a);
+      this.l.hemi.groundColor.set(0x4a2620);
+      this.l.sun.color.set(0xffa070);
+      this.l.hemi.intensity = this.base.hemi * 0.65;
+      this.l.sun.intensity = this.base.sun * 0.55;
+    } else if (game.level.theme === 'snow') {
       // Arctic sky (ARCTIC_1): deep blue overhead, pink at the horizon.
       skyMat.color.set(0xd9d2ff);
       fog.color.set(0xe9d9f0);
@@ -169,6 +184,15 @@ export class StormLayer {
         m.scale.set(r, r * 1.4, r);
       });
     }
+    if (this.volcanic) {
+      // VolcanoLightning.ls: the flash fades by 10% a tick, flaring once more at 40%.
+      const flash = this.flash(game);
+      this.l.hemi.intensity = this.base.hemi * 0.65 + flash * 2;
+      this.l.sun.intensity = this.base.sun * 0.55 + flash * 1.2;
+      (this.l.sky.material as THREE.MeshBasicMaterial).color.setRGB(0.69 + flash * 0.3, 0.31 + flash * 0.6, 0.23 + flash * 0.7);
+      this.drawBolt(game, flash);
+      return;
+    }
     if (!this.on) return;
     // Rain falls through a box that follows the camera, slanting with the wind.
     this.rain.position.copy(cam);
@@ -195,16 +219,22 @@ export class StormLayer {
     }
     (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-    // Lightning.ls: the flash fades by 10% a tick and flares once more at 40%.
-    const since = (game.tick - game.lightningTick) / 30;
-    let flash = 0;
-    if (game.lightningTick >= 0 && since < 0.35) {
-      const t = since * 30;
-      flash = t < 6 ? 1 - t / 10 : t < 12 ? 1 - (t - 6) / 10 : 0;
-    }
+    const flash = this.flash(game);
     this.l.hemi.intensity = this.base.hemi * 0.4 + flash * 2.4;
     this.l.sun.intensity = this.base.sun * 0.18 + flash * 1.6;
     (this.l.sky.material as THREE.MeshBasicMaterial).color.setScalar(0.13 + flash * 0.8);
+    this.drawBolt(game, flash);
+  }
+
+  /** Lightning.ls: the flash fades by 10% a tick and flares once more at 40%. */
+  private flash(game: Game): number {
+    const since = (game.tick - game.lightningTick) / 30;
+    if (game.lightningTick < 0 || since >= 0.35) return 0;
+    const t = since * 30;
+    return t < 6 ? 1 - t / 10 : t < 12 ? 1 - (t - 6) / 10 : 0;
+  }
+
+  private drawBolt(game: Game, flash: number): void {
     this.bolt.visible = flash > 0.3;
     if (this.bolt.visible && game.tick - game.lightningTick <= 1) {
       // A new jagged bolt from the clouds down to the sea.

@@ -45,7 +45,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow' | 'warheads';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow' | 'warheads' | 'volcano';
 
 /** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
 export interface RaftDef {
@@ -110,7 +110,7 @@ export interface LevelDef {
   /** ShipWreck.ls, with the survivors on it (Survivor sprites targeting the wreck: offsets from its centre). */
   wreck?: { stageX: number; people: [number, number][] };
   /** Look of the island: grass and palms, or a power plant on scrub and concrete. */
-  theme?: 'tropical' | 'industrial' | 'snow';
+  theme?: 'tropical' | 'industrial' | 'snow' | 'volcanic';
   /** Night sky with a red moon (the REDMOON backdrop of level 6). */
   night?: boolean;
   /** Remake: how tall the hill in the middle of the island is (1 = as on levels 1-5). */
@@ -145,6 +145,12 @@ export interface LevelDef {
     bergs: { stageX: number; enemies: number[] }[];
     blackCopter: number;
   };
+  /**
+   * Level 9: a volcano with a crater in the middle, lightning (VolcanoLightning.ls),
+   * and the black helicopter (VolcanoCopter.ls) holding the cable guy in its claw:
+   * the copter has no winch.
+   */
+  volcano?: { blackCopter: number };
   /** 'plant' goal (Mission.ls level 6): fires out plus fuel rods cooled needed (gRescueCount). */
   hazardTarget?: number;
 }
@@ -358,8 +364,8 @@ export const LEVEL6_MAP_TEXT = `1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
  */
 function withBase(map: LevelMap): LevelMap {
   const base = baseTileIndex(map);
-  // Level 7 snow tiles (type 6) are ground.
-  const types = map.types.map((t) => (t === 6 ? TileType.Ground : t));
+  // Level 7 snow tiles (type 6) and level 9 rock (types 7 and 8) are ground.
+  const types = map.types.map((t) => (t >= 6 ? TileType.Ground : t));
   const scenery = [...map.scenery];
   types[base - 1] = 5;
   types[base] = TileType.Helipad;
@@ -501,7 +507,39 @@ export const LEVEL8: LevelDef = {
   },
 };
 
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVEL8];
+/** Level 9 map, identical to extracted/rescueblade/assets/texts/6_009__Level8.txt (Maps member 9). */
+export const LEVEL9_MAP_TEXT = `7,7,8,8,7,8,7,7,8,8,7,7,8,7,8,8,7,7,8,7,8,7,7,8,8,7,7,7,8,7,8,7,7,8
+40,-5,-10,-20,30,0,20,-30,-20,-5,-5,-10,-20,-25,-25,-20,-10,5,10,20,25,25,20,10,5,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0`;
+
+export const LEVEL9: LevelDef = {
+  id: 'rb9',
+  number: 9,
+  name: 'The volcano',
+  goal: 'volcano',
+  startDamage: 0,
+  completeText: 'YES! You saved cableGuy!<br>TRULY SUPERB FLYING!',
+  briefingHint:
+    'The black helicopter has snatched the <b>cable guy</b> and hangs him from its claw over the volcano. ' +
+    'Chase it: it only fires its homing missiles at a copter flying fast, and each hit costs a third of your copter. ' +
+    'Make it fire all <b>ten</b> and dodge them; then it flees low over the island and lets him go. ' +
+    'Refuel at the base pad when you need to.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 150 * 30, damage: 34 }, silver: { ticks: 300 * 30, damage: 68 } },
+  map: withBase(parseMap(LEVEL9_MAP_TEXT)),
+  // Mission.ls has three empty lines for level 9: the briefing says it all.
+  missionText: "They've got the cable guy!\nChase the black helicopter.",
+  timeBonus: 7000,
+  buoyStageX: [],
+  copterStageX: 256,
+  theme: 'volcanic',
+  // score.json frame 36: VolcanoCopter sprite 79 with the claw (80) and VolcanoGuy (81).
+  volcano: { blackCopter: -6 },
+};
+
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVEL8, LEVEL9];
 
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have
