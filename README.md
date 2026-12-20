@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.jpg" alt="RescueBlade 3D" width="100%"></p>
+
 # rescueblade-3d
 Experimental 3D remake of RescueBlade.
 
