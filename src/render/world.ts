@@ -400,6 +400,9 @@ export interface Sailboat {
 export const SWAY = {
   uWash: { value: new THREE.Vector4(0, 0, 0, 0) },
   uWind: { value: new THREE.Vector3(0, 0, 0) },
+  /** Camera and what it looks at: foliage in between is dithered away. */
+  uCam: { value: new THREE.Vector3(0, 0, 0) },
+  uTarget: { value: new THREE.Vector3(0, 0, 0) },
 };
 
 /** How easily each kind bends, per unit of `bend` (height above its foot). */
@@ -418,8 +421,30 @@ function swaying(mat: THREE.Material): THREE.Material {
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uWash = SWAY.uWash;
     shader.uniforms.uWind = SWAY.uWind;
+    shader.uniforms.uCam = SWAY.uCam;
+    shader.uniforms.uTarget = SWAY.uTarget;
+    // Foliage between the camera and the copter, or right in front of the
+    // lens, fades out with a dither, so leaves never hide the copter.
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uCam;\nuniform vec3 uTarget;\nvarying vec3 vSwayWorld;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        {
+          vec3 seg = uTarget - uCam;
+          float len2 = max(dot(seg, seg), 1.0);
+          float t = clamp(dot(vSwayWorld - uCam, seg) / len2, 0.0, 1.0);
+          float d = length(vSwayWorld - (uCam + seg * t));
+          float lens = 1.0 - smoothstep(14.0, 34.0, length(vSwayWorld - uCam));
+          float tube = (1.0 - smoothstep(16.0, 30.0, d)) * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.85, 0.97, t));
+          float fade = max(lens, tube * 0.85);
+          float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          if (fade > 0.0 && noise < fade) discard;
+        }`,
+      );
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float bend;\nuniform vec4 uWash;\nuniform vec3 uWind;')
+      .replace('#include <common>', '#include <common>\nattribute float bend;\nuniform vec4 uWash;\nuniform vec3 uWind;\nvarying vec3 vSwayWorld;')
+      .replace('#include <project_vertex>', 'vSwayWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>

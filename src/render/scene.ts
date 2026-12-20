@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Game } from '../sim/game';
+import { solidsOf, sphereVsBox, sphereVsSolid } from '../sim/collide';
 import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan, CopterModel } from './models';
 import { TileType } from '../sim/level';
 import type { Person } from './people';
@@ -13,6 +14,7 @@ import { ArcticLayer } from './arctic';
 import { VolcanoLayer } from './volcano';
 import { buildWorld, Gull, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
+import { Cascades, PostFx } from './post';
 
 /** Light beam and floating marker over a goal still to reach. */
 interface Beacon {
@@ -140,6 +142,13 @@ export class SceneView {
   private pickupBeacons: Beacon[] = [];
   private levelId = '';
   private quality: 'low' | 'medium' | 'high' = 'high';
+  private washRing: THREE.Mesh;
+  /** High quality extras: post-processing and cascaded shadows (?fx=0 turns them off). */
+  private post: PostFx | null = null;
+  private cascades: Cascades | null = null;
+  private readonly fancyAllowed = new URLSearchParams(location.search).get('fx') !== '0';
+  private width = 1;
+  private height = 1;
   private padBeacons: Beacon[] = [];
   private wreck: Wreck;
   private fire: FireLayer;
@@ -213,6 +222,19 @@ export class SceneView {
       this.spray.push({ mesh: m, vel: new THREE.Vector3(), age: 0, life: 1 });
     }
 
+    // Rotor wash on land: a ring of flattened grass, sand or snow that ripples outwards.
+    const ringGeo = new THREE.RingGeometry(8, 70, 48, 1);
+    // Polar texture coordinates: u around the ring, v outwards.
+    const uv = ringGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (i % 49) / 48, Math.floor(i / 49));
+    this.washRing = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({ map: washTexture(), alphaMap: washFade(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    );
+    this.washRing.rotation.x = -Math.PI / 2;
+    this.washRing.visible = false;
+    this.scene.add(this.washRing);
+
     // Round blob shadow under the copter, like the original copterShadow sprite.
     this.blob = new THREE.Mesh(
       new THREE.CircleGeometry(26, 20),
@@ -228,6 +250,16 @@ export class SceneView {
         new THREE.MeshBasicMaterial({ color: i % 3 ? 0xffffff : 0xc9ced6, transparent: true, depthWrite: false }),
       );
       m.visible = false;
+      this.scene.add(m);
+      this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
+    }
+    // Leaves shredded by the rotor: they flutter down like the feathers.
+    const leafGeo = new THREE.SphereGeometry(1, 6, 3).scale(1.6, 0.2, 2.6);
+    const leafColors = [0x3fa34d, 0x5fae45, 0x2f7f3a, 0x8cc152];
+    for (let i = 0; i < 70; i++) {
+      const m = new THREE.Mesh(leafGeo, new THREE.MeshBasicMaterial({ color: leafColors[i % 4], transparent: true, depthWrite: false }));
+      m.visible = false;
+      m.userData.leaf = true;
       this.scene.add(m);
       this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
     }
@@ -432,14 +464,15 @@ export class SceneView {
    * A knock: shakes the camera and throws sparks off the copter. `strength`
    * goes from 0 (a nudge) to 1 (a crash).
    */
-  impact(strength: number): void {
+  impact(strength: number, at?: { x: number; y: number; z: number }): void {
     if (this.shakeEnabled) this.shakeAmp = Math.max(this.shakeAmp, 1.5 + strength * 7);
     const c = this.game.copter;
     const n = Math.round(4 + strength * 14);
     for (let i = 0; i < n; i++) {
       const s = this.sparks[this.sparkIndex++ % this.sparks.length];
       s.mesh.visible = true;
-      s.mesh.position.set(c.x + (Math.random() - 0.5) * 20, c.y - 8 + Math.random() * 10, c.z + (Math.random() - 0.5) * 20);
+      if (at) s.mesh.position.set(at.x + (Math.random() - 0.5) * 6, at.y + (Math.random() - 0.5) * 4, at.z + (Math.random() - 0.5) * 6);
+      else s.mesh.position.set(c.x + (Math.random() - 0.5) * 20, c.y - 8 + Math.random() * 10, c.z + (Math.random() - 0.5) * 20);
       s.vel.set((Math.random() - 0.5) * 90, 30 + Math.random() * 70, (Math.random() - 0.5) * 90);
       s.age = 0;
     }
@@ -462,6 +495,18 @@ export class SceneView {
    */
   setQuality(q: 'low' | 'medium' | 'high'): void {
     this.quality = q;
+    // High: ambient occlusion, glow, colour grade and cascaded shadows.
+    const fancy = q === 'high' && this.fancyAllowed;
+    if (fancy && !this.post) {
+      this.post = new PostFx(this.renderer, this.scene, this.camera);
+      this.cascades = new Cascades(this.scene, this.camera, this.sun);
+      this.post.setSize(this.width, this.height, this.renderer.getPixelRatio());
+    } else if (!fancy && this.post) {
+      this.post.dispose();
+      this.post = null;
+      this.cascades?.dispose();
+      this.cascades = null;
+    }
     for (const d of this.world.detail) d.visible = q !== 'low';
     const dpr = window.devicePixelRatio || 1;
     this.renderer.setPixelRatio(q === 'low' ? 0.75 : q === 'medium' ? 1 : Math.min(dpr, 2));
@@ -476,9 +521,13 @@ export class SceneView {
 
   resize(w: number, h: number): void {
     this.renderer.setSize(w, h, false);
+    this.width = w;
+    this.height = h;
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 1 ? 75 : 60;
     this.camera.updateProjectionMatrix();
+    this.post?.setSize(w, h, this.renderer.getPixelRatio());
+    this.cascades?.resize();
   }
 
   nextCamera(): CameraMode {
@@ -628,9 +677,13 @@ export class SceneView {
     this.sun.position.set(x + 500, y + 900, z + 300);
     this.sun.target.position.set(x, 0, z);
     this.sky.position.copy(this.camera.position);
+    SWAY.uCam.value.copy(this.camera.position);
+    SWAY.uTarget.value.set(x, y, z);
     this.storm.update(g, this.camera.position, this.time, dt);
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.cascades) this.cascades.update();
+    if (this.post) this.post.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   /** The winch man swinging on his cable, and the pickups (on the ground, floating or hooked). */
@@ -848,14 +901,38 @@ export class SceneView {
     SWAY.uWash.value.set(x, z, wash, this.time);
     SWAY.uWind.value.set(Math.cos(wind.angle) * wind.strength * 2.5, Math.sin(wind.angle) * wind.strength * 2.5, 0);
 
-    // Spray over water, dust over sand.
-    if (engineOn && agl < 90) {
-      const surf = g.island.surfaceAt(x, z);
-      const water = surf.type === TileType.Sea || surf.type === TileType.Shallows;
-      const snowy = g.level.theme === 'snow';
-      const sand = !water && surf.pad < 0 && (surf.height < 9 || snowy);
-      if (water || sand) {
-        const n = Math.ceil((1 - agl / 90) * 5);
+    // Spray over water, dust over sand, snow powder, ash, or bits of grass.
+    const surf = g.island.surfaceAt(x, z);
+    const water = surf.type === TileType.Sea || surf.type === TileType.Shallows;
+    const theme = g.level.theme;
+    const snowy = theme === 'snow';
+    const ashy = theme === 'volcanic';
+    const onLand = !water && surf.pad < 0;
+    const sand = onLand && (surf.height < 9 || snowy || ashy);
+    const grassy = onLand && !sand && theme !== 'industrial';
+    // The ring lies on the ground, tilted with the slope.
+    const ringOn = engineOn && onLand && agl < 120;
+    this.washRing.visible = ringOn;
+    if (ringOn) {
+      const isl = g.island;
+      const e = 10;
+      const gx = (isl.terrainHeight(x + e, z) - isl.terrainHeight(x - e, z)) / (2 * e);
+      const gz = (isl.terrainHeight(x, z + e) - isl.terrainHeight(x, z - e)) / (2 * e);
+      const roof = surf.height > isl.terrainHeight(x, z) + 0.5;
+      const n = roof ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(-gx, 1, -gz).normalize();
+      this.washRing.position.set(x, surf.height + 0.8, z);
+      this.washRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+      this.washRing.rotateZ(this.time * 2.5);
+      const k = 1 - agl / 120;
+      this.washRing.scale.setScalar(0.55 + 0.45 * k + 0.04 * Math.sin(this.time * 9));
+      const mat = this.washRing.material as THREE.MeshBasicMaterial;
+      mat.color.set(snowy ? 0xffffff : ashy ? 0x3a3330 : sand ? 0xf1dfb0 : theme === 'industrial' ? 0x8a8a86 : 0x2f6a2c);
+      mat.opacity = (grassy ? 0.35 : 0.5) * k;
+      mat.map!.offset.y = -this.time * 1.6;
+    }
+    if (engineOn && agl < 90 && !(surf.pad >= 0)) {
+      {
+        const n = Math.ceil((1 - agl / 90) * (water || sand ? 5 : 3));
         for (let k = 0; k < n; k++) {
           const p = this.spray[this.sprayIndex++ % this.spray.length];
           const a = Math.random() * Math.PI * 2;
@@ -867,9 +944,12 @@ export class SceneView {
           p.age = 0;
           p.life = 0.5 + Math.random() * 0.4;
           const mat = p.mesh.material as THREE.MeshBasicMaterial;
-          mat.color.set(water || snowy ? 0xf2fbff : 0xe8d6a8);
-          mat.opacity = water ? 0.85 : 0.6;
-          p.mesh.scale.setScalar(water ? 1 : 1.6);
+          const grassBit = grassy && Math.random() < 0.6;
+          mat.color.set(
+            water || snowy ? 0xf2fbff : ashy ? 0x4a4442 : grassBit ? (Math.random() < 0.5 ? 0x5fae45 : 0x8cc152) : grassy ? 0xb9a57a : sand ? 0xe8d6a8 : 0xa8a49c,
+          );
+          mat.opacity = water ? 0.85 : grassBit ? 0.9 : 0.6;
+          p.mesh.scale.setScalar(water ? 1 : grassBit ? 0.7 : 1.6);
         }
       }
     }
@@ -989,8 +1069,24 @@ export class SceneView {
     for (let i = 0; i < 16; i++) this.spawnFeather(p);
   }
 
+  /** A shower of leaves where the rotor cut into a crown. */
+  leaves(x: number, y: number, z: number): void {
+    const at = new THREE.Vector3(x, y, z);
+    for (let i = 0; i < 10; i++) {
+      const f = this.feathers.find((v) => !v.mesh.visible && v.mesh.userData.leaf);
+      if (!f) return;
+      f.mesh.visible = true;
+      f.mesh.position.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 12));
+      f.vel.set((Math.random() - 0.5) * 160, 20 + Math.random() * 70, (Math.random() - 0.5) * 160);
+      f.spin.set(Math.random() * 10, Math.random() * 10, Math.random() * 10);
+      f.age = 0;
+      f.life = 1.6 + Math.random() * 1.4;
+      (f.mesh.material as THREE.MeshBasicMaterial).opacity = 1;
+    }
+  }
+
   private spawnFeather(at: THREE.Vector3): void {
-    const f = this.feathers.find((x) => !x.mesh.visible);
+    const f = this.feathers.find((x) => !x.mesh.visible && !x.mesh.userData.leaf);
     if (!f) return;
     f.mesh.visible = true;
     f.mesh.position.copy(at);
@@ -1031,6 +1127,42 @@ export class SceneView {
     }
   }
 
+  /**
+   * Shortens the line from the copter to the wanted camera spot at the first
+   * hill, building or rock it crosses. Returns true when it did.
+   */
+  private unblock(x: number, y: number, z: number, want: THREE.Vector3): boolean {
+    const isl = this.game.island;
+    const dx = want.x - x;
+    const dy = want.y - y;
+    const dz = want.z - z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1) return false;
+    const steps = Math.ceil(len / 8);
+    const solids = solidsOf(isl);
+    const hit = (px: number, py: number, pz: number): boolean => {
+      if (py < isl.terrainHeight(px, pz) + 8) return true;
+      for (const o of isl.obstacles) {
+        if (sphereVsBox(px, py, pz, 6, o)) return true;
+      }
+      for (const sd of solids.near(px, pz)) {
+        if (!sd.soft && sd.r > 6 && sphereVsSolid(px, py, pz, 4, sd)) return true;
+      }
+      return false;
+    };
+    // Skip the first stretch: the copter itself may be sitting on the thing.
+    for (let i = 3; i <= steps; i++) {
+      const t = i / steps;
+      if (hit(x + dx * t, y + dy * t, z + dz * t)) {
+        const keep = Math.max(30 / len, (i - 1.5) / steps);
+        want.set(x + dx * keep, y + dy * keep, z + dz * keep);
+        want.y = Math.max(want.y, isl.terrainHeight(want.x, want.z) + 10);
+        return true;
+      }
+    }
+    return false;
+  }
+
   private updateCamera(x: number, y: number, z: number, heading: number, dt: number, pull = 1): void {
     const fx = Math.cos(heading);
     const fz = Math.sin(heading);
@@ -1057,12 +1189,16 @@ export class SceneView {
     }
     const ground = this.game.island.terrainHeight(want.x, want.z);
     want.y = Math.max(want.y, Math.max(ground, 0) + 25);
+    // Remake: hills, buildings and rocks between the copter and the camera
+    // pull the camera in (foliage is dithered away instead, see SWAY).
+    const pulled = this.unblock(x, y + 6, z, want);
     if (!this.camInit) {
       this.camPos.copy(want);
       this.camLook.copy(look);
       this.camInit = true;
     }
-    const k = 1 - Math.exp(-dt * 4);
+    // Pulled in: move fast, so the view is never stuck behind the obstacle.
+    const k = 1 - Math.exp(-dt * (pulled ? 14 : 4));
     this.camPos.lerp(want, k);
     this.camLook.lerp(look, 1 - Math.exp(-dt * 8));
     this.camera.position.copy(this.camPos);
@@ -1094,4 +1230,46 @@ export class SceneView {
     this.camera.getWorldDirection(forward);
     return { pos: this.camera.position.clone(), forward };
   }
+}
+
+/** Concentric streaks for the rotor-wash ring; scrolled along v so they run outwards. */
+function washTexture(): THREE.Texture {
+  const size = 128;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // u runs around the ring, v from the inner to the outer edge.
+      const u = x / size;
+      const v = y / size;
+      const streak = 0.5 + 0.5 * Math.sin(u * Math.PI * 2 * 24 + Math.sin(u * 40) * 0.6);
+      const ripple = 0.5 + 0.5 * Math.sin(v * Math.PI * 2 * 3);
+      const a = 0.35 + 0.65 * streak * ripple;
+      const i = (y * size + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Fades the wash ring in from its inner edge and out at its outer edge (fixed, not scrolled). */
+function washFade(): THREE.Texture {
+  const cv = document.createElement('canvas');
+  cv.width = 4;
+  cv.height = 64;
+  const ctx = cv.getContext('2d')!;
+  for (let y = 0; y < 64; y++) {
+    const g = Math.round(Math.pow(Math.sin(Math.PI * (y / 63)), 1.3) * 255);
+    ctx.fillStyle = `rgb(${g},${g},${g})`;
+    ctx.fillRect(0, y, 4, 1);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.flipY = false;
+  return t;
 }
