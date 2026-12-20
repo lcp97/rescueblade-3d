@@ -70,6 +70,7 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 
 - Detailed cartoon models built in code: a rescue helicopter with a lofted fuselage, painted livery, windscreen and cabin windows, sliding door, engine deck, tapered rotor blades, hoist, searchlight and blinking navigation lights; jointed people (winch man in a suit with helmet and harness, survivors with faces and hands); Rescue Control with windows, entrance, roof railing and solar panels; a lighthouse with a keeper's cottage; feathery palms, lumpy trees and flowering bushes; boats with cabins, rails and outboards; seagulls, chests, fuel cans and toolboxes with small details.
 - Terrain with sand, wet sand, grass, dirt and rock blended by slope and noise, dirt footpaths from the base to the buildings and the pier, and beach decor (shells, starfish, driftwood, pebbles).
+- The sea knows how deep it is (the seabed is baked into a texture when the level loads): the waves and the swell die down in the shallows, the water turns turquoise and clear over the sand, laps slowly up and down the beach and draws its own broken surf at the shore and round rocks and pier piles. The mesh is fine round the coast and coarser towards the horizon.
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - Light beams and floating markers over the goals still to do (the base once it is the last goal), fading out as you get close.
 - The camera never hides the copter: a hill, building or rock between them pulls the camera in, and foliage in between (or right in front of the lens) fades out with a dither.
@@ -153,6 +154,7 @@ A flight draws roughly 170 to 400 calls a frame, down from 400 to 1200 before th
 - Translational lift, the hover penalty out of ground effect, autorotation, the four-seat cabin, survivors running aboard, medals, visible damage marks and the camera shake are remake additions.
 - The explosion and the wreck, the sinking copter and the critical-damage siren are remake additions. The siren replaces the original warning beep for high damage; the beep is kept for low fuel.
 - An empty tank no longer fails the mission at once as in `Mission.ls`: the copter autorotates, and the mission fails only if it ends up on the ground with no fuel and no helipad under it.
+- The swell of `SeaSwell.ls` fades out over the last stretch of shallows instead of lifting the sea onto the beach.
 - In the sea the winch man floats; in the original he sank slowly.
 - Staying in the water for 1.5 s, or diving more than 12 px under the surface, wrecks the copter ("DITCHED IN THE SEA!"), on top of the original 1% damage per tick.
 

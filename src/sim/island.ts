@@ -647,11 +647,16 @@ export class Island {
     return [w.x + along * c - across * s, w.z + along * s + across * c];
   }
 
-  /** SeaSwell.ls: height of the sea surface at (x, z), now or at another tick. */
+  /**
+   * SeaSwell.ls: height of the sea surface at (x, z), now or at another tick.
+   * Remake: the swell dies down over the last stretch of shallows, so it does
+   * not flood the beach (the sea shader does the same).
+   */
   swellAt(x: number, z: number, tick = this.tick): number {
     if (this.swell === 0) return 0;
     const along = x * Math.cos(SWELL.dir) + z * Math.sin(SWELL.dir);
-    return this.swell * Math.sin(along * SWELL.k - tick * SWELL.w);
+    const calm = smoothstep(SWELL.calmDepth[0], SWELL.calmDepth[1], -this.terrainHeight(x, z));
+    return this.swell * calm * Math.sin(along * SWELL.k - tick * SWELL.w);
   }
 
   /** LifeRaft.ls with the survivors that ride it (targetSprite), pushed out to sea. */
