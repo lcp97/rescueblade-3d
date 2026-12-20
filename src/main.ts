@@ -294,8 +294,8 @@ function restart(): void {
 }
 
 /** Camera shake, sparks and vibration for a knock (0 nudge .. 1 crash). */
-function knock(strength: number, sparks = true): void {
-  if (sparks) view.impact(strength);
+function knock(strength: number, sparks = true, at?: { x: number; y: number; z: number }): void {
+  if (sparks) view.impact(strength, at);
   else if (settings.shake) view.impact(strength * 0.5);
   input.rumble(strength);
 }
@@ -441,8 +441,21 @@ function handle(events: GameEvent[]): void {
         break;
       case 'hit':
         sound.play('hit', 3, { ifFree: true });
-        if (!knockedThisTick) knock(Math.min(1, 0.25 + game.copter.impact / 4));
+        if (!knockedThisTick) knock(Math.min(1, 0.25 + Math.max(game.copter.impact, game.copter.bump) / 4));
         knockedThisTick = true;
+        break;
+      case 'rotorStrike':
+        sound.play('hit', 3, { volume: 1 });
+        knock(0.8, true, e);
+        knockedThisTick = true;
+        hud.toast('Rotor strike!');
+        break;
+      case 'leaves':
+        view.leaves(e.x, e.y, e.z);
+        input.rumble(0.15);
+        break;
+      case 'rolledOver':
+        hud.toast('Rolled over: too steep to land');
         break;
       case 'winchDown':
         sound.play('winch-down', 3);

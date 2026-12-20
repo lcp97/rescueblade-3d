@@ -603,3 +603,61 @@ export const VOLCANO_GUY = {
   gravity: 1,
   jump: 10,
 } as const;
+
+/**
+ * Remake: the copter's shape against the world (the original only tested
+ * the ground under its centre). Probes are spheres in the copter's frame:
+ * `a` forward, `s` to the right, `h` up from the centre, `r` radius.
+ */
+export const COLLISION = {
+  hull: [
+    { a: 15, s: 0, h: 2, r: 12 },
+    { a: -6, s: 0, h: 4, r: 12 },
+    { a: -32, s: 0, h: 10, r: 5 },
+  ],
+  tail: { a: -56, s: 0, h: 16, r: 8 },
+  /** Main rotor: tips and mid-blade ring, at the hub height. */
+  rotorHeight: 24,
+  rotorRadius: 42,
+  rotorMid: 24,
+  rotorProbes: 12,
+  rotorProbeRadius: 3,
+  /** Share of the closing speed kept after a bump into something solid. */
+  restitution: 0.3,
+  /** Closing speeds (px/tick) below this scrape without damage. */
+  safeSpeed: 1.2,
+  /** Damage: a flat knock plus this much per px/tick above the safe speed. */
+  knockDamage: 2,
+  damagePerSpeed: 7,
+  /** A rotor strike on something hard. */
+  rotorStrikeDamage: 6,
+  rotorStrikeBounce: 0.6,
+  /** Ticks between two strikes or leaf showers. */
+  strikeCooldown: 12,
+  leafCooldown: 6,
+  /** Rotor in a tree crown: drag on the speed and a little damage. */
+  leafDrag: 0.9,
+  leafDamage: 0.3,
+  /** Body pushing through foliage. */
+  foliageDrag: 0.97,
+  /** Roofs and decks count as landing spots only within this of the skids. */
+  stepUp: 8,
+} as const;
+
+/**
+ * Remake: landing on slopes. The skids touch at four points and the copter
+ * sits on the slope; past `slide` degrees it slides downhill, past
+ * `rollover` (sideways) or `noseOver` (along) it tips over.
+ */
+export const SLOPE = {
+  /** Skid contact points: half length and half track. */
+  halfLength: 18,
+  halfTrack: 11,
+  slide: 24,
+  slideAccel: 0.35,
+  slideFriction: 0.88,
+  rollover: 32,
+  noseOver: 38,
+  /** Share of the gap to the ground tilt closed per tick while touching. */
+  settle: 0.35,
+} as const;

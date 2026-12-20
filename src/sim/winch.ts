@@ -1,3 +1,4 @@
+import { sphereContact } from './collide';
 import { GULL, LOAD, PICKUP, SNOW_SURVIVOR, SURVIVOR, WINCH, WIND } from './constants';
 import { CopterState } from './copter';
 import { Island, PickupSpot, SurvivorSpot } from './island';
@@ -45,6 +46,8 @@ export interface SurvivorState extends SurvivorSpot {
   grab: number;
   /** Remake: running to a copter that landed nearby. */
   running?: boolean;
+  /** Remake: which way (+1 or -1) a running survivor walks around an obstacle. */
+  detour?: number;
   /** Level 7 (SnowSurvivor.ls): height of the snow lump over him, and ticks pulled while stuck. */
   lump?: number;
   pull?: number;
@@ -196,6 +199,7 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
     w.x += w.vx;
     w.y += w.vy;
     w.z += w.vz;
+    pushOutOfSolids(w, island);
     groundContact(w, island, ev);
   }
 
@@ -271,10 +275,29 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
   return ev;
 }
 
+/**
+ * Remake: the man on the cable swings against trunks, rocks and walls
+ * instead of through them (he is about 22 px tall from his feet).
+ */
+function pushOutOfSolids(w: WinchState, island: Island): void {
+  for (const h of [4, 14]) {
+    const k = sphereContact(w.x, w.y - WINCH.feet + h, w.z, 5, island, false);
+    if (!k || k.soft || k.ny > 0.5) continue;
+    w.x += k.nx * k.depth;
+    w.z += k.nz * k.depth;
+    const vn = w.vx * k.nx + w.vz * k.nz;
+    if (vn < 0) {
+      w.vx -= 1.3 * vn * k.nx;
+      w.vz -= 1.3 * vn * k.nz;
+    }
+  }
+}
+
 /** CableGuy.ls doGroundHeight1, on the 3D island. */
 function groundContact(w: WinchState, island: Island, ev: WinchEvent[]): void {
-  const s = island.surfaceAt(w.x, w.z);
   const feet = w.y - WINCH.feet;
+  // Remake: a roof counts only when he comes down on it, not when he swings into the wall.
+  const s = island.surfaceAt(w.x, w.z, feet - Math.min(0, w.vy) + 6);
   const diff = s.height - feet;
   const water = s.type === TileType.Sea || s.type === TileType.Shallows;
   if (diff < 0) {

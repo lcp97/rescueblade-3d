@@ -619,6 +619,10 @@ describe('seagulls and survivors (SeaGull.ls, Survivor.ls)', () => {
     c.x = s.x;
     c.z = s.z;
     c.y = s.y + 110;
+    // The man hangs under the copter that was just moved here (no swing across the island).
+    w.x = c.x;
+    w.y = c.y - 20;
+    w.z = c.z;
     w.lowering = true;
     w.length = 100;
     const hold = (gg: Game) => {
@@ -730,6 +734,10 @@ describe('level 2', () => {
     c.x = p.x;
     c.z = p.z;
     c.y = p.y + 110;
+    // The man hangs under the copter that was just moved here (no swing across the island).
+    w.x = c.x;
+    w.y = c.y - 20;
+    w.z = c.z;
     w.lowering = true;
     w.length = 100;
     const hold = (gg: Game) => {
@@ -752,6 +760,8 @@ describe('cabin and survivors running aboard', () => {
     c.z = z;
     c.y = g.island.surfaceAt(x, z).height + COPTER.skidOffset + 1;
     c.vx = c.vy = c.vz = 0;
+    // Settle onto the skids (they rest on the slope, not on the centre point).
+    run(g, 20, { ...NO_CONTROLS, lift: -1 });
   };
 
   test('survivors run to a copter landed nearby and climb in', () => {

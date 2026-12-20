@@ -47,13 +47,15 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 - Translational lift: past about 1.5 px per tick of forward speed the rotor bites clean air, so the copter climbs better and burns less fuel ("TRANSLATIONAL LIFT" in the HUD); hovering high above the ground, out of ground effect, sinks slowly and costs a little more fuel.
 - Autorotation: when the tank runs dry the engine stops but the rotor keeps turning in the airflow. The copter glides down (gliding forward sinks slower), the HUD shows the rotor speed, and holding climb just before touchdown flares the landing by trading the rotor's spin for lift. Land on a helipad to refuel and carry on; stranded on the ground with an empty tank, the mission fails.
 - Landing aids: the skids' suspension compresses on touchdown, and a descent meter turns yellow near the hard-landing limit and red past it ("TOO FAST").
-- Rotor wash: spray off the water, sand blown off the beach, palms, trees, bushes, grass and umbrellas bending away from the rotor and swaying in the wind.
+- Rotor wash: spray off the water, sand, snow or ash blown off the ground and bits of grass thrown up, a rippling ring of flattened grass under a low copter, palms, trees, bushes, grass and umbrellas bending away from the rotor and swaying in the wind.
+- A copter with a shape: the hull, the tail boom and the rotor disc collide with tree trunks, rocks, umbrella poles, buildings, rigs, ships and hillsides. Bumps bounce the copter back and cost damage by the closing speed; the rotor hitting something hard is a strike ("Rotor strike!", 6%); cutting into a tree crown showers leaves and slows the copter. Roofs, decks and pads are landing spots only from above: from the side they are walls.
+- Landing on slopes: the skids touch the ground at their ends and middles, so the copter sits tilted on a slope. Past 24° it slides downhill; set down across a slope steeper than 32° (or 38° nose up or down) and it tips over.
 
 ### Winch, survivors and pickups
 
 - The rescue winch from the original (`CableGuy.ls` and `Pickups.ls`): tap F to lower the winch man on a 100 px cable, tap again to wind him in. He swings like a pendulum, lands on the ground, floats on the sea and hooks what he touches with at least half the cable out.
 - Survivors (`Survivor.ls`): hold the winch man on one for a moment and he grabs on (500 points once wound in); land at the base and they climb out one at a time, every 16 ticks as in the original, and walk to Rescue Control (1000 points each).
-- Survivors run to the copter: land within about 170 px of waiting survivors and they run aboard by themselves (500 points each), as many as there are free seats. Survivors on a raft still need the winch.
+- Survivors run to the copter: land within about 170 px of waiting survivors and they run aboard by themselves (500 points each), as many as there are free seats, walking around trunks, rocks and buildings. Survivors on a raft still need the winch.
 - Cabin with four seats: survivors on the cable and aboard count against it ("Cabin x/4" in the objectives); with a full cabin the winch man cannot grab anyone until you unload at the base.
 - Seagulls as in `SeaGull.ls`: fly into one and it is killed (a burst of feathers, the original hit-gull sound, it drops out of the sky for the rest of the attempt) and the copter takes 20% damage and loses its speed. The winch man can catch a live gull instead, worth 1000 points once wound in.
 
@@ -70,6 +72,8 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 - Terrain with sand, wet sand, grass, dirt and rock blended by slope and noise, dirt footpaths from the base to the buildings and the pier, and beach decor (shells, starfish, driftwood, pebbles).
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - Light beams and floating markers over the goals still to do (the base once it is the last goal), fading out as you get close.
+- The camera never hides the copter: a hill, building or rock between them pulls the camera in, and foliage in between (or right in front of the lens) fades out with a dither.
+- High quality adds ambient occlusion (contact shading), a soft glow on the brightest lights, a light colour grade and cascaded shadow maps, so scenery keeps its shadows all the way to the fog. Add `?fx=0` to the address to turn these off.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
 
 ### Menus, HUD and options
@@ -120,8 +124,8 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 
 - Installable web app: `public/manifest.webmanifest`, icons in `public/icons/` (made by `scripts/make-icons.py` with Pillow), iOS meta tags in `index.html`. `vite build` also writes `sw.js`, a service worker that stores every built and public file under a cache named after their hash, so each deploy replaces the offline copy (plugin in `vite.config.ts`, registered by `src/pwa.ts` in production only).
 
-- `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors. Tested in `src/sim/__tests__/`.
-- `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models.ts` everything else), faceted animated sea, chase camera. `merge.ts` keeps the drawing cheap: see Performance below.
+- `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `collide.ts` the scenery solids and the copter's shape against them, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors. Tested in `src/sim/__tests__/`.
+- `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models.ts` everything else), faceted animated sea, chase camera, `post.ts` the high-quality post-processing and cascaded shadows. `merge.ts` keeps the drawing cheap: see Performance below.
 - `src/ui/`: HTML HUD and mini-map.
 - `src/audio/`, `src/input/`: Web Audio and keyboard/gamepad input.
 - `src/sim/level.ts`: the level definitions, with each level's original map text, mission, score positions and medal targets.
@@ -134,7 +138,7 @@ The models are detailed and built from many small parts, so the renderer works t
 - Parts that never move against each other are merged when a model is built (`mergeRigid` in `src/render/merge.ts`), with their toon colours baked into vertex colours. The helicopter, the people, the buildings, the boats and the props are a few meshes each instead of dozens.
 - Vegetation, rocks and beach clutter are merged per map cell, and the terrain is cut into tiles, so what is behind the camera or outside the shadow map is not drawn.
 - The HUD only touches the page when a value changes.
-- Graphics quality: `high` is everything, `medium` has a smaller shadow map and 1x resolution, `low` has no shadows, 3/4 resolution and no grass, flowers or shells. `auto` picks for you.
+- Graphics quality: `high` is everything (with post-processing and cascaded shadows), `medium` has a smaller shadow map and 1x resolution, `low` has no shadows, 3/4 resolution and no grass, flowers or shells. `auto` picks for you.
 
 A flight draws roughly 170 to 400 calls a frame, down from 400 to 1200 before the merging. `window.rb3d.view.renderer.info` shows the live numbers in the browser console.
 
@@ -144,6 +148,7 @@ A flight draws roughly 170 to 400 calls a frame, down from 400 to 1200 before th
 - The world is an island, not an endless loop: a soft wind pushes you back past the edge of the play area.
 - Only the Simplified controls of the original are implemented.
 - Bell buoys are solid: the copter bounces off them and can ring them by bumping.
+- The copter is more than a point: hull, tail and rotor collide with scenery and buildings, and it sits tilted on slopes (the original only tested the ground under its centre).
 - Wind, ground effect and the pull of the load on the cable are not in the original.
 - Translational lift, the hover penalty out of ground effect, autorotation, the four-seat cabin, survivors running aboard, medals, visible damage marks and the camera shake are remake additions.
 - The explosion and the wreck, the sinking copter and the critical-damage siren are remake additions. The siren replaces the original warning beep for high damage; the beep is kept for low fuel.
