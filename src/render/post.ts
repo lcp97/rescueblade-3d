@@ -81,7 +81,7 @@ const GRADE = {
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       // Vibrance: lifts dull colours more than vivid ones.
       float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-      c.rgb = mix(vec3(l), c.rgb, 1.0 + 0.18 * (1.0 - sat));
+      c.rgb = mix(vec3(l), c.rgb, 1.0 + 0.12 * (1.0 - sat));
       c.rgb *= mix(vec3(1.0), vec3(1.03, 1.0, 0.96), smoothstep(0.4, 1.0, l));
       vec2 d = vUv - 0.5;
       c.rgb *= 1.0 - 0.18 * smoothstep(0.25, 0.75, dot(d, d) * 2.0);
