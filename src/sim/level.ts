@@ -45,7 +45,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow' | 'warheads';
 
 /** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
 export interface RaftDef {
@@ -130,6 +130,21 @@ export interface LevelDef {
   };
   /** Level 7: SnowSurvivor sprites (stage x), the SnowBall and the CommTower sprites. */
   snow?: { researchers: number[]; snowball: number; towers: number[] };
+  /**
+   * Level 8: open sea, no island. The ship (ShipGreenPace.ls) is the base; the
+   * submarine carries sailors and warheads; icebergs carry soldiers.
+   */
+  sea?: {
+    ship: number;
+    sub: number;
+    /** Survivor sprites on the submarine: offset along it and up (stage px). */
+    subSailors: [number, number][];
+    warheads: number[];
+    whale: number;
+    /** IceBerg sprites and the stage x offsets of the BergEnemy sprites on each; the first of the first fires. */
+    bergs: { stageX: number; enemies: number[] }[];
+    blackCopter: number;
+  };
   /** 'plant' goal (Mission.ls level 6): fires out plus fuel rods cooled needed (gRescueCount). */
   hazardTarget?: number;
 }
@@ -435,7 +450,58 @@ export const LEVEL7: LevelDef = {
   snow: { researchers: [400, -1200, -600], snowball: 999, towers: [48, -900] },
 };
 
-export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7];
+/** Level 8 map, identical to extracted/rescueblade/assets/texts/6_008__Level8.txt: all sea. */
+export const LEVEL8_MAP_TEXT = `0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,5,0,0,5,0,0,0,0,0,0,0,6,0,5,0,0,0,5,0,0,0,0,0,0,6,0,5,0,0`;
+
+export const LEVEL8: LevelDef = {
+  id: 'rb8',
+  number: 8,
+  name: 'Warheads',
+  goal: 'warheads',
+  startDamage: 0,
+  completeText: 'All WarHeads Disarmed!',
+  briefingHint:
+    'A submarine has surfaced in the ice with three sailors and three nuclear warheads on deck, and three more sailors ' +
+    'drift on a life raft. Land the sailors on the deck of the ship. Hook each warhead and climb to <b>unscrew</b> it, ' +
+    'then carry it on the cable and lower it into the <b>ship\'s hold</b>. The black helicopter will try to pluck a ' +
+    'warhead off your cable with its claw: chase it and grab the warhead back. Hover over the icebergs to tip the ' +
+    'soldiers into the sea before their homing missiles find you.',
+  mapPickups: true,
+  testProps: false,
+  bonusSurvivors: false,
+  medals: { gold: { ticks: 420 * 30, damage: 15 }, silver: { ticks: 720 * 30, damage: 45 } },
+  map: parseMap(LEVEL8_MAP_TEXT),
+  missionText: "Save the sailors.\nUnscrew the WarHeads then\ndrop them into the ship's hold!",
+  timeBonus: 7000,
+  buoyStageX: [],
+  copterStageX: 256,
+  rescueTarget: 6,
+  hazardTarget: 3,
+  peopleName: 'Sailors',
+  theme: 'snow',
+  swell: 5,
+  // score.json frame 34: LifeRaft sprite 73 with Survivor sprites 74-76.
+  rafts: [{ stageX: 1800, people: 3 }],
+  sea: {
+    ship: 1,
+    sub: 1351,
+    // Survivor sprites 64-66 (targetSprite 63) and WarHead sprites 85-87.
+    subSailors: [[-2, -12], [-36, -10], [-101, -20]],
+    warheads: [1369, 1389, 1408],
+    whale: -1000,
+    // IceBerg sprites 91, 97 and 104 with BergEnemy sprites 93-95, 99-101, 106-108 (sprite 102 is a stray copy of 97).
+    bergs: [
+      { stageX: 406, enemies: [0, -20, 20] },
+      { stageX: 1600, enemies: [0, -20, 20] },
+      { stageX: 2000, enemies: [0, -20, 20] },
+    ],
+    blackCopter: -6,
+  },
+};
+
+export const LEVELS: LevelDef[] = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVEL8];
 
 /**
  * Original lock-out (Mission.ls gLockOut): levels 4 to 6 open once 1 to 3 have

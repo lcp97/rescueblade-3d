@@ -42,7 +42,18 @@ export type SoundName =
   | 'heave-out'
   | 'valve-shut'
   | 'steam'
-  | 'dug-out';
+  | 'dug-out'
+  | 'unscrew'
+  | 'unscrewed'
+  | 'whale'
+  | 'slap-1'
+  | 'slap-2'
+  | 'claw-steal'
+  | 'claw-back'
+  | 'missile-1'
+  | 'missile-2'
+  | 'missile-hit'
+  | 'enemy-plop';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -99,6 +110,17 @@ const NAMES: SoundName[] = [
   'valve-shut',
   'steam',
   'dug-out',
+  'unscrew',
+  'unscrewed',
+  'whale',
+  'slap-1',
+  'slap-2',
+  'claw-steal',
+  'claw-back',
+  'missile-1',
+  'missile-2',
+  'missile-hit',
+  'enemy-plop',
 ];
 
 export class Sound {
