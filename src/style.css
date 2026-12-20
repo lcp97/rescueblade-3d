@@ -63,6 +63,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #58b6f0; fon
 }
 .panel h1 { margin: 0; font-size: 36px; color: var(--yellow); text-shadow: 3px 3px 0 var(--ink); letter-spacing: 0.04em; }
 .panel h1 span { color: var(--orange); }
+/* The game logo above the level list. */
+.panel h1.logo { line-height: 0; margin: -6px 0 -4px; }
+.panel h1.logo img { height: clamp(110px, 30vh, 240px); width: auto; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.45)); }
 .panel h2 { margin: 2px 0 10px; font-size: 18px; opacity: 0.8; }
 .panel.failed h1 { color: #ff7a6b; }
 /* Low on the screen, so the wreck stays in view. */

@@ -654,7 +654,7 @@ function menuHtml(records: Record<string, LevelRecord>): string {
       <span class="medal-slot">${rec?.medal ? MEDAL_ICON[rec.medal] : ''}</span>
       <span class="score">${!built ? 'coming soon' : open ? score : 'locked'}</span></button>`;
   }).join('');
-  return `<h1>RescueBlade <span>3D</span></h1>
+  return `<h1 class="logo"><img src="${import.meta.env.BASE_URL}logo.webp" alt="RescueBlade 3D" width="480" height="480"></h1>
     <div class="levels">${rows}</div>
     <p class="total">TOTAL <b>${String(total).padStart(7, '0')}</b></p>
     <p class="hint small">${
