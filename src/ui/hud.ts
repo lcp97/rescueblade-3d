@@ -1,6 +1,7 @@
 import { CABIN, MISSION, VOLCANO_COPTER } from '../sim/constants';
 import { Game, MissionStats } from '../sim/game';
 import { icon, installIcons, medalIcon } from './icons';
+import { NewsEntry, newsDate } from './changelog';
 import { formatTicks, LevelRecord, loadRecords, NewRecords } from './save';
 import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
 
@@ -169,6 +170,20 @@ export class Hud {
 
   showMenu(records: Record<string, LevelRecord>): void {
     this.panel('menu', menuHtml(records));
+  }
+
+  /** The changelog: at the start only what is `fresh` to the player, from the menu all of it. */
+  showNews(entries: NewsEntry[], fresh: boolean): void {
+    const days = [...new Set(entries.map((e) => e.date))];
+    const item = (e: NewsEntry) => `<li><h3>${escapeHtml(e.title)}</h3><p>${escapeHtml(e.text)}</p></li>`;
+    this.panel(
+      'news',
+      sheet(
+        `<h1>What's new</h1>${fresh ? '<p class="lead">Since you last played</p>' : ''}`,
+        days.map((d) => `<section><h2>${newsDate(d)}</h2><ul>${entries.filter((e) => e.date === d).map(item).join('')}</ul></section>`).join(''),
+        buttons([['back', fresh ? 'Continue' : 'Back']]),
+      ),
+    );
   }
 
   /** Key remapping: click a key, then press the new one. `waiting` is the slot being changed. */
@@ -767,6 +782,10 @@ export class Hud {
   }
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+}
+
 /** A row of buttons; the first is the main one. */
 function buttons(list: [string, string][]): string {
   return `<div class="buttons">${list.map(([a, t], i) => `<button class="btn${i === 0 ? ' main' : ''}" data-action="${a}">${t}</button>`).join('')}</div>`;
@@ -841,7 +860,7 @@ function menuHtml(records: Record<string, LevelRecord>): string {
   return `<div class="sheet">
       <header><h1 class="logo"><img src="${import.meta.env.BASE_URL}logo.webp" alt="RescueBlade 3D" width="480" height="480"></h1></header>
       <nav><button class="btn" data-action="free">Free flight</button><button class="btn" data-action="options">Options</button><button
-        class="btn" data-action="controls">Controls</button></nav>
+        class="btn" data-action="controls">Controls</button><button class="btn" data-action="news">What's new</button></nav>
       <p class="total">Total score <b>${total}</b>${unlockAll ? '<small>All levels are unlocked in Options</small>' : ''}</p>
     </div>
     <div class="levels">${cards}</div>`;

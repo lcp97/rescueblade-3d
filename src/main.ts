@@ -6,9 +6,10 @@ import { SceneView, snapshot, Snapshot } from './render/scene';
 import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
 import { LEVEL1, LEVELS, LevelDef, Medal, medalFor } from './sim/level';
+import { CHANGELOG, unseenNews } from './ui/changelog';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
-import { LevelRecord, levelRecord, loadRecords, NewRecords, saveCompleted } from './ui/save';
+import { LevelRecord, levelRecord, loadRecords, loadSeenNews, NewRecords, playedBefore, saveCompleted, saveSeenNews } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
 import { rangeFill, setHelpBindings, setUnlockAll } from './ui/hud';
 import { registerServiceWorker } from './pwa';
@@ -19,8 +20,8 @@ const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
 registerServiceWorker(import.meta.env.BASE_URL);
 
-/** What is on screen besides the flight: the main menu, the controls page, or a level. */
-type Screen = 'menu' | 'controls' | 'options' | 'level';
+/** What is on screen besides the flight: the main menu, one of its pages, or a level. */
+type Screen = 'menu' | 'controls' | 'options' | 'news' | 'level';
 let screen: Screen = 'menu';
 let mode: GameMode = 'mission';
 let level: LevelDef = LEVEL1;
@@ -151,6 +152,20 @@ function showMenu(): void {
   hud.showMenu(loadRecords());
 }
 
+/** At the start: what was published since this player's last visit, if anything, before the menu. */
+function showStart(): void {
+  const news = unseenNews(loadSeenNews(), playedBefore());
+  showMenu();
+  if (news.length) {
+    screen = 'news';
+    hud.showNews(news, true);
+  } else markNewsSeen();
+}
+
+function markNewsSeen(): void {
+  saveSeenNews(CHANGELOG.map((e) => e.id));
+}
+
 function openLevel(m: GameMode, def: LevelDef): void {
   if (def.id === level.id) {
     screen = 'level';
@@ -217,6 +232,9 @@ function onAction(action: string): void {
   } else if (action === 'options') {
     screen = 'options';
     hud.showOptions(settings, autoQuality);
+  } else if (action === 'news') {
+    screen = 'news';
+    hud.showNews(CHANGELOG, false);
   } else if (action === 'back') back();
   else if (action.startsWith('bind:')) {
     const [a, i] = action.slice(5).split(':') as [BindAction, string];
@@ -258,6 +276,8 @@ function onAction(action: string): void {
 }
 
 function back(): void {
+  // Noted when the page is closed, so news cut short by a reload shows again.
+  if (screen === 'news') markNewsSeen();
   if (screen === 'controls' && controlsFrom === 'options') {
     screen = 'options';
     hud.showOptions(settings, autoQuality);
@@ -331,6 +351,11 @@ function moveFocus(dx: number, dy: number): void {
     best = list.reduce((a, b) => (cost(b) < cost(a) ? b : a));
   }
   (best ?? list[0]).focus();
+}
+
+/** Up / down on a page that is only text scrolls it. */
+function scrollPage(dy: number): void {
+  document.querySelector('#panel .body')?.scrollBy({ top: dy * 140, behavior: 'smooth' });
 }
 
 /**
@@ -679,13 +704,14 @@ function frame(now: number): void {
   if (a.navSide || a.navPrev || a.navNext || a.confirm) document.body.classList.remove('pointer');
   if (panelOpen && a.navSide && !input.capture && !adjustFocused(a.navSide)) moveFocus(a.navSide, 0);
   if (panelOpen && (a.navPrev || a.navNext) && !(game.mission === 'briefing' && screen === 'level' && a.start)) {
-    moveFocus(0, a.navNext ? 1 : -1);
+    if (screen === 'news') scrollPage(a.navNext ? 1 : -1);
+    else moveFocus(0, a.navNext ? 1 : -1);
   }
   if (panelOpen && a.confirm) (document.activeElement as HTMLElement | null)?.click();
 
   if (screen === 'menu') {
     // Main menu over the idle copter.
-  } else if (screen === 'controls' || screen === 'options') {
+  } else if (screen === 'controls' || screen === 'options' || screen === 'news') {
     if (a.back && !input.capture) back();
   } else if (game.mission === 'briefing') {
     if (a.start && !a.confirm) handle(game.start());
@@ -781,7 +807,7 @@ document.addEventListener('pointerdown', () => {
 document.addEventListener('keydown', () => document.body.classList.remove('pointer'));
 getReady(() => {
   applySettings();
-  showMenu();
+  showStart();
 });
 requestAnimationFrame(frame);
 

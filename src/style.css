@@ -309,6 +309,14 @@ body:not(.pointer) .level:focus { box-shadow: 0 0 0 4px var(--white), 0 0 0 8px 
 .key:focus { outline: none; }
 body:not(.pointer) .key:focus { box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--orange); position: relative; }
 
+/* What's new */
+.panel.news { --width: 640px; }
+.panel.news .body { gap: 24px; }
+.panel.news section ul { display: grid; gap: 12px; margin-top: 10px; }
+.panel.news li { padding-top: 11px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.panel.news h3 { margin: 0 0 3px; font: 600 23px/1.1 var(--display); color: var(--white); text-wrap: balance; }
+.panel.news li p { text-wrap: pretty; }
+
 /* Options */
 .panel.options { --width: 860px; }
 .panel.options .body { grid-template-columns: 1fr 1fr; gap: 26px 44px; padding-right: 6px; }
@@ -443,7 +451,7 @@ body.touch #etl { right: 116px; top: calc(100% + 16px); }
   .banner h1 { font-size: 52px; }
   .panel.menu { --width: 168px; }
   .panel.menu .sheet { padding: var(--top) calc(var(--slant) + 12px) var(--bottom) var(--left); gap: 8px; }
-  .panel.menu nav { width: 128px; gap: 6px; }
+  .panel.menu nav { width: 114px; gap: 6px; }
   .panel.menu .btn { padding: 8px 14px 9px; font-size: 17px; }
   .logo img { width: min(100%, 36vh); }
   .total { font-size: 13px; }
@@ -502,9 +510,9 @@ body.touch #etl { right: 116px; top: calc(100% + 16px); }
   .panel.menu .sheet { display: contents; }
   .panel.menu header { order: 0; text-align: center; }
   .panel.menu .levels { order: 1; }
-  .panel.menu nav { order: 2; width: 100%; grid-template-columns: repeat(3, 1fr); padding: 0 4px; }
+  .panel.menu nav { order: 2; width: 100%; grid-template-columns: repeat(4, auto); gap: 8px; padding: 0 4px; }
   .panel.menu .total { order: 3; margin: 0; text-align: center; }
-  .panel.menu .btn { padding-inline: 4px; text-align: center; font-size: 19px; }
+  .panel.menu .btn { padding-inline: 4px; text-align: center; font-size: clamp(17px, 4.8vw, 21px); }
   .panel.menu .total b { display: inline; margin-left: 6px; font-size: 26px; }
   .logo img { width: min(56vw, 24vh); margin: 0; }
   .levels { position: static; flex: 1 1 auto; width: 100%; min-height: 390px; max-height: 760px; margin: 0; gap: 10px; }

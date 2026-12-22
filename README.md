@@ -91,6 +91,7 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 - Best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Medals per level: bronze for finishing, silver and gold for beating the level's time and damage targets. The debrief shows the medal and the targets for the next one, and the menu shows the best medal for each level. The targets are balanced against a par time per level (`src/sim/__tests__/medals.test.ts`): the copter flies a nearest-first route through the objectives in the sim, plus a fixed time per task, and gold is about 1.8 times par and silver about 3 times. Gold allows 10% damage, or 15-34% where the level deals damage you can hardly avoid (fires, storm, missiles).
 - Options: volume, engine volume, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality (auto by default: it starts from a guess for the device and steps down by itself if the game runs slowly), lowering the resolution when needed to hold 60 frames per second (on by default), vibration, camera shake, first-flight tips, unlock all levels. Every keyboard action can be remapped (two keys each).
+- What's new: when changes were published since the player's last visit, the game lists them before the main menu. The whole list is in the menu.
 - First-flight tips at the bottom of the screen, each shown until you have done what it says.
 - HUD with rolling score, objectives with an icon each, fuel and damage gauges that turn red and flash, a pointer to the next goal with its distance, and a mini-map with the wind on its rim. On phones it is laid out around the thumbs, clear of the notch; held upright, the objectives shrink to icons and counts, and the pause page spells them out.
 - The look comes from the logo and Coast Guard paint: navy pages edged with a slanted orange, white and light blue stripe, set in Barlow and Barlow Condensed. The main menu shows a picture of every level, taken from the game. Menus work with mouse, touch, arrow keys and gamepad: the focus moves to the nearest item in the direction pressed.
@@ -129,6 +130,10 @@ npm run build      # production build in dist/
 ```
 
 Every push to `main` is built, tested and published to GitHub Pages by `.github/workflows/ci.yml`.
+
+### Telling the players what changed
+
+Every pull request that changes something a player can notice adds an entry at the top of `CHANGELOG` in `src/ui/changelog.ts`: a unique `id`, the `date` it is published, a short `title` and one or two plain sentences. At the next start the game shows each player the entries they have not read yet (the ids they have read are kept in the browser). Newcomers are not shown any.
 
 ## Layout
 

@@ -18,6 +18,7 @@ export interface LevelRecord {
 const RECORDS_KEY = 'rb3d_records';
 const OLD_BEST_KEY = 'rb3d_best_rb1';
 const FLAGS_KEY = 'rb3d_flags';
+const NEWS_KEY = 'rb3d_news';
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -122,6 +123,25 @@ export function loadFlags(): Record<string, boolean> {
 
 export function setFlag(name: string, value = true): void {
   write(FLAGS_KEY, { ...loadFlags(), [name]: value });
+}
+
+/** The changelog entries already read, or null when nothing was ever noted. */
+export function loadSeenNews(): string[] | null {
+  const { seen } = read<{ seen?: unknown }>(NEWS_KEY, {});
+  return Array.isArray(seen) ? seen.filter((id): id is string => typeof id === 'string') : null;
+}
+
+export function saveSeenNews(seen: string[]): void {
+  write(NEWS_KEY, { seen });
+}
+
+/** Whether an earlier visit left anything behind: records, settings, tips. */
+export function playedBefore(): boolean {
+  try {
+    return Object.keys(localStorage).some((k) => k.startsWith('rb3d_'));
+  } catch {
+    return false;
+  }
 }
 
 export function formatTicks(ticks: number): string {
