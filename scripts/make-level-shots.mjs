@@ -53,13 +53,21 @@ await page.addInitScript(() => {
     }
   };
 });
+/** Steps the game until "Loading" is gone. */
+const loaded = () =>
+  page.evaluate(async () => {
+    while (!document.getElementById('loading').hidden) {
+      window.__step(1);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  });
 for (const [id, shot] of Object.entries(SHOTS)) {
   if (only && !only.includes(id)) continue;
   await page.goto(`${url}/?touch=0`);
   await page.waitForFunction(() => window.rb3d);
-  await page.evaluate(() => window.__step(1));
+  await loaded();
   await page.evaluate((i) => document.querySelector(`[data-action="level:${i}"]`).click(), id);
-  await page.evaluate(() => window.__step(1));
+  await loaded();
   await page.evaluate(() => document.querySelector('[data-action="takeoff"]').click());
   await page.evaluate((s) => {
     const { game: g, view } = window.rb3d;

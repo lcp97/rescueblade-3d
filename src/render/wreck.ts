@@ -239,17 +239,6 @@ export class Wreck {
     });
   }
 
-  /** Compiles the wreck's materials ahead of time, so the explosion does not stutter. */
-  warmUp(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene): void {
-    for (const p of this.pieces) p.obj.visible = true;
-    try {
-      renderer.compile(this.root, camera, scene);
-    } catch {
-      // Only an optimisation.
-    }
-    this.reset();
-  }
-
   reset(): void {
     this.active = false;
     this.t = 0;

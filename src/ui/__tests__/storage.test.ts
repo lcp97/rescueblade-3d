@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { sanitizeRecords } from '../save';
-import { DEFAULT_BINDINGS, DEFAULT_SETTINGS, sanitizeSettings } from '../settings';
+import { DEFAULT_BINDINGS, DEFAULT_SETTINGS, sanitizeSettings, sanitizeTuning } from '../settings';
 
 describe('saved settings', () => {
   test('nothing saved gives the defaults', () => {
@@ -47,5 +47,20 @@ describe('saved records', () => {
     expect(r.rb1).toEqual({ score: 0, ticks: 0, damage: -1, survivors: 0, completed: false });
     expect(r.rb2).toBeUndefined();
     expect(Object.keys(r)).toEqual(['rb1']);
+  });
+});
+
+describe('what the automatic graphics settled on', () => {
+  const now = 1.8e12;
+  const good = { auto: 'medium', quality: 'medium', scale: 0.85, screen: '10x10@1', time: now - 1000 };
+
+  test('comes back on the same screen', () => {
+    expect(sanitizeTuning(good, '10x10@1', now)).toEqual({ auto: 'medium', quality: 'medium', scale: 0.85 });
+  });
+
+  test('is measured afresh on another screen, after two weeks or when damaged', () => {
+    expect(sanitizeTuning(good, '20x10@1', now)).toBeNull();
+    expect(sanitizeTuning(good, '10x10@1', now + 15 * 864e5)).toBeNull();
+    for (const bad of [null, 'x', { ...good, scale: 0 }, { ...good, scale: 'a' }, { ...good, auto: 'ultra' }]) expect(sanitizeTuning(bad, '10x10@1', now)).toBeNull();
   });
 });

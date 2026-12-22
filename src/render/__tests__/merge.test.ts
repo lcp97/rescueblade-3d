@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { part, surfaced } from '../kit';
+import { terrainIndex } from '../world';
 import { mergeInCells, mergeInLods, mergeRigid, toPart } from '../merge';
 import { LAYERS, layerIndex, packTiles, SURFACES, surfaceId } from '../surfaces';
 import { toon, toonUnique } from '../toon';
@@ -207,5 +208,37 @@ describe('painted surfaces', () => {
     // First texel: bottom left of tone, relief x, relief y, mask.
     expect([...out.slice(0, 4)]).toEqual([4, 12, 14, 6]);
     expect([...out.slice(8, 12)]).toEqual([0, 8, 10, 2]);
+  });
+});
+
+describe('terrainIndex', () => {
+  /** Area, on the map, of the triangles, and the grid points used along the edge. */
+  const measure = (step: number) => {
+    const row = 9;
+    const idx = terrainIndex(row, 0, 0, 8, 8, step);
+    let area = 0;
+    let least = Infinity;
+    const edge = new Set<number>();
+    for (let k = 0; k < idx.length; k += 3) {
+      const [a, b, c] = [idx[k], idx[k + 1], idx[k + 2]].map((v) => [v % row, Math.floor(v / row)]);
+      const s = ((c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1])) / 2;
+      least = Math.min(least, s);
+      area += s;
+      for (const [x, z] of [a, b, c]) if (x === 0 || z === 0 || x === 8 || z === 8) edge.add(z * row + x);
+    }
+    return { area, least, edge: edge.size, n: idx.length / 3 };
+  };
+
+  test('covers the tile at every step, all facing up, with every point of the edge', () => {
+    for (const step of [1, 2, 4]) {
+      const m = measure(step);
+      expect(m.area).toBe(64);
+      expect(m.least).toBeGreaterThan(0);
+      expect(m.edge).toBe(32);
+    }
+  });
+
+  test('uses far fewer triangles further away', () => {
+    expect(measure(4).n).toBeLessThan(measure(1).n / 2.5);
   });
 });

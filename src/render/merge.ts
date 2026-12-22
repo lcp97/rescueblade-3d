@@ -242,7 +242,8 @@ function mergeCell(list: Part[], margin: number): THREE.Mesh[] {
 /**
  * As mergeInCells, with two levels of detail: each cell shows its `near`
  * meshes to a camera within `distance` px of the cell's middle, and the
- * simpler `far` ones beyond. The distance can be changed later (LOD.levels).
+ * simpler `far` ones beyond (nothing at all when there are none). The
+ * distance can be changed later (LOD.levels).
  */
 export function mergeInLods(near: CellPart[], far: CellPart[], cell: number, distance: number, margin = 0): THREE.LOD[] {
   const a = splitInCells(near, cell);

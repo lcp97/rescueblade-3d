@@ -226,6 +226,7 @@ export class Hud {
           <label class="opt"><span>Graphics</span><select data-setting="quality">
             ${(['auto', 'low', 'medium', 'high'] as const).map((q) => `<option value="${q}" ${s.quality === q ? 'selected' : ''}>${q[0].toUpperCase()}${q.slice(1)}</option>`).join('')}
           </select><output id="quality-now">${s.quality === 'auto' ? `now: ${autoQuality}` : ''}</output></label>
+          ${check('adaptive', 'Lower the resolution to keep it smooth')}
           ${check('shake', 'Camera shake on knocks')}
         </div></section>
         <section><h2>Help</h2>

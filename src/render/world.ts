@@ -8,7 +8,7 @@ const SEA_SHALLOW_STORM = 0x5f9a96;
 const SEA_DEEP_STORM = 0x2a6274;
 import { GROUND, GroundMix, groundMaterial } from './ground';
 import { layerIndex, TEX } from './surfaces';
-import { CellPart, mergeInCells, mergeInLods, mergeRigid, toPart } from './merge';
+import { CellPart, mergeInLods, toPart } from './merge';
 import {
   buildBeachBits,
   buildBoat,
@@ -73,6 +73,47 @@ const PLANT_KINDS = new Set(['cooling', 'reactor', 'rodLab', 'rodPod', 'valve', 
 const TERRAIN_STEP = 6;
 /** Quads along the side of a terrain tile (see buildTerrain). */
 const TERRAIN_TILE = 56;
+/**
+ * Coarser grids for tiles further off: every `step`-th line, from a distance
+ * where it does not show. The same at every quality: scorch marks and paths are
+ * painted on the grid, and would come and go in plain sight.
+ */
+const TERRAIN_LODS = [
+  { step: 1, from: 0 },
+  { step: 2, from: 750 },
+  { step: 4, from: 1500 },
+];
+
+/**
+ * Triangles of a terrain tile with only every `step`-th grid line. Each cell is
+ * a fan round its middle; along the edge of the tile the fan keeps every vertex
+ * of the full grid, so tiles of different detail meet without cracks.
+ */
+export function terrainIndex(row: number, x0: number, z0: number, x1: number, z1: number, step: number): number[] {
+  const index: number[] = [];
+  const at = (i: number, j: number) => j * row + i;
+  if (step === 1) {
+    for (let j = z0; j < z1; j++) {
+      for (let i = x0; i < x1; i++) index.push(at(i, j), at(i, j + 1), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+    }
+    return index;
+  }
+  for (let j = z0; j < z1; j += step) {
+    for (let i = x0; i < x1; i += step) {
+      const ring: number[] = [];
+      const side = (edge: boolean, di: number, dj: number, ci: number, cj: number) => {
+        for (let k = 0; k < step; k += edge ? 1 : step) ring.push(at(ci + di * k, cj + dj * k));
+      };
+      side(i === x0, 0, 1, i, j);
+      side(j + step === z1, 1, 0, i, j + step);
+      side(i + step === x1, 0, -1, i + step, j + step);
+      side(j === z0, -1, 0, i + step, j);
+      const mid = at(i + step / 2, j + step / 2);
+      ring.forEach((v, k) => index.push(mid, v, ring[(k + 1) % ring.length]));
+    }
+  }
+  return index;
+}
 
 function smooth01(e0: number, e1: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -212,9 +253,11 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
  * per vertex, with painted textures blended over it (ground.ts) so close-ups
  * read as grass, sand and rock instead of flat paint.
  */
-export function buildTerrain(island: Island): THREE.Group {
+export function buildTerrain(island: Island): THREE.LOD[] {
   const extent = island.radius * 1.35;
-  const n = Math.ceil((extent * 2) / TERRAIN_STEP);
+  // A whole number of the coarsest cells (see terrainIndex).
+  const coarse = TERRAIN_LODS[TERRAIN_LODS.length - 1].step;
+  const n = Math.ceil((extent * 2) / TERRAIN_STEP / coarse) * coarse;
   const geo = new THREE.PlaneGeometry(n * TERRAIN_STEP, n * TERRAIN_STEP, n, n).rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
@@ -260,8 +303,8 @@ export function buildTerrain(island: Island): THREE.Group {
   geo.setAttribute('ground', new THREE.BufferAttribute(ground, 4, true));
   const mat = groundMaterial(island.level.theme ?? 'green');
   // Cut the grid into square tiles that share the vertex buffers, so the
-  // tiles behind the camera are not drawn.
-  const out = new THREE.Group();
+  // tiles behind the camera are not drawn and the far ones are coarser.
+  const out: THREE.LOD[] = [];
   const row = n + 1;
   const box = new THREE.Box3();
   const v = new THREE.Vector3();
@@ -269,29 +312,24 @@ export function buildTerrain(island: Island): THREE.Group {
     for (let tx = 0; tx < n; tx += TERRAIN_TILE) {
       const x1 = Math.min(n, tx + TERRAIN_TILE);
       const z1 = Math.min(n, tz + TERRAIN_TILE);
-      const index: number[] = [];
       box.makeEmpty();
-      for (let j = tz; j < z1; j++) {
-        for (let i = tx; i < x1; i++) {
-          const a = j * row + i;
-          const b = a + 1;
-          const c = a + row;
-          const d = c + 1;
-          index.push(a, c, b, c, d, b);
-        }
-      }
       for (let j = tz; j <= z1; j++) for (let i = tx; i <= x1; i++) box.expandByPoint(v.fromBufferAttribute(pos, j * row + i));
-      const tile = new THREE.BufferGeometry();
-      tile.setAttribute('position', pos);
-      tile.setAttribute('normal', nor);
-      tile.setAttribute('color', geo.attributes.color);
-      tile.setAttribute('ground', geo.attributes.ground);
-      tile.setIndex(index);
-      tile.boundingBox = box.clone();
-      tile.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-      const m = new THREE.Mesh(tile, mat);
-      m.receiveShadow = true;
-      out.add(m);
+      const lod = new THREE.LOD();
+      box.getCenter(lod.position);
+      for (const { step, from } of TERRAIN_LODS) {
+        const tile = new THREE.BufferGeometry();
+        for (const name of ['position', 'normal', 'color', 'ground']) tile.setAttribute(name, geo.attributes[name]);
+        const index = terrainIndex(row, tx, tz, x1, z1, step);
+        tile.setIndex(new THREE.BufferAttribute(new Uint32Array(index), 1));
+        tile.boundingBox = box.clone();
+        tile.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+        const m = new THREE.Mesh(tile, mat);
+        m.receiveShadow = true;
+        m.position.copy(lod.position).negate();
+        lod.addLevel(m, from, 0.06);
+      }
+      lod.userData.steady = true;
+      out.push(lod);
     }
   }
   return out;
@@ -375,6 +413,9 @@ function seaLines(half: number, fine: number, outer: number): number[] {
   return lines;
 }
 
+/** Grid cells along the side of a tile of the sea. */
+const SEA_TILE = 40;
+
 /**
  * Animated low-poly sea. Waves are displaced in the vertex shader and the
  * material is flat shaded, so the facets come from screen-space derivatives
@@ -383,7 +424,8 @@ function seaLines(half: number, fine: number, outer: number): number[] {
  * turquoise over the sand, laps up and down the beach and draws its own surf.
  */
 export class Sea {
-  readonly mesh: THREE.Mesh;
+  readonly root = new THREE.Group();
+  private readonly mat: THREE.MeshPhongMaterial;
   private readonly time = { value: 0 };
   /** SeaSwell.ls: height in px (0 = calm), and the sim tick it is drawn at. */
   private readonly swell = { value: 0 };
@@ -408,7 +450,9 @@ export class Sea {
     }
     // Leave out the cells well inside the island: nobody sees water under a hill.
     const dry = (x: number, z: number) => !openSea && island.terrainHeight(x, z) > 6;
-    const idx: number[] = [];
+    // Cut into tiles that share the vertices, so what is out of view is not worked out.
+    const across = Math.ceil((n - 1) / SEA_TILE);
+    const tiles: number[][] = Array.from({ length: across * across }, () => []);
     for (let j = 0; j < n - 1; j++) {
       for (let i = 0; i < n - 1; i++) {
         const x0 = xs[i];
@@ -417,19 +461,21 @@ export class Sea {
         const z1 = xs[j + 1];
         if (x1 - x0 < 20 && z1 - z0 < 20 && dry(x0, z0) && dry(x1, z0) && dry(x0, z1) && dry(x1, z1) && dry((x0 + x1) / 2, (z0 + z1) / 2)) continue;
         const a = j * n + i;
-        idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+        tiles[Math.floor(j / SEA_TILE) * across + Math.floor(i / SEA_TILE)].push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const position = new THREE.BufferAttribute(pos, 3);
     const up = new Float32Array(n * n * 3);
     for (let k = 1; k < up.length; k += 3) up[k] = 1;
-    geo.setAttribute('normal', new THREE.BufferAttribute(up, 3));
-    geo.setIndex(n * n > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
-    geo.computeBoundingSphere();
+    const normal = new THREE.BufferAttribute(up, 3);
 
     const seabed = openSea ? null : bakeSeabed(island, half);
-    const mat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x2e5562, shininess: 60, transparent: true, opacity: 1, flatShading: true });
+    const mat = (this.mat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x2e5562, shininess: 60, transparent: true, opacity: 1, flatShading: true }));
+    if (seabed) mat.addEventListener('dispose', () => seabed.dispose());
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.SrcAlphaFactor;
+    mat.blendDst = THREE.OneMinusSrcAlphaFactor;
+    this.setMarked(false);
     const swellDir = `vec2(${Math.cos(SWELL.dir).toFixed(6)}, ${Math.sin(SWELL.dir).toFixed(6)})`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
@@ -514,22 +560,44 @@ export class Sea {
           normal = normalize(normal + (viewMatrix * vec4(seaSlope.x, 0.0, seaSlope.y, 0.0)).xyz * uTexMode.x * 0.9);`,
         );
     };
-    this.mesh = new THREE.Mesh(geo, mat);
-    this.mesh.receiveShadow = true;
+    tiles.forEach((idx, k) => {
+      if (idx.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', position);
+      geo.setAttribute('normal', normal);
+      geo.setIndex(new THREE.BufferAttribute(n * n > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
+      const i0 = (k % across) * SEA_TILE;
+      const j0 = Math.floor(k / across) * SEA_TILE;
+      // Room for the waves and the swell.
+      const box = new THREE.Box3(new THREE.Vector3(xs[i0], -45, xs[j0]), new THREE.Vector3(xs[Math.min(n - 1, i0 + SEA_TILE)], 45, xs[Math.min(n - 1, j0 + SEA_TILE)]));
+      geo.boundingBox = box;
+      geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      this.root.add(mesh);
+    });
     if (!openSea) {
       // The seabed goes on past the end of the terrain, or the sky would show through the water there.
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * outer, 2 * outer).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: SEABED }));
       floor.position.y = -SEABED_LOW;
-      this.mesh.add(floor);
+      this.root.add(floor);
     }
   }
 
   /** Storm colours: a darker, greyer sea. */
   setStorm(on: boolean): void {
-    const mat = this.mesh.material as THREE.MeshPhongMaterial;
     this.shallow.value.set(on ? SEA_SHALLOW_STORM : SEA_SHALLOW);
     this.deep.value.set(on ? SEA_DEEP_STORM : SEA_DEEP);
-    mat.specular.set(on ? 0x34474d : 0x2e5562);
+    this.mat.specular.set(on ? 0x34474d : 0x2e5562);
+  }
+
+  /**
+   * `on`: water leaves no alpha behind, the sign for post.ts to keep contact
+   * shade off it. Not for drawing straight to the page, where it would be a hole.
+   */
+  setMarked(on: boolean): void {
+    this.mat.blendSrcAlpha = on ? THREE.ZeroFactor : THREE.OneFactor;
+    this.mat.blendDstAlpha = on ? THREE.ZeroFactor : THREE.OneMinusSrcAlphaFactor;
   }
 
   /** `tick` may be fractional (interpolated between sim steps). Matches Island.swellAt out at sea. */
@@ -575,7 +643,18 @@ export const SWAY = {
   /** Camera and what it looks at: foliage in between is dithered away. */
   uCam: { value: new THREE.Vector3(0, 0, 0) },
   uTarget: { value: new THREE.Vector3(0, 0, 0) },
+  /** Where grass starts to fade and where it is gone, in px from the camera. */
+  uTiny: { value: new THREE.Vector2(1e6, 2e6) },
 };
+
+/** Sets how far detail reaches, for a graphics quality. */
+export function setReach(world: WorldView, q: keyof typeof LOD_REACH): void {
+  const k = LOD_REACH[q];
+  for (const lod of world.lods) lod.levels.forEach((l, i) => (l.distance = lod.userData.from[i] * (lod.userData.steady ? 1 : k)));
+  // A cell goes by the distance of its middle: its near edge must have faded by then.
+  const gone = TINY_DISTANCE * k - SCENERY_CELL * 0.75;
+  SWAY.uTiny.value.set(gone - TINY_FADE * k, gone);
+}
 
 /** How easily each kind bends, per unit of `bend` (height above its foot). */
 const FLEX: Partial<Record<SceneryItem['kind'], number>> = {
@@ -587,8 +666,11 @@ const FLEX: Partial<Record<SceneryItem['kind'], number>> = {
   flower: 2.4,
 };
 
-/** Adds rotor wash and wind sway to a scenery material (vertices carry a `bend` attribute). */
-function swaying(mat: THREE.Material): THREE.Material {
+/**
+ * Adds rotor wash and wind sway to a scenery material (vertices carry a `bend`
+ * attribute). `tiny` plants also fade out with the distance.
+ */
+function swaying(mat: THREE.Material, tiny = false): THREE.Material {
   const m = mat.clone();
   const base = m.onBeforeCompile;
   const key = m.customProgramCacheKey();
@@ -598,10 +680,11 @@ function swaying(mat: THREE.Material): THREE.Material {
     shader.uniforms.uWind = SWAY.uWind;
     shader.uniforms.uCam = SWAY.uCam;
     shader.uniforms.uTarget = SWAY.uTarget;
+    shader.uniforms.uTiny = SWAY.uTiny;
     // Foliage between the camera and the copter, or right in front of the
     // lens, fades out with a dither, so leaves never hide the copter.
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uCam;\nuniform vec3 uTarget;\nvarying vec3 vSwayWorld;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uCam;\nuniform vec3 uTarget;\nuniform vec2 uTiny;\nvarying vec3 vSwayWorld;')
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
@@ -613,6 +696,7 @@ function swaying(mat: THREE.Material): THREE.Material {
           float lens = 1.0 - smoothstep(14.0, 34.0, length(vSwayWorld - uCam));
           float tube = (1.0 - smoothstep(16.0, 30.0, d)) * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.85, 0.97, t));
           float fade = max(lens, tube * 0.85);
+          ${tiny ? 'fade = max(fade, smoothstep(uTiny.x, uTiny.y, length(vSwayWorld - uCam)));' : ''}
           float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           if (fade > 0.0 && noise < fade) discard;
         }`,
@@ -636,7 +720,7 @@ function swaying(mat: THREE.Material): THREE.Material {
         }`,
       );
   };
-  m.customProgramCacheKey = () => `${key}|sway`;
+  m.customProgramCacheKey = () => `${key}|sway${tiny}`;
   return m;
 }
 
@@ -653,8 +737,18 @@ export interface WorldView {
   sailboats: Sailboat[];
   /** Small scenery (grass, flowers, shells) that low quality leaves out. */
   detail: THREE.Object3D[];
-  /** Plants and rocks per map cell, detailed near the camera and simpler far away. */
+  /** Everything that is simpler, or gone, far from the camera: ground, plants, clouds, small scenery. */
   lods: THREE.LOD[];
+}
+
+/**
+ * Models that come back in level after level, built once. A level that ends
+ * frees their copies on the graphics card; what is kept here goes up again.
+ */
+const kept = new Map<string, unknown>();
+function keep<T>(key: string, make: () => T): T {
+  if (!kept.has(key)) kept.set(key, make());
+  return kept.get(key) as T;
 }
 
 /** A power plant building or machine, its front facing the sea. */
@@ -713,9 +807,9 @@ export function buildWorld(island: Island): WorldView {
   const group = new THREE.Group();
   // Level 8 is open sea: no island.
   const openSea = !!island.level.sea;
-  if (!openSea) group.add(buildTerrain(island));
+  const lods: THREE.LOD[] = openSea ? [] : buildTerrain(island);
   const sea = new Sea(island);
-  group.add(sea.mesh);
+  group.add(sea.root);
   const rand = rng(99);
 
   const pads = island.helipads.map((p) => {
@@ -730,7 +824,7 @@ export function buildWorld(island: Island): WorldView {
   const twins = new Map<string, THREE.Object3D>();
   for (const o of island.obstacles) {
     if (o.kind === 'hq') {
-      const hq = buildHQ(o.halfWidth, o.halfDepth, o.top - o.base);
+      const hq = keep(`hq ${o.halfWidth} ${o.halfDepth} ${o.top - o.base}`, () => buildHQ(o.halfWidth, o.halfDepth, o.top - o.base));
       hq.position.set(o.x, o.base - 4, o.z);
       hq.rotation.y = -o.angle;
       group.add(hq);
@@ -748,7 +842,7 @@ export function buildWorld(island: Island): WorldView {
     } else if (PLANT_KINDS.has(o.kind)) {
       group.add(buildPlantPart(island, o, twins));
     } else if (o.kind === 'lighthouse') {
-      const lh = buildLighthouse(o.top - o.base);
+      const lh = keep(`lighthouse ${o.top - o.base}`, () => buildLighthouse(o.top - o.base));
       lh.root.position.set(o.x, o.base - 3, o.z);
       group.add(lh.root);
       beams.push(lh.beam);
@@ -757,8 +851,10 @@ export function buildWorld(island: Island): WorldView {
 
   const scenery = buildScenery(island);
   const beach = buildBeachDecor(island);
-  group.add(...scenery.lods, scenery.detail, beach);
-  const detail: THREE.Object3D[] = [scenery.detail, beach];
+  lods.push(...scenery.lods);
+  if (lods.length) group.add(...lods);
+  const detail: THREE.Object3D[] = [...scenery.detail, ...beach];
+  if (detail.length) group.add(...detail);
 
   // Pier with two moored boats.
   const floaters: Floater[] = [];
@@ -776,7 +872,7 @@ export function buildWorld(island: Island): WorldView {
       [p.length * 0.55, 24, 0x2f6fd0],
       [p.length * 0.85, -24, 0xd8462b],
     ].forEach(([d, side, color], i) => {
-      const boat = buildBoat(color);
+      const boat = keep(`boat ${color}`, () => buildBoat(color));
       const [x, z] = along(d, side);
       boat.position.set(x, 0, z);
       boat.rotation.y = -p.angle + (i ? 0.1 : -0.08);
@@ -788,13 +884,13 @@ export function buildWorld(island: Island): WorldView {
   // Sailing boats circling far offshore.
   const sailboats: Sailboat[] = [];
   for (let i = 0; i < 3; i++) {
-    const s = buildSailboat();
+    const s = keep(`sailboat ${i}`, buildSailboat);
     group.add(s);
     sailboats.push({ obj: s, radius: island.radius * (1.55 + i * 0.25), speed: 0.012 + rand() * 0.01, phase: rand() * Math.PI * 2 });
   }
 
   // Seagulls circling over the coast (their flight is in the sim: Island.gulls).
-  const flock = buildSeagull();
+  const flock = keep('seagull', buildSeagull);
   const gulls: Gull[] = island.gulls.map((f) => {
     const root = flock.root.clone();
     // The wings of the copy hang where they do in the original.
@@ -807,34 +903,52 @@ export function buildWorld(island: Island): WorldView {
   });
 
   const clouds = new THREE.Group();
+  const puffs = { near: [] as CellPart[], far: [] as CellPart[] };
   const shapes = Array.from({ length: 9 }, () => buildCloud(rand));
   for (let i = 0; i < 26; i++) {
-    const c = shapes[i % shapes.length].clone();
+    const shape = shapes[i % shapes.length];
+    const c = new THREE.Group().add(shape.near.clone(), shape.far.clone());
     c.scale.setScalar(0.8 + rand() * 0.45);
     const a = rand() * Math.PI * 2;
     const r = rand() * island.playRadius * 1.6;
     c.position.set(Math.cos(a) * r, 380 + rand() * 160, Math.sin(a) * r);
     c.rotation.y = rand() * Math.PI;
-    clouds.add(c);
+    c.updateMatrixWorld(true);
+    for (const d of ['near', 'far'] as const) {
+      const mesh = c.children[d === 'near' ? 0 : 1].children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+      puffs[d].push({ ...toPart(mesh, mesh.matrixWorld), x: c.position.x, z: c.position.z });
+    }
   }
-  // Every cloud drifts together: one mesh for the lot.
-  mergeRigid(clouds);
+  // Every cloud drifts together, in a few big pieces.
+  clouds.add(...mergeInLods(puffs.near, puffs.far, CLOUD_CELL, CLOUD_NEAR));
   group.add(clouds);
-  return { group, sea, pads, clouds, beams, flares, floaters, gulls, sailboats, detail, lods: scenery.lods };
+  lods.push(...(clouds.children as THREE.LOD[]), ...(detail as THREE.LOD[]));
+  for (const lod of lods) lod.userData.from = lod.levels.map((l) => l.distance);
+  return { group, sea, pads, clouds, beams, flares, floaters, gulls, sailboats, detail, lods };
 }
 
 /** Size of the square cells the scenery is merged in, in stage pixels. */
 const SCENERY_CELL = 300;
 
-/** How far from the camera plants and rocks keep their full detail, by graphics quality. */
-export const LOD_DISTANCE = { low: 300, medium: 550, high: 850 };
+/** How far from the camera plants and rocks keep their full detail, at high quality. */
+const LOD_DISTANCE = 850;
+/** Grass and flowers fade out over the last stretch before this, shells and pebbles just go: a pixel or two by then. */
+const TINY_DISTANCE = 1900;
+const TINY_FADE = 450;
+const BEACH_DISTANCE = 1500;
+/** Clouds are merged in cells this wide, and rounder up to this distance. */
+const CLOUD_CELL = 900;
+const CLOUD_NEAR = 1100;
+/** Share of all those distances by graphics quality (not of the terrain's). */
+export const LOD_REACH = { low: 0.35, medium: 0.65, high: 1 };
 
-const swayCache = new Map<THREE.Material, THREE.Material>();
-function swayOf(mat: THREE.Material): THREE.Material {
-  let m = swayCache.get(mat);
+const swayCache = { plants: new Map<THREE.Material, THREE.Material>(), tiny: new Map<THREE.Material, THREE.Material>() };
+function swayOf(mat: THREE.Material, tiny: boolean): THREE.Material {
+  const cache = swayCache[tiny ? 'tiny' : 'plants'];
+  let m = cache.get(mat);
   if (!m) {
-    m = swaying(mat);
-    swayCache.set(mat, m);
+    m = swaying(mat, tiny);
+    cache.set(mat, m);
   }
   return m;
 }
@@ -846,25 +960,25 @@ function swayOf(mat: THREE.Material): THREE.Material {
  * Plants and rocks come in two levels of detail per cell. The small detail
  * (grass, flowers) is apart, so low quality can leave it out.
  */
-function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.Group } {
-  const variants = (make: (seed: number) => THREE.Object3D) => [0, 1, 2, 3].map((v) => make(v + 1));
+function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] } {
+  const variants = (key: string, make: (seed: number) => THREE.Object3D) => keep(key, () => [0, 1, 2, 3].map((v) => make(v + 1)));
   const volcanic = island.level.theme === 'volcanic';
   const moss = !volcanic && island.level.theme !== 'snow';
-  const umbrellas = [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c));
+  const umbrellas = keep('umbrellas', () => [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c)));
   /** Kinds with two levels of detail, and those that look the same at any distance. */
   const both = (detail: Detail): Partial<Record<SceneryItem['kind'], THREE.Object3D[]>> => ({
-    palm: variants((s) => buildPalm(s, detail)),
-    tree: variants((s) => buildTree(s, detail)),
-    bush: variants((s) => buildBush(s, detail)),
-    rock: variants((s) => buildRock(s, volcanic ? 0x4d4340 : undefined, moss, detail)),
-    shoreRock: variants((s) => buildRock(s + 10, volcanic ? 0x3d3533 : 0x8c8478, false, detail)),
+    palm: variants(`palm ${detail}`, (s) => buildPalm(s, detail)),
+    tree: variants(`tree ${detail}`, (s) => buildTree(s, detail)),
+    bush: variants(`bush ${detail}`, (s) => buildBush(s, detail)),
+    rock: variants(`rock ${detail} ${volcanic} ${moss}`, (s) => buildRock(s, volcanic ? 0x4d4340 : undefined, moss, detail)),
+    shoreRock: variants(`shoreRock ${detail} ${volcanic}`, (s) => buildRock(s + 10, volcanic ? 0x3d3533 : 0x8c8478, false, detail)),
     umbrella: umbrellas,
   });
   const near = both('near');
   const far = both('far');
   const tiny: Partial<Record<SceneryItem['kind'], THREE.Object3D[]>> = {
-    grass: variants(buildGrass),
-    flower: [1, 2, 3, 4].map((s) => buildFlowers(s)),
+    grass: variants('grass', buildGrass),
+    flower: variants('flower', buildFlowers),
   };
   const scale: Record<SceneryItem['kind'], number> = {
     palm: 1.15,
@@ -901,7 +1015,7 @@ function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.Group 
           bend[i] = flex * Math.min(2, Math.pow(h, 1.5));
         }
         part.geo.setAttribute('bend', new THREE.BufferAttribute(bend, 1));
-        part.mat = swayOf(part.mat);
+        part.mat = swayOf(part.mat, !!tiny[s.kind]);
         part.key += '|sway';
       }
       into.push({ ...part, x: s.x, z: s.z });
@@ -917,14 +1031,14 @@ function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.Group 
     }
   }
   // Leaves swing up to a few tens of pixels in the rotor wash: leave room in the culling spheres.
-  return { lods: mergeInLods(parts.near, parts.far, SCENERY_CELL, LOD_DISTANCE.high, 50), detail: mergeInCells(parts.tiny, SCENERY_CELL, 50) };
+  return { lods: mergeInLods(parts.near, parts.far, SCENERY_CELL, LOD_DISTANCE, 50), detail: mergeInLods(parts.tiny, [], SCENERY_CELL, TINY_DISTANCE, 50) };
 }
 
 /** Shells, starfish, driftwood and pebbles scattered on the beaches, merged per map cell. */
-function buildBeachDecor(island: Island): THREE.Group {
+function buildBeachDecor(island: Island): THREE.LOD[] {
   const rand = rng(555);
   const kinds = ['shell', 'star', 'wood', 'pebbles'] as const;
-  const protos = kinds.map((k) => [1, 2, 3].map((seed) => buildBeachBits(k, seed)));
+  const protos = keep('beach', () => kinds.map((k) => [1, 2, 3].map((seed) => buildBeachBits(k, seed))));
   const parts: CellPart[] = [];
   const holder = new THREE.Group();
   const pier = island.pier;
@@ -958,5 +1072,5 @@ function buildBeachDecor(island: Island): THREE.Group {
     holder.remove(obj);
     placed++;
   }
-  return mergeInCells(parts, SCENERY_CELL);
+  return mergeInLods(parts, [], SCENERY_CELL, BEACH_DISTANCE);
 }

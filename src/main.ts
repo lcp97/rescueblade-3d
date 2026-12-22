@@ -1,6 +1,7 @@
 import './style.css';
 import { Sound } from './audio/audio';
 import { Input } from './input/input';
+import { Governor } from './render/governor';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
@@ -8,11 +9,12 @@ import { LEVEL1, LEVELS, LevelDef, Medal, medalFor } from './sim/level';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
 import { LevelRecord, levelRecord, loadRecords, NewRecords, saveCompleted } from './ui/save';
-import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
+import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
 import { rangeFill, setHelpBindings, setUnlockAll } from './ui/hud';
 import { registerServiceWorker } from './pwa';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
+const loading = document.getElementById('loading')!;
 const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
 registerServiceWorker(import.meta.env.BASE_URL);
@@ -28,40 +30,51 @@ const settings = loadSettings();
 /** Where Back goes from the controls page: the menu, the options or the pause panel. */
 let controlsFrom: Screen | 'pause' = 'menu';
 
+/** The screen the game runs on: the graphics that suit one may not suit another. */
+const screenKey = () => `${window.screen.width}x${window.screen.height}@${window.devicePixelRatio}`;
+const tuned = loadTuning(screenKey());
+
 /**
- * What "auto" graphics resolve to. It starts from a guess (phones and tablets
- * at medium) and steps down when the game runs slowly; it never steps back up
- * by itself, so it cannot flip back and forth.
+ * What "auto" graphics resolve to. It starts from what the last visit settled
+ * on, or a guess (phones and tablets at medium), and steps down when the game
+ * runs slowly; it never steps back up by itself, so it cannot flip back and forth.
  */
-let autoQuality: 'low' | 'medium' | 'high' = input.touch.enabled ? 'medium' : 'high';
+let autoQuality: 'low' | 'medium' | 'high' = tuned?.auto ?? (input.touch.enabled ? 'medium' : 'high');
 const quality = () => (settings.quality === 'auto' ? autoQuality : settings.quality);
-/** Frame-rate watch for auto graphics: seconds to wait, then seconds and frames measured. */
-const perf = { settle: 2, time: 0, frames: 0 };
-const SLOW_FPS = 27;
+/** Keeps the frame rate up, first by drawing fewer pixels (see governor.ts). */
+const governor = new Governor();
+/** Medium drops to low, without shadows and grass, only below this. */
+const POOR_FPS = 42;
+
+/** The governor starts over with other graphics or on another screen; to a new window size it adapts. */
+let governed = '';
+function resetGovernor(): void {
+  const key = `${quality()} ${settings.adaptive} ${screenKey()}`;
+  if (key === governed) return;
+  const first = governed === '';
+  governed = key;
+  const floor = settings.adaptive ? view.smallest : 1;
+  governor.reset(floor, first && tuned?.quality === quality() ? tuned.scale : 1);
+  view.setScale(governor.scale);
+}
 
 function watchFrameRate(rawDt: number): void {
-  if (settings.quality !== 'auto' || autoQuality === 'low') return;
   // Only a flight in progress says how fast the game runs; a long gap is a tab switch.
   if (screen !== 'level' || paused || game.mission !== 'running' || rawDt > 0.3) {
-    perf.settle = 1;
-    perf.time = perf.frames = 0;
+    governor.pause();
     return;
   }
-  if (perf.settle > 0) {
-    perf.settle -= rawDt;
-    return;
+  const verdict = governor.frame(rawDt);
+  if (!verdict) return;
+  let { scale } = governor;
+  view.setScale(scale);
+  if (verdict === 'slow' && settings.quality === 'auto' && (autoQuality === 'high' || (autoQuality === 'medium' && governor.fps < POOR_FPS))) {
+    autoQuality = autoQuality === 'high' ? 'medium' : 'low';
+    scale = 1;
+    getReady(applySettings);
+    hud.toast(`Graphics set to ${autoQuality} for a smoother flight`);
   }
-  perf.time += rawDt;
-  perf.frames++;
-  if (perf.time < 4) return;
-  const fps = perf.frames / perf.time;
-  perf.time = perf.frames = 0;
-  if (fps >= SLOW_FPS) return;
-  autoQuality = autoQuality === 'high' ? 'medium' : 'low';
-  perf.settle = 2;
-  view.setQuality(autoQuality);
-  resize();
-  hud.toast(`Graphics set to ${autoQuality} for a smoother flight`);
+  saveTuning({ auto: autoQuality, quality: quality(), scale }, screenKey());
 }
 
 function applySettings(): void {
@@ -74,15 +87,21 @@ function applySettings(): void {
   input.rumbleEnabled = settings.vibration;
   view.shakeEnabled = settings.shake;
   game.windScale = settings.wind;
-  view.setQuality(quality());
+  shown = quality();
+  view.setQuality(shown);
   setHelpBindings(settings.bindings);
   setUnlockAll(settings.unlockAll);
   resize();
 }
 
+/** The graphics quality in use. */
+let shown: 'low' | 'medium' | 'high' | null = null;
+
 function changed(): void {
   saveSettings(settings);
-  applySettings();
+  // Other graphics need other shaders.
+  if (quality() !== shown) getReady(applySettings);
+  else applySettings();
 }
 const view = new SceneView(canvas, game);
 let hud = new Hud(game);
@@ -133,8 +152,58 @@ function showMenu(): void {
 }
 
 function openLevel(m: GameMode, def: LevelDef): void {
-  screen = 'level';
-  newGame(m, def);
+  if (def.id === level.id) {
+    screen = 'level';
+    newGame(m, def);
+    return;
+  }
+  // A new island takes a moment to build: say so first.
+  sound.stopAll();
+  hud.hidePanel();
+  getReady(() => {
+    screen = 'level';
+    newGame(m, def);
+  });
+}
+
+/** Nothing is played or drawn while a level is built and its shaders compile. */
+let busy = false;
+/** What to do once "Loading" is on the screen, and the frames left until it is. */
+let work: (() => void) | null = null;
+let workIn = 0;
+/** Counts the loads: one that ends while a later one is on its way leaves "Loading" up. */
+let loads = 0;
+
+/** Shows "Loading", does `job` and waits until the scene can be drawn without a stutter. */
+function getReady(job: () => void): void {
+  busy = true;
+  loads++;
+  loading.hidden = false;
+  const before = work;
+  work = before
+    ? () => {
+        before();
+        job();
+      }
+    : job;
+  // The browser shows a frame only after its callback: give it one to do so.
+  workIn = 2;
+}
+
+function runWork(): void {
+  if (!work || --workIn > 0) return;
+  const job = work;
+  work = null;
+  const load = loads;
+  try {
+    job();
+  } finally {
+    void view.ready().finally(() => {
+      if (load !== loads) return;
+      busy = false;
+      loading.hidden = true;
+    });
+  }
 }
 
 function onAction(action: string): void {
@@ -283,9 +352,9 @@ function adjustFocused(step: number): boolean {
 
 function resize(): void {
   view.resize(window.innerWidth, window.innerHeight);
+  resetGovernor();
 }
 window.addEventListener('resize', resize);
-resize();
 
 function setPaused(p: boolean): void {
   paused = p;
@@ -586,6 +655,10 @@ function frame(now: number): void {
   const rawDt = (now - last) / 1000;
   const dt = Math.min(0.1, rawDt);
   last = now;
+  if (busy) {
+    runWork();
+    return;
+  }
   watchFrameRate(rawDt);
 
   const a = input.actions();
@@ -688,7 +761,7 @@ function frame(now: number): void {
   }
 
   hints.update(game, paused ? 0 : dt);
-  view.render(prev, cur, paused ? 1 : acc / TICK_SECONDS, paused ? 0 : dt);
+  view.render(prev, cur, acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
 }
 
@@ -698,9 +771,10 @@ document.addEventListener('pointerdown', () => {
   document.body.classList.add('pointer');
 });
 document.addEventListener('keydown', () => document.body.classList.remove('pointer'));
-document.getElementById('loading')?.remove();
-applySettings();
-showMenu();
+getReady(() => {
+  applySettings();
+  showMenu();
+});
 requestAnimationFrame(frame);
 
 // Handy for debugging from the browser console.

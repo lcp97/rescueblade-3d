@@ -17,7 +17,7 @@ import { PlantLayer } from './plant';
 import { SnowLayer } from './snow';
 import { ArcticLayer } from './arctic';
 import { VolcanoLayer } from './volcano';
-import { buildWorld, Gull, LOD_DISTANCE, SWAY, WorldView } from './world';
+import { buildWorld, Gull, setReach, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 import { Cascades, PostFx } from './post';
 
@@ -135,13 +135,17 @@ export class SceneView {
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private camInit = false;
+  /** The camera jumped this frame instead of gliding. */
+  private cut = false;
   private rotorAngle = 0;
   private time = 0;
   private sky: THREE.Mesh;
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
-  private survivors: (Person & { homeTime: number })[] = [];
+  private survivors: (Person & { homeTime: number; look: string })[] = [];
+  /** Survivors of earlier levels, by their looks: people take long to model. */
+  private people = new Map<string, Person[]>();
   private rafts: THREE.Group[] = [];
   /** YellowCopter.ls aircraft, with the rope ladder their rider hangs from. */
   private traffic: { model: CopterModel; ladder: THREE.Mesh; rotor: number }[] = [];
@@ -165,6 +169,9 @@ export class SceneView {
   private readonly fancyAllowed = new URLSearchParams(location.search).get('fx') !== '0';
   private width = 1;
   private height = 1;
+  /** Pixels per CSS pixel at this quality, and the share of them drawn (see governor.ts). */
+  private ratio = 1;
+  private scale = 1;
   private padBeacons: Beacon[] = [];
   private wreck: Wreck;
   /** Where things are between the last two ticks. */
@@ -254,8 +261,7 @@ export class SceneView {
     this.blob.rotation.x = -Math.PI / 2;
     this.scene.add(this.blob);
 
-    this.wreck.warmUp(this.renderer, this.camera, this.scene);
-    this.storm.warmUp(this.renderer, this.camera, this.scene);
+    this.wreck.reset();
   }
 
   private buildPickups(): void {
@@ -264,7 +270,10 @@ export class SceneView {
       this.scene.remove(o);
       o.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
     };
-    for (const sv of this.survivors) drop(sv.root);
+    for (const sv of this.survivors) {
+      drop(sv.root);
+      this.people.get(sv.look)!.push(sv);
+    }
     for (const r of this.rafts) drop(r);
     this.fire.build(this.game.fires, this.quality === 'high');
     this.plant.build(this.game);
@@ -320,9 +329,12 @@ export class SceneView {
     const navy = !!this.game.level.sea;
     this.survivors = this.game.survivors.map((s, i) => {
       const [shirt, hair, skin] = s.carrier !== undefined ? looks[2] : (navy ? sailors : rig ? crew : looks)[i % 3];
-      const m = buildSurvivor(shirt, hair, skin, navy ? 'sailor' : rig && s.carrier === undefined ? 'rig' : 'islander');
+      const role = navy ? 'sailor' : rig && s.carrier === undefined ? 'rig' : 'islander';
+      const look = `${shirt} ${hair} ${skin} ${role}`;
+      if (!this.people.has(look)) this.people.set(look, []);
+      const m = this.people.get(look)!.pop() ?? buildSurvivor(shirt, hair, skin, role);
       this.scene.add(m.root);
-      return { ...m, homeTime: -1 };
+      return { ...m, look, homeTime: -1 };
     });
     for (const b of this.pickupBeacons) {
       drop(b.root);
@@ -501,7 +513,6 @@ export class SceneView {
     if (fancy && !this.post) {
       this.post = new PostFx(this.renderer, this.scene, this.camera);
       this.cascades = new Cascades(this.scene, this.camera, this.sun);
-      this.post.setSize(this.width, this.height, this.renderer.getPixelRatio());
     } else if (!fancy && this.post) {
       this.post.dispose();
       this.post = null;
@@ -510,7 +521,7 @@ export class SceneView {
     }
     this.applyDetail();
     const dpr = window.devicePixelRatio || 1;
-    this.renderer.setPixelRatio(q === 'low' ? 0.75 : q === 'medium' ? 1 : Math.min(dpr, 2));
+    this.ratio = q === 'low' ? 0.75 : q === 'medium' ? 1 : Math.min(dpr, 2);
     this.sun.castShadow = q !== 'low';
     const size = q === 'high' ? 4096 : 2048;
     if (this.sun.shadow.mapSize.x !== size) {
@@ -523,23 +534,64 @@ export class SceneView {
   /** Small scenery on or off, and how far plants keep their full detail. */
   private applyDetail(): void {
     for (const d of this.world.detail) d.visible = this.quality !== 'low';
-    for (const lod of this.world.lods) lod.levels[1].distance = LOD_DISTANCE[this.quality];
+    setReach(this.world, this.quality);
+    this.world.sea.setMarked(!!this.post);
+  }
+
+  /**
+   * Draws the scene at a share of its full size per side, to go faster. High
+   * quality keeps the canvas as it is and only draws the scene smaller.
+   */
+  setScale(scale: number): void {
+    this.scale = scale;
+    this.applySize();
+  }
+
+  /** How small the scene can be drawn at this quality and still look right. */
+  get smallest(): number {
+    return Math.max(0.5, (this.quality === 'low' ? 0.5 : 0.72) / this.ratio);
+  }
+
+  private applySize(): void {
+    const ratio = this.ratio * (this.post ? 1 : this.scale);
+    const w = Math.floor(this.width * ratio);
+    const h = Math.floor(this.height * ratio);
+    const canvas = this.renderer.domElement;
+    if (canvas.width !== w || canvas.height !== h) {
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(this.width, this.height, false);
+    }
+    this.post?.setSize(Math.round(w * this.scale), Math.round(h * this.scale), this.scale, this.ratio * this.scale >= 1.5);
   }
 
   resize(w: number, h: number): void {
-    this.renderer.setSize(w, h, false);
     this.width = w;
     this.height = h;
+    this.applySize();
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 1 ? 75 : 60;
     this.camera.updateProjectionMatrix();
-    this.post?.setSize(w, h, this.renderer.getPixelRatio());
     this.cascades?.resize();
   }
 
   nextCamera(): CameraMode {
     this.cameraMode = CAMERA_MODES[(CAMERA_MODES.indexOf(this.cameraMode) + 1) % CAMERA_MODES.length];
     return this.cameraMode;
+  }
+
+  /**
+   * Compiles every shader the level can need, side by side and without holding
+   * the page up, and resolves when the scene can be drawn (or after a while
+   * anyway). Without it each one would be waited for in turn when first seen.
+   */
+  async ready(): Promise<void> {
+    this.cascades?.scan();
+    const old = this.renderer.getRenderTarget();
+    // Shaders differ between the canvas and the buffer of the effects.
+    this.renderer.setRenderTarget(this.post?.sceneTarget ?? null);
+    const done = this.renderer.compileAsync(this.scene, this.camera);
+    this.renderer.setRenderTarget(old);
+    await Promise.race([done, new Promise((r) => setTimeout(r, 8000))]);
   }
 
   /** Draws one frame, interpolating everything that moves between two ticks. */
@@ -674,7 +726,8 @@ export class SceneView {
     this.storm.update(g, this.camera, motion, this.time, dt);
     this.particles.update(dt, this.camera);
 
-    if (this.cascades) this.cascades.update();
+    this.cascades?.update(this.cut);
+    this.cut = false;
     if (this.post) this.post.render();
     else this.renderer.render(this.scene, this.camera);
   }
@@ -1109,6 +1162,7 @@ export class SceneView {
     // pull the camera in (foliage is dithered away instead, see SWAY).
     const pulled = this.unblock(x, y + 6, z, want);
     if (!this.camInit) {
+      this.cut = true;
       this.camPos.copy(want);
       this.camLook.copy(look);
       this.camInit = true;
