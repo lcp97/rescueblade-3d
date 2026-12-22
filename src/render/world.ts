@@ -466,6 +466,10 @@ export class Sea {
 
     const seabed = openSea ? null : bakeSeabed(island, half);
     const mat = (this.mat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x2e5562, shininess: 60, transparent: true, opacity: 1, flatShading: true }));
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.SrcAlphaFactor;
+    mat.blendDst = THREE.OneMinusSrcAlphaFactor;
+    this.setMarked(false);
     const swellDir = `vec2(${Math.cos(SWELL.dir).toFixed(6)}, ${Math.sin(SWELL.dir).toFixed(6)})`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
@@ -579,6 +583,15 @@ export class Sea {
     this.shallow.value.set(on ? SEA_SHALLOW_STORM : SEA_SHALLOW);
     this.deep.value.set(on ? SEA_DEEP_STORM : SEA_DEEP);
     this.mat.specular.set(on ? 0x34474d : 0x2e5562);
+  }
+
+  /**
+   * `on`: water leaves no alpha behind, the sign for post.ts to keep contact
+   * shade off it. Not for drawing straight to the page, where it would be a hole.
+   */
+  setMarked(on: boolean): void {
+    this.mat.blendSrcAlpha = on ? THREE.ZeroFactor : THREE.OneFactor;
+    this.mat.blendDstAlpha = on ? THREE.ZeroFactor : THREE.OneMinusSrcAlphaFactor;
   }
 
   /** `tick` may be fractional (interpolated between sim steps). Matches Island.swellAt out at sea. */
@@ -722,6 +735,16 @@ export interface WorldView {
   lods: THREE.LOD[];
 }
 
+/**
+ * Models that come back in level after level, built once. A level that ends
+ * frees their copies on the graphics card; what is kept here goes up again.
+ */
+const kept = new Map<string, unknown>();
+function keep<T>(key: string, make: () => T): T {
+  if (!kept.has(key)) kept.set(key, make());
+  return kept.get(key) as T;
+}
+
 /** A power plant building or machine, its front facing the sea. */
 function buildPlantPart(island: Island, o: Island['obstacles'][number], twins: Map<string, THREE.Object3D>): THREE.Object3D {
   const h = o.top - o.base;
@@ -795,7 +818,7 @@ export function buildWorld(island: Island): WorldView {
   const twins = new Map<string, THREE.Object3D>();
   for (const o of island.obstacles) {
     if (o.kind === 'hq') {
-      const hq = buildHQ(o.halfWidth, o.halfDepth, o.top - o.base);
+      const hq = keep(`hq ${o.halfWidth} ${o.halfDepth} ${o.top - o.base}`, () => buildHQ(o.halfWidth, o.halfDepth, o.top - o.base));
       hq.position.set(o.x, o.base - 4, o.z);
       hq.rotation.y = -o.angle;
       group.add(hq);
@@ -813,7 +836,7 @@ export function buildWorld(island: Island): WorldView {
     } else if (PLANT_KINDS.has(o.kind)) {
       group.add(buildPlantPart(island, o, twins));
     } else if (o.kind === 'lighthouse') {
-      const lh = buildLighthouse(o.top - o.base);
+      const lh = keep(`lighthouse ${o.top - o.base}`, () => buildLighthouse(o.top - o.base));
       lh.root.position.set(o.x, o.base - 3, o.z);
       group.add(lh.root);
       beams.push(lh.beam);
@@ -843,7 +866,7 @@ export function buildWorld(island: Island): WorldView {
       [p.length * 0.55, 24, 0x2f6fd0],
       [p.length * 0.85, -24, 0xd8462b],
     ].forEach(([d, side, color], i) => {
-      const boat = buildBoat(color);
+      const boat = keep(`boat ${color}`, () => buildBoat(color));
       const [x, z] = along(d, side);
       boat.position.set(x, 0, z);
       boat.rotation.y = -p.angle + (i ? 0.1 : -0.08);
@@ -855,13 +878,13 @@ export function buildWorld(island: Island): WorldView {
   // Sailing boats circling far offshore.
   const sailboats: Sailboat[] = [];
   for (let i = 0; i < 3; i++) {
-    const s = buildSailboat();
+    const s = keep(`sailboat ${i}`, buildSailboat);
     group.add(s);
     sailboats.push({ obj: s, radius: island.radius * (1.55 + i * 0.25), speed: 0.012 + rand() * 0.01, phase: rand() * Math.PI * 2 });
   }
 
   // Seagulls circling over the coast (their flight is in the sim: Island.gulls).
-  const flock = buildSeagull();
+  const flock = keep('seagull', buildSeagull);
   const gulls: Gull[] = island.gulls.map((f) => {
     const root = flock.root.clone();
     // The wings of the copy hang where they do in the original.
@@ -932,24 +955,24 @@ function swayOf(mat: THREE.Material, tiny: boolean): THREE.Material {
  * (grass, flowers) is apart, so low quality can leave it out.
  */
 function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] } {
-  const variants = (make: (seed: number) => THREE.Object3D) => [0, 1, 2, 3].map((v) => make(v + 1));
+  const variants = (key: string, make: (seed: number) => THREE.Object3D) => keep(key, () => [0, 1, 2, 3].map((v) => make(v + 1)));
   const volcanic = island.level.theme === 'volcanic';
   const moss = !volcanic && island.level.theme !== 'snow';
-  const umbrellas = [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c));
+  const umbrellas = keep('umbrellas', () => [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c)));
   /** Kinds with two levels of detail, and those that look the same at any distance. */
   const both = (detail: Detail): Partial<Record<SceneryItem['kind'], THREE.Object3D[]>> => ({
-    palm: variants((s) => buildPalm(s, detail)),
-    tree: variants((s) => buildTree(s, detail)),
-    bush: variants((s) => buildBush(s, detail)),
-    rock: variants((s) => buildRock(s, volcanic ? 0x4d4340 : undefined, moss, detail)),
-    shoreRock: variants((s) => buildRock(s + 10, volcanic ? 0x3d3533 : 0x8c8478, false, detail)),
+    palm: variants(`palm ${detail}`, (s) => buildPalm(s, detail)),
+    tree: variants(`tree ${detail}`, (s) => buildTree(s, detail)),
+    bush: variants(`bush ${detail}`, (s) => buildBush(s, detail)),
+    rock: variants(`rock ${detail} ${volcanic} ${moss}`, (s) => buildRock(s, volcanic ? 0x4d4340 : undefined, moss, detail)),
+    shoreRock: variants(`shoreRock ${detail} ${volcanic}`, (s) => buildRock(s + 10, volcanic ? 0x3d3533 : 0x8c8478, false, detail)),
     umbrella: umbrellas,
   });
   const near = both('near');
   const far = both('far');
   const tiny: Partial<Record<SceneryItem['kind'], THREE.Object3D[]>> = {
-    grass: variants(buildGrass),
-    flower: [1, 2, 3, 4].map((s) => buildFlowers(s)),
+    grass: variants('grass', buildGrass),
+    flower: variants('flower', buildFlowers),
   };
   const scale: Record<SceneryItem['kind'], number> = {
     palm: 1.15,
@@ -1009,7 +1032,7 @@ function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] 
 function buildBeachDecor(island: Island): THREE.LOD[] {
   const rand = rng(555);
   const kinds = ['shell', 'star', 'wood', 'pebbles'] as const;
-  const protos = kinds.map((k) => [1, 2, 3].map((seed) => buildBeachBits(k, seed)));
+  const protos = keep('beach', () => kinds.map((k) => [1, 2, 3].map((seed) => buildBeachBits(k, seed))));
   const parts: CellPart[] = [];
   const holder = new THREE.Group();
   const pier = island.pier;

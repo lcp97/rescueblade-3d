@@ -78,11 +78,6 @@ export class StormLayer {
     for (const b of this.bolts) l.scene.add(b.mesh);
   }
 
-  /** Compiles the shader of the bolts (and arcs) ahead of time, so the first one does not stutter. */
-  warmUp(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene): void {
-    renderer.compile(this.bolts[0].mesh, camera, scene);
-  }
-
   setQuality(q: 'low' | 'medium' | 'high'): void {
     this.weather.setQuality(q);
   }

@@ -217,7 +217,8 @@ export class PostFx {
         return sum / total;
       }
       void main() {
-        vec3 c = texture2D(tScene, vUv).rgb;
+        vec4 drawn = texture2D(tScene, vUv);
+        vec3 c = drawn.rgb;
         if (uSharp > 0.0) {
           // Drawn smaller than the screen: bring the edges back, without halos.
           vec2 t = 1.0 / vec2(textureSize(tScene, 0));
@@ -228,7 +229,8 @@ export class PostFx {
           vec3 sharp = c + (c - (n + s + e + w) * 0.25) * uSharp;
           c = clamp(sharp, min(c, min(min(n, s), min(e, w))), max(c, max(max(n, s), max(e, w))));
         }
-        c *= mix(1.0, contact(), ${AO_STRENGTH});
+        // The sea leaves its alpha at 0: seen at a slant, its waves would shade each other in bands.
+        if (drawn.a > 0.01) c *= mix(1.0, contact(), ${AO_STRENGTH} * min(drawn.a, 1.0));
         c += texture2D(tGlow, vUv).rgb;
         // A touch more colour in the greys, warmer highlights and a faint vignette.
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -242,6 +244,11 @@ export class PostFx {
         #include <colorspace_fragment>
       }`,
     );
+  }
+
+  /** Where the scene is drawn. */
+  get sceneTarget(): THREE.WebGLRenderTarget {
+    return this.target;
   }
 
   /**

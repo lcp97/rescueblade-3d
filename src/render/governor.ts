@@ -114,14 +114,14 @@ export class Governor {
     }
     this.start = null;
     this.smooth += span;
+    // A screen faster than the target shows the power to spare.
+    const spare = fps > this.target * 1.35;
     if (this.trial >= 0) {
       this.trial += span;
-      if (this.trial < PROOF) return null;
+      if (this.trial < PROOF && !spare) return null;
       this.trial = -1;
       this.wait = FIRST_TRY;
     }
-    // A screen faster than the target shows the power to spare.
-    const spare = fps > this.target * 1.35;
     if (this.scale < 1 && this.smooth >= (spare ? 1.5 : this.wait)) {
       this.trial = 0;
       return this.go(this.next(1));

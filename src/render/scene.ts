@@ -143,7 +143,9 @@ export class SceneView {
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
-  private survivors: (Person & { homeTime: number })[] = [];
+  private survivors: (Person & { homeTime: number; look: string })[] = [];
+  /** Survivors of earlier levels, by their looks: people take long to model. */
+  private people = new Map<string, Person[]>();
   private rafts: THREE.Group[] = [];
   /** YellowCopter.ls aircraft, with the rope ladder their rider hangs from. */
   private traffic: { model: CopterModel; ladder: THREE.Mesh; rotor: number }[] = [];
@@ -259,8 +261,7 @@ export class SceneView {
     this.blob.rotation.x = -Math.PI / 2;
     this.scene.add(this.blob);
 
-    this.wreck.warmUp(this.renderer, this.camera, this.scene);
-    this.storm.warmUp(this.renderer, this.camera, this.scene);
+    this.wreck.reset();
   }
 
   private buildPickups(): void {
@@ -269,7 +270,10 @@ export class SceneView {
       this.scene.remove(o);
       o.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
     };
-    for (const sv of this.survivors) drop(sv.root);
+    for (const sv of this.survivors) {
+      drop(sv.root);
+      this.people.get(sv.look)!.push(sv);
+    }
     for (const r of this.rafts) drop(r);
     this.fire.build(this.game.fires, this.quality === 'high');
     this.plant.build(this.game);
@@ -325,9 +329,12 @@ export class SceneView {
     const navy = !!this.game.level.sea;
     this.survivors = this.game.survivors.map((s, i) => {
       const [shirt, hair, skin] = s.carrier !== undefined ? looks[2] : (navy ? sailors : rig ? crew : looks)[i % 3];
-      const m = buildSurvivor(shirt, hair, skin, navy ? 'sailor' : rig && s.carrier === undefined ? 'rig' : 'islander');
+      const role = navy ? 'sailor' : rig && s.carrier === undefined ? 'rig' : 'islander';
+      const look = `${shirt} ${hair} ${skin} ${role}`;
+      if (!this.people.has(look)) this.people.set(look, []);
+      const m = this.people.get(look)!.pop() ?? buildSurvivor(shirt, hair, skin, role);
       this.scene.add(m.root);
-      return { ...m, homeTime: -1 };
+      return { ...m, look, homeTime: -1 };
     });
     for (const b of this.pickupBeacons) {
       drop(b.root);
@@ -528,6 +535,7 @@ export class SceneView {
   private applyDetail(): void {
     for (const d of this.world.detail) d.visible = this.quality !== 'low';
     setReach(this.world, this.quality);
+    this.world.sea.setMarked(!!this.post);
   }
 
   /**
@@ -569,6 +577,21 @@ export class SceneView {
   nextCamera(): CameraMode {
     this.cameraMode = CAMERA_MODES[(CAMERA_MODES.indexOf(this.cameraMode) + 1) % CAMERA_MODES.length];
     return this.cameraMode;
+  }
+
+  /**
+   * Compiles every shader the level can need, side by side and without holding
+   * the page up, and resolves when the scene can be drawn (or after a while
+   * anyway). Without it each one would be waited for in turn when first seen.
+   */
+  async ready(): Promise<void> {
+    this.cascades?.scan();
+    const old = this.renderer.getRenderTarget();
+    // Shaders differ between the canvas and the buffer of the effects.
+    this.renderer.setRenderTarget(this.post?.sceneTarget ?? null);
+    const done = this.renderer.compileAsync(this.scene, this.camera);
+    this.renderer.setRenderTarget(old);
+    await Promise.race([done, new Promise((r) => setTimeout(r, 8000))]);
   }
 
   /** Draws one frame, interpolating everything that moves between two ticks. */

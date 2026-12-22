@@ -14,6 +14,7 @@ import { setHelpBindings, setUnlockAll } from './ui/hud';
 import { registerServiceWorker } from './pwa';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
+const loading = document.getElementById('loading')!;
 const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
 registerServiceWorker(import.meta.env.BASE_URL);
@@ -65,14 +66,15 @@ function watchFrameRate(rawDt: number): void {
   }
   const verdict = governor.frame(rawDt);
   if (!verdict) return;
-  view.setScale(governor.scale);
+  let { scale } = governor;
+  view.setScale(scale);
   if (verdict === 'slow' && settings.quality === 'auto' && (autoQuality === 'high' || (autoQuality === 'medium' && governor.fps < POOR_FPS))) {
     autoQuality = autoQuality === 'high' ? 'medium' : 'low';
-    view.setQuality(autoQuality);
-    resize();
+    scale = 1;
+    getReady(applySettings);
     hud.toast(`Graphics set to ${autoQuality} for a smoother flight`);
   }
-  saveTuning({ auto: autoQuality, quality: quality(), scale: governor.scale }, screenKey());
+  saveTuning({ auto: autoQuality, quality: quality(), scale }, screenKey());
 }
 
 function applySettings(): void {
@@ -85,15 +87,21 @@ function applySettings(): void {
   input.rumbleEnabled = settings.vibration;
   view.shakeEnabled = settings.shake;
   game.windScale = settings.wind;
-  view.setQuality(quality());
+  shown = quality();
+  view.setQuality(shown);
   setHelpBindings(settings.bindings);
   setUnlockAll(settings.unlockAll);
   resize();
 }
 
+/** The graphics quality in use. */
+let shown: 'low' | 'medium' | 'high' | null = null;
+
 function changed(): void {
   saveSettings(settings);
-  applySettings();
+  // Other graphics need other shaders.
+  if (quality() !== shown) getReady(applySettings);
+  else applySettings();
 }
 const view = new SceneView(canvas, game);
 let hud = new Hud(game);
@@ -144,8 +152,58 @@ function showMenu(): void {
 }
 
 function openLevel(m: GameMode, def: LevelDef): void {
-  screen = 'level';
-  newGame(m, def);
+  if (def.id === level.id) {
+    screen = 'level';
+    newGame(m, def);
+    return;
+  }
+  // A new island takes a moment to build: say so first.
+  sound.stopAll();
+  hud.hidePanel();
+  getReady(() => {
+    screen = 'level';
+    newGame(m, def);
+  });
+}
+
+/** Nothing is played or drawn while a level is built and its shaders compile. */
+let busy = false;
+/** What to do once "Loading" is on the screen, and the frames left until it is. */
+let work: (() => void) | null = null;
+let workIn = 0;
+/** Counts the loads: one that ends while a later one is on its way leaves "Loading" up. */
+let loads = 0;
+
+/** Shows "Loading", does `job` and waits until the scene can be drawn without a stutter. */
+function getReady(job: () => void): void {
+  busy = true;
+  loads++;
+  loading.hidden = false;
+  const before = work;
+  work = before
+    ? () => {
+        before();
+        job();
+      }
+    : job;
+  // The browser shows a frame only after its callback: give it one to do so.
+  workIn = 2;
+}
+
+function runWork(): void {
+  if (!work || --workIn > 0) return;
+  const job = work;
+  work = null;
+  const load = loads;
+  try {
+    job();
+  } finally {
+    void view.ready().finally(() => {
+      if (load !== loads) return;
+      busy = false;
+      loading.hidden = true;
+    });
+  }
 }
 
 function onAction(action: string): void {
@@ -562,6 +620,10 @@ function frame(now: number): void {
   const rawDt = (now - last) / 1000;
   const dt = Math.min(0.1, rawDt);
   last = now;
+  if (busy) {
+    runWork();
+    return;
+  }
   watchFrameRate(rawDt);
 
   const a = input.actions();
@@ -663,14 +725,15 @@ function frame(now: number): void {
   }
 
   hints.update(game, paused ? 0 : dt);
-  view.render(prev, cur, paused ? 1 : acc / TICK_SECONDS, paused ? 0 : dt);
+  view.render(prev, cur, acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
 }
 
 document.addEventListener('pointerdown', () => sound.unlock());
-document.getElementById('loading')?.remove();
-applySettings();
-showMenu();
+getReady(() => {
+  applySettings();
+  showMenu();
+});
 requestAnimationFrame(frame);
 
 // Handy for debugging from the browser console.
