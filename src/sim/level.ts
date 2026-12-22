@@ -82,6 +82,10 @@ export interface LevelDef {
   /** Remake extras for level 1: test props for the winch and bonus survivors. */
   testProps: boolean;
   bonusSurvivors: boolean;
+  /** Remake: chests handed over at the end, on a level that has no winch to lift one. */
+  gift?: number;
+  /** Remake: a treasure chest on the levels whose original map has none. */
+  bonusChest?: 'land' | 'sea';
   /** Remake (Pilotwings-style medals): best time in ticks and most damage taken for gold and silver. */
   medals: { gold: MedalTarget; silver: MedalTarget };
   /** Original "Maps" cast text: three comma separated rows of equal length. */
@@ -293,6 +297,7 @@ export const LEVEL5: LevelDef = {
   mapPickups: true,
   testProps: false,
   bonusSurvivors: false,
+  bonusChest: 'sea',
   medals: { gold: { ticks: 375 * 30, damage: 15 }, silver: { ticks: 630 * 30, damage: 40 } },
   map: parseMap(LEVEL5_MAP_TEXT),
   missionText: "You are cleared for take off.\nHurry! They can't survive much longer!",
@@ -389,6 +394,7 @@ export const LEVEL6: LevelDef = {
   mapPickups: true,
   testProps: false,
   bonusSurvivors: false,
+  bonusChest: 'land',
   medals: { gold: { ticks: 315 * 30, damage: 15 }, silver: { ticks: 540 * 30, damage: 40 } },
   map: withBase(parseMap(LEVEL6_MAP_TEXT)),
   missionText: 'Save the workers.\nPULL UP the three fuel rods,\nand SPRAY to cool them down!',
@@ -433,6 +439,7 @@ export const LEVEL7: LevelDef = {
   mapPickups: true,
   testProps: false,
   bonusSurvivors: false,
+  bonusChest: 'land',
   medals: { gold: { ticks: 285 * 30, damage: 10 }, silver: { ticks: 480 * 30, damage: 35 } },
   map: withBase(parseMap(LEVEL7_MAP_TEXT)),
   missionText: 'Save the researchers and\nfind a way to put out the fires!',
@@ -477,6 +484,7 @@ export const LEVEL8: LevelDef = {
   mapPickups: true,
   testProps: false,
   bonusSurvivors: false,
+  bonusChest: 'sea',
   medals: { gold: { ticks: 315 * 30, damage: 20 }, silver: { ticks: 510 * 30, damage: 45 } },
   map: parseMap(LEVEL8_MAP_TEXT),
   missionText: "Save the sailors.\nUnscrew the WarHeads then\ndrop them into the ship's hold!",
@@ -517,6 +525,7 @@ export const LEVEL9: LevelDef = {
   number: 9,
   name: 'The volcano',
   goal: 'volcano',
+  gift: 1,
   startDamage: 0,
   completeText: 'YES! You saved cableGuy!<br>TRULY SUPERB FLYING!',
   briefingHint:

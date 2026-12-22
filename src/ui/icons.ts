@@ -27,6 +27,7 @@ const SHAPES = {
   brake: '<path fill-rule="evenodd" d="M7.600 1.500h8.800l6.100 6.100v8.800l-6.100 6.100H7.600l-6.100-6.100V7.600zM7 7v10h3.700V7zm6.300 0v10H17V7z"/>',
   arrow: '<path d="M12 2l8.500 19L12 16.800 3.500 21z"/>',
   wind: '<path d="M22 12L10 19v-4.500H2v-5h8V5z"/>',
+  chest: '<path fill-rule="evenodd" d="M7 3h10a5 5 0 0 1 5 5v3h-7.5V9.500h-5V11H2V8a5 5 0 0 1 5-5zM2 12.500h7.500v3h5v-3H22V21H2zM11 11h2v3h-2z"/>',
   engine: '<path fill-rule="evenodd" d="M12 2l11 19.500H1zm-1.500 7v6.500h3V9zm0 8v2.500h3V17z"/>',
 } as const;
 

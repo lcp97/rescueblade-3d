@@ -33,6 +33,9 @@ export interface CopterModel {
   damage: { mesh: THREE.Object3D; from: number }[];
   /** Mouths of the exhausts, where smoke and flames come out of a damaged engine. */
   exhausts: THREE.Object3D[];
+  livery: Livery;
+  /** Frees what this copter alone uses: its geometry, its skin and the painted sheet. */
+  dispose(): void;
 }
 
 /** Paint scheme of an aircraft. */
@@ -47,6 +50,9 @@ export interface Livery {
   lettering: number;
   /** Big word on the cabin side, registration on the boom, badge on the cowling. */
   word: string;
+  /** Where the word goes and how high it is (x, y, height), and its colour when not the stripe's. */
+  wordAt?: [number, number, number];
+  wordColor?: number;
   reg: string;
   badge: boolean;
   /** Skids, hub and fittings. */
@@ -56,6 +62,27 @@ export interface Livery {
   glass: number;
   blade: number;
   bladeTip: number;
+  /** Colour of the ring the blade tips draw as they turn (yellow when left out). */
+  ring?: number;
+  /** Gloss and glow of all the paint, 0..1. */
+  gloss?: number;
+  glow?: number;
+  /** false leaves out the two-tone sweep along the side, or the dark cap on the nose. */
+  sweep?: boolean;
+  nose?: boolean;
+  /** Pilots in black, with black helmets. */
+  darkCrew?: boolean;
+  /** Paints more on the hull, over the base colours and under doors, windows and lettering. */
+  paint?: (canvas: HullCanvas) => void;
+}
+
+/** What a livery paints on: the sheet, with the fuselage and the engine cowling and where they lie in it. */
+export interface HullCanvas {
+  sheet: Sheet;
+  hull: Body;
+  hullRect: Rect;
+  cowl: Body;
+  cowlRect: Rect;
 }
 
 export const RESCUE: Livery = {
@@ -108,6 +135,7 @@ export const BLACK: Livery = {
   glass: 0x5b2a2a,
   blade: 0x1b1d24,
   bladeTip: 0x8f1d1d,
+  darkCrew: true,
 };
 
 const FUSELAGE = new Body([
@@ -174,8 +202,11 @@ function paintSheet(L: Livery): Sheet {
   const seamLow = css(mixed(L.belly, 0x20202c, 0.5));
   const rivet = css(mixed(L.body, 0x20141a, 0.3));
   const rubber = '#23252c';
-  S.fill(R, { color: body, gloss: 0.3 });
-  S.fill(COWL_RECT, { color: body, gloss: 0.3 });
+  const gloss = L.gloss ?? 0.3;
+  const C = COWL;
+  const Q = COWL_RECT;
+  S.fill(R, { color: body, gloss, glow: L.glow });
+  S.fill(Q, { color: body, gloss, glow: L.glow });
 
   // The white sweep: under the nose, along the cabin and up into the boom.
   const sweep = (up: number): P2[] => [
@@ -184,14 +215,22 @@ function paintSheet(L: Livery): Sheet {
     [-20, -13],
     [31, -13],
   ];
-  S.side(F, R, sweep(2.3), { color: trim });
-  S.side(F, R, sweep(1.15), { color: stripe });
-  S.side(F, R, sweep(0), { color: belly });
+  const twoTone = L.sweep !== false;
+  if (twoTone) {
+    S.side(F, R, sweep(2.3), { color: trim });
+    S.side(F, R, sweep(1.15), { color: stripe });
+    S.side(F, R, sweep(0), { color: belly });
+    // The cowling's cap stripe.
+    S.side(C, Q, [[16, 12.6], [2, 13], [-12, 13], [-31, 11.6], [-31, 9], [16, 9]], { color: belly });
+    S.side(C, Q, [[16, 13.2], [2, 13.6], [-12, 13.6], [-31, 12.1], [-31, 11.6], [-12, 13], [2, 13], [16, 12.6]], { color: stripe });
+  }
   // Darker nose cap and a coloured band before the tail.
-  S.side(F, R, [[31, 3], [28.4, 3], [28.9, -10], [31, -10]], { color: rubber, gloss: 0.12 });
-  for (const [x, w, c] of [[-45, 1.5, belly], [-47.4, 1.1, stripe]] as [number, number, string][]) {
+  if (L.nose !== false) S.side(F, R, [[31, 3], [28.4, 3], [28.9, -10], [31, -10]], { color: rubber, gloss: 0.12 });
+  if (twoTone) for (const [x, w, c] of [[-45, 1.5, belly], [-47.4, 1.1, stripe]] as [number, number, string][]) {
     S.side(F, R, [[x, 13], [x - 2.5, 5], [x - 2.5 - w, 5], [x - w, 13]], { color: c });
   }
+
+  L.paint?.({ sheet: S, hull: F, hullRect: R, cowl: C, cowlRect: Q });
 
   // Door shapes: seams, a light edge under them, and rivets round the frames.
   const frontDoor: P2[] = rounded([[24.2, 2.2], [15.6, 11.3], [2.4, 11.9], [2.4, -9.8], [15.6, -9.9], [23.4, -4]], 1.8);
@@ -214,7 +253,8 @@ function paintSheet(L: Livery): Sheet {
   S.side(F, R, rounded([[-18.4, 9.9], [-20.8, 9.7], [-20.8, 7.7], [-18.4, 7.7]], 0.9), { color: rubber, sides: [-1] });
 
   // Lettering and markings.
-  if (L.word) S.text(F, R, L.word, -5.4, -7.25, 4, { color: css(L.stripe), gloss: 0.3, stretch: 0.98 });
+  const [wx, wy, wh] = L.wordAt ?? [-5.4, -7.25, 4];
+  if (L.word) S.text(F, R, L.word, wx, wy, wh, { color: css(L.wordColor ?? L.stripe), gloss: 0.3, stretch: 0.98 });
   S.text(F, R, L.reg, -37.5, 9.7, 2.1, { color: css(L.lettering), font: '900' });
   S.text(F, R, 'DANGER ◄', -51.4, 8.4, 0.9, { color: css(L.name === 'black' ? 0x8f1d1d : 0xd8262b), font: '900' });
   S.text(F, R, 'NO STEP', 19.2, -8.6, 0.8, { color: seamLow, font: '700' });
@@ -231,11 +271,7 @@ function paintSheet(L: Livery): Sheet {
   }
   S.round(F, R, [[28.6, 0], [14.4, 0]], { color: rubber, line: 0.7, sides: [1] }, false);
 
-  // Cowling: white cap stripe, panel seams, fasteners, louvres, soot behind the exhausts.
-  const C = COWL;
-  const Q = COWL_RECT;
-  S.side(C, Q, [[16, 12.6], [2, 13], [-12, 13], [-31, 11.6], [-31, 9], [16, 9]], { color: belly });
-  S.side(C, Q, [[16, 13.2], [2, 13.6], [-12, 13.6], [-31, 12.1], [-31, 11.6], [-12, 13], [2, 13], [16, 12.6]], { color: stripe });
+  // Cowling: panel seams, fasteners, louvres.
   const seam2 = seam;
   for (const x of [8.6, -1, -12.6, -20]) {
     S.side(C, Q, [[x, 21], [x, 9.8]], { color: seam2, line: 0.24 }, false);
@@ -320,6 +356,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   const body = new THREE.Group();
   root.add(body);
   const sheet = paintSheet(L);
+  const paint: Look = { gloss: L.gloss ?? PAINT.gloss, glow: L.glow };
   const add = (geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, look: Look = {}, x = 0, y = 0, z = 0, to: THREE.Object3D = body): THREE.Mesh => {
     const m = part(geo, color, look, x, y, z);
     to.add(m);
@@ -374,7 +411,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   for (const z of [-5, 5]) cabin.push(T(rodGeo([14, -8, z], [13.2, -2.6, z], 0.25, 6), 0x23252c), T(ball(0.6, 8, 6).translate(13.2, -2.3, z), 0x23252c));
   add(join(cabin), 0xffffff);
   const crew = new THREE.Group();
-  const evil = L.name === 'black';
+  const evil = !!L.darkCrew;
   for (const [z, st] of [[5, L.accent], [-5, L.stripe]] as const) {
     add(pilot(evil ? 0x23262f : 0x2f4fa0, evil ? 0x2f333f : 0xf7f3ea, st), 0xffffff, {}, 8, -3.5, z, crew);
   }
@@ -385,7 +422,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   for (const side of [-1, 1]) {
     // Intake scoop: a rounded lip round a dark mouth with a mesh of bars.
     const lip = tube([[8.4, 14.6, side * 7], [8.4, 17.6, side * 5.6], [7.4, 18.6, side * 4], [6.6, 17.2, side * 6.9], [6.6, 14.2, side * 8]].map((p) => v3(...(p as V3))), 0.55, 24, 6, { closed: true });
-    add(lip, L.body, PAINT);
+    add(lip, L.body, paint);
     const mouth = [v3(8.3, 14.7, side * 6.9), v3(8.3, 17.5, side * 5.6), v3(7.4, 18.4, side * 4.1), v3(6.6, 17.2, side * 6.8), v3(6.6, 14.4, side * 7.9)];
     const pos = mouth.flatMap((p) => [p.x + 0.1, p.y, p.z + side * 0.15]);
     const fan = [0, 1, 2, 0, 2, 3, 0, 3, 4];
@@ -407,7 +444,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
     exhausts.push(outlet);
   }
   // Mast fairing and swashplate.
-  add(lathe(smooth([[4.6, 19], [3.6, 20.2], [2.4, 21], [1.7, 22.6]], 10), 20), L.trim, PAINT);
+  add(lathe(smooth([[4.6, 19], [3.6, 20.2], [2.4, 21], [1.7, 22.6]], 10), 20), L.trim, paint);
   add(lathe([[1.3, 20], [1.3, 23]], 12), L.metal, METAL);
   add(lathe([[0, 21.3], [2.7, 21.3], [2.9, 21.6], [2.7, 22], [0, 22]], 18), L.dark, METAL);
 
@@ -415,8 +452,8 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   const rotor = new THREE.Group();
   rotor.position.set(0, 23.5, 0);
   add(lathe([[0, -1.3], [2.6, -1.3], [2.9, -0.9], [2.9, 0.5], [2.2, 1], [0, 1]], 20), L.metal, METAL, 0, 0, 0, rotor);
-  add(lathe(smooth([[2.5, 0.9], [2.4, 1.7], [1.5, 2.5], [0, 2.7]], 10), 18), L.body, PAINT, 0, 0, 0, rotor);
-  add(hoop(2.52, 0.18, 20, 5), L.belly, PAINT, 0, 1.05, 0, rotor);
+  add(lathe(smooth([[2.5, 0.9], [2.4, 1.7], [1.5, 2.5], [0, 2.7]], 10), 18), L.body, paint, 0, 0, 0, rotor);
+  add(hoop(2.52, 0.18, 20, 5), L.belly, paint, 0, 1.05, 0, rotor);
   // Yellow tips, a white ring before them, and a steel strip along the leading edge.
   const bladePainted = banded(bladeGeo(40, 3.5, 2.9, 0.62, 0.14, 1.1), (p) => p.x, [34.9, 36.2, 37.4], (p, x, out) => {
     out.set(x > 37.4 ? L.bladeTip : x > 34.9 && x < 36.2 ? L.belly : L.blade);
@@ -436,7 +473,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
     rotor.add(arm);
   }
   body.add(rotor);
-  const rotorDisc = new THREE.Mesh(new THREE.CircleGeometry(46, 56), new THREE.MeshBasicMaterial({ map: discTexture(), color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }));
+  const rotorDisc = new THREE.Mesh(new THREE.CircleGeometry(46, 56), new THREE.MeshBasicMaterial({ map: discTexture(L.ring ?? 0xffd65a), color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }));
   rotorDisc.rotation.x = -Math.PI / 2;
   rotorDisc.position.y = 23.6;
   rotorDisc.userData.noOutline = true;
@@ -464,10 +501,10 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   const finGeo = banded(plate(finShape, 3.4, 0.9, 20), (p) => p.y - 0.25 * p.x, [11.6, 12.5, 16.2], (_p, y, out) => {
     out.set(y > 16.2 ? L.body : y > 12.5 ? L.belly : y > 11.6 ? L.stripe : L.body);
   });
-  fin.add(ink(part(finGeo, 0xffffff, PAINT), 0.6));
+  fin.add(ink(part(finGeo, 0xffffff, paint), 0.6));
   // Duct lip, stator vanes, the gearbox in the middle on three struts.
-  add(torus(7.55, 0.55, 36, 6), L.belly, PAINT, 0, 0, 1.75, fin);
-  add(torus(7.55, 0.55, 36, 6), L.belly, PAINT, 0, 0, -1.75, fin);
+  add(torus(7.55, 0.55, 36, 6), L.belly, paint, 0, 0, 1.75, fin);
+  add(torus(7.55, 0.55, 36, 6), L.belly, paint, 0, 0, -1.75, fin);
   add(latheX(smooth([[0, -2], [1.7, -1.6], [1.9, 0], [1.7, 1], [0, 1.4]], 12), 14).rotateY(Math.PI / 2), L.dark, METAL, 0, 0, 0.6, fin);
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2 + 0.3;
@@ -501,10 +538,10 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
     });
     return loft(rings, { caps: true, flip: side < 0 });
   };
-  body.add(ink(part(join([stabHalf(1), stabHalf(-1)]), L.belly, PAINT), 0.4));
+  body.add(ink(part(join([stabHalf(1), stabHalf(-1)]), L.belly, paint), 0.4));
   for (const side of [-1, 1]) {
     const end = banded(plate([[3.4, -2.6], [-1, -3.6], [-3.6, -2.4], [-5.6, 5], [-3, 5.4], [0.8, 3]], 0.8, 0.3), (p) => p.y, [2, 3], (_p, y, out) => out.set(y > 3 ? L.stripe : y > 2 ? L.belly : L.body));
-    const m = ink(part(end, 0xffffff, PAINT, -43.6, 9.4, side * 12.6), 0.4);
+    const m = ink(part(end, 0xffffff, paint, -43.6, 9.4, side * 12.6), 0.4);
     m.rotation.x = side * 0.1;
     body.add(m);
   }
@@ -518,7 +555,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
     add(tube([[-18, -16, z], [0, -16.05, z], [13, -16, z]], 0.5, 12, 6, { squash: 1.6 }), 0x8a8f99, METAL, 0, 0, 0, skids);
     // Emergency floats, packed along the skids.
     for (const [x, l] of [[11, 8.4], [-15.4, 8.4]]) {
-      add(new THREE.CapsuleGeometry(1.55, l - 3, 6, 12).rotateZ(Math.PI / 2), L.accent, PAINT, x, -12.9, z + side * 0.2, skids);
+      add(new THREE.CapsuleGeometry(1.55, l - 3, 6, 12).rotateZ(Math.PI / 2), L.accent, paint, x, -12.9, z + side * 0.2, skids);
       for (const dx of [-2.4, 0, 2.4]) add(new THREE.TorusGeometry(1.6, 0.18, 5, 14).rotateY(Math.PI / 2), L.dark, {}, x + dx, -12.9, z + side * 0.2, skids);
     }
     // Step along the cabin door.
@@ -547,14 +584,14 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   }
   // Hoist over the starboard door: arm, drum housing, motor, pulley.
   const hoistTip = new THREE.Vector3(-8.5, 11.5, 19.5);
-  add(tube([[-8.5, 14.6, 8.4], [-8.5, 17, 11], [-8.5, 17.2, 15], [-8.5, 16, 19.4]], (t) => 1.15 - 0.35 * t, 14, 8), L.belly, PAINT);
+  add(tube([[-8.5, 14.6, 8.4], [-8.5, 17, 11], [-8.5, 17.2, 15], [-8.5, 16, 19.4]], (t) => 1.15 - 0.35 * t, 14, 8), L.belly, paint);
   add(rodGeo([-8.5, 11.6, 12.4], [-8.5, 16.2, 16], 0.5, 7), L.metal, CHROME);
-  body.add(ink(part(new THREE.CapsuleGeometry(2.3, 3.4, 6, 14).rotateX(Math.PI / 2), L.accent, PAINT, -8.5, 15.4, 13.2), 0.35));
+  body.add(ink(part(new THREE.CapsuleGeometry(2.3, 3.4, 6, 14).rotateX(Math.PI / 2), L.accent, paint, -8.5, 15.4, 13.2), 0.35));
   for (const z of [11.6, 14.8]) add(new THREE.TorusGeometry(2.34, 0.22, 5, 18), L.dark, METAL, -8.5, 15.4, z);
   add(new THREE.CylinderGeometry(1.1, 1.1, 2.6, 10).rotateZ(Math.PI / 2), L.dark, METAL, -6, 15.6, 13);
   add(torus(1.5, 0.42, 18, 7).rotateY(0), L.dark, METAL, -8.5, 14.2, 19.5);
   add(new THREE.CylinderGeometry(1.2, 1.2, 0.5, 14).rotateX(Math.PI / 2), L.metal, CHROME, -8.5, 14.2, 19.5);
-  add(boxes([[-8.5, 14.8, 18.9, 0.7, 3, 0.3], [-8.5, 14.8, 20.1, 0.7, 3, 0.3]], L.accent, PAINT).geometry, L.accent, PAINT);
+  add(boxes([[-8.5, 14.8, 18.9, 0.7, 3, 0.3], [-8.5, 14.8, 20.1, 0.7, 3, 0.3]], L.accent, paint).geometry, L.accent, paint);
 
   // Searchlight, camera ball, wire cutters, aerials.
   add(lathe(smooth([[2.3, 0], [2.4, 1.2], [1.6, 2.6], [0, 3]], 8), 16), L.dark, METAL, 13, -13.8, 4.6);
@@ -566,8 +603,8 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   add(new THREE.CylinderGeometry(0.4, 0.4, 0.5, 10).rotateZ(Math.PI / 2), 0xc4261d, { gloss: 0.9 }, 25.2, -10.6, -1.6);
   add(plate([[0, 0], [3.6, 0], [4.8, 4.4], [4.2, 4.6]], 0.4, 0.1), L.dark, METAL, 12.6, 12.7, 0);
   add(plate([[0, 0], [2.6, 0], [4.8, -3.6], [4.2, -3.8]], 0.4, 0.1), L.dark, METAL, 24.6, -10.2, 0);
-  add(plate([[0, 0], [2.8, 0], [1, 4], [0, 4]], 0.4, 0.12), L.belly, PAINT, -32, 11.2, 0);
-  add(plate([[0, 0], [2.4, 0], [0.6, -3], [-0.2, -3]], 0.4, 0.12), L.belly, PAINT, -2, -11.8, 0);
+  add(plate([[0, 0], [2.8, 0], [1, 4], [0, 4]], 0.4, 0.12), L.belly, paint, -32, 11.2, 0);
+  add(plate([[0, 0], [2.4, 0], [0.6, -3], [-0.2, -3]], 0.4, 0.12), L.belly, paint, -2, -11.8, 0);
   add(tube([[-34, 11, 1.4], [-34, 13.4, 1.6], [-50, 13.6, 1.4], [-50, 11.4, 1]], 0.14, 20, 5, { tension: 0.1 }), L.metal, CHROME);
 
   // -- Lights ----------------------------------------------------------------
@@ -590,13 +627,22 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   finish(root, { joints: [body, rotor, ...arms, tailRotor, skids, fin, crew], skip: [...strobe, beacon], cell: 1.35, shade: 0.55 });
   rotorDisc.castShadow = false;
   glass.castShadow = false;
-  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, damage, exhausts };
+  const dispose = () => {
+    root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    for (const m of [skin, inkMat, glassMat, rotorDisc.material]) (m as THREE.Material).dispose();
+    // Painted afresh if this livery is worn again.
+    if (sheets.get(L.name) === sheet) sheets.delete(L.name);
+    sheet.dispose();
+  };
+  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, damage, exhausts, livery: L, dispose };
 }
 
-let disc: THREE.CanvasTexture | null = null;
-/** Blurred blades: faint streaks, denser at the root, with the yellow tips as a thin ring. */
-function discTexture(): THREE.CanvasTexture {
-  if (disc) return disc;
+const discs = new Map<number, THREE.CanvasTexture>();
+/** Blurred blades: faint streaks, denser at the root, with the painted tips as a thin ring. */
+function discTexture(ring: number): THREE.CanvasTexture {
+  const known = discs.get(ring);
+  if (known) return known;
+  const tip = `rgba(${(ring >> 16) & 255},${(ring >> 8) & 255},${ring & 255},`;
   const c = document.createElement('canvas');
   c.width = c.height = 512;
   const g = c.getContext('2d')!;
@@ -604,12 +650,13 @@ function discTexture(): THREE.CanvasTexture {
   grad.addColorStop(0, 'rgba(40,43,54,0.9)');
   grad.addColorStop(0.25, 'rgba(40,43,54,0.55)');
   grad.addColorStop(0.86, 'rgba(40,43,54,0.8)');
-  grad.addColorStop(0.93, 'rgba(255,214,90,1)');
-  grad.addColorStop(0.985, 'rgba(255,214,90,0.9)');
-  grad.addColorStop(1, 'rgba(255,214,90,0)');
+  grad.addColorStop(0.93, `${tip}1)`);
+  grad.addColorStop(0.985, `${tip}0.9)`);
+  grad.addColorStop(1, `${tip}0)`);
   g.fillStyle = grad;
   g.fillRect(0, 0, 512, 512);
-  disc = new THREE.CanvasTexture(c);
+  const disc = new THREE.CanvasTexture(c);
+  discs.set(ring, disc);
   disc.colorSpace = THREE.SRGBColorSpace;
   return disc;
 }

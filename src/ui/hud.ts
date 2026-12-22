@@ -1,9 +1,11 @@
 import { CABIN, MISSION, VOLCANO_COPTER } from '../sim/constants';
 import { Game, MissionStats } from '../sim/game';
+import { buttons, escapeHtml, sheet } from './html';
 import { icon, installIcons, medalIcon } from './icons';
 import { NewsEntry, newsDate } from './changelog';
-import { formatTicks, LevelRecord, loadRecords, NewRecords } from './save';
+import { formatTicks, LevelRecord, loadRecords, NewRecords, SkinSave } from './save';
 import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
+import { lootButton, lootHtml, markSkin, Prize, workshopHtml } from './workshop';
 
 installIcons();
 
@@ -168,8 +170,35 @@ export class Hud {
     focusFirst(panel);
   }
 
-  showMenu(records: Record<string, LevelRecord>): void {
-    this.panel('menu', menuHtml(records));
+  /** `freshSkins`: skins won and not looked at in the workshop yet. */
+  showMenu(records: Record<string, LevelRecord>, freshSkins: number): void {
+    this.panel('menu', menuHtml(records, freshSkins));
+  }
+
+  /** Where skins are chosen; `shown` is the one on the copter. */
+  showWorkshop(save: SkinSave, shown: string): void {
+    this.panel('workshop', workshopHtml(save, shown));
+    document.querySelector('#panel .skin.shown')?.scrollIntoView({ block: 'center' });
+  }
+
+  markSkin(save: SkinSave, shown: string): void {
+    markSkin($('panel'), save, shown);
+  }
+
+  /** One prize of the mission: closed at first, then with the skin that was in it. */
+  showLoot(prize: Prize, index: number, count: number, open: boolean): void {
+    this.panel('loot', lootHtml(prize, index, count, open));
+  }
+
+  /** The part of the screen the open page leaves free, as shares of its width and height. */
+  freeArea(): { x: number; y: number; w: number; h: number } {
+    const r = document.querySelector('#panel .sheet')?.getBoundingClientRect();
+    if (!r) return { x: 0, y: 0, w: 1, h: 1 };
+    const { innerWidth: w, innerHeight: h } = window;
+    // Held upright, the page rises from the bottom; else it stands on the left.
+    if (r.width > w * 0.9) return { x: 0, y: 0, w: 1, h: Math.max(0.2, r.top / h) };
+    const x = Math.min(0.7, Math.max(0, r.right) / w);
+    return { x, y: 0, w: 1 - x, h: 1 };
   }
 
   /** The changelog: at the start only what is `fresh` to the player, from the menu all of it. */
@@ -299,7 +328,7 @@ export class Hud {
   }
 
   /** Mission debrief: what was done, against the level's records. */
-  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords, medal: Medal): void {
+  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords, medal: Medal, chests: number, prizes: Prize[], opened: boolean): void {
     const g = this.game;
     const m = g.level.medals;
     const target = (t: { ticks: number; damage: number }) => `${formatTicks(t.ticks)} and ${t.damage}% damage or less`;
@@ -341,7 +370,7 @@ export class Hud {
       ...((g.survivors.length
         ? [[`${g.level.peopleName ?? 'Survivors'} saved`, `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
         : []) as [string, string, string][]),
-      ['Treasure chests', String(stats.treasures), ''],
+      ['Treasure chests', `${chests}/${Math.max(chests, g.pickups.filter((p) => p.kind === 'treasure').length)}`, ''],
       ['Seagulls caught / hit', `${stats.gullsCaught} / ${stats.gullsHit}`, ''],
     ];
     const up = nextLevel(g.level.number);
@@ -355,6 +384,7 @@ export class Hud {
         ${rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).join('')}</tbody></table>
         ${up.open ? '' : `<p class="note">${up.text}</p>`}`,
         buttons([
+          ...((prizes.length && !opened ? [['loot', lootButton(prizes)]] : []) as [string, string][]),
           ...((up.open ? [[`level:${up.open.id}`, `Fly level ${up.open.number}`]] : []) as [string, string][]),
           ['again', 'Fly again'],
           ['menu', 'Menu'],
@@ -592,6 +622,17 @@ export class Hud {
         ctx.stroke();
       }
     }
+    // Treasure chests, wherever they are not the mission itself.
+    if (g.level.goal !== 'pickups') {
+      for (const p of g.pickups) {
+        if (p.kind !== 'treasure' || p.state !== 'waiting') continue;
+        const [x, y] = toMap(p.x, p.z);
+        ctx.fillStyle = '#ffc83d';
+        ctx.fillRect(x - 4, y - 3, 8, 6);
+        ctx.strokeStyle = '#0a1a36';
+        ctx.strokeRect(x - 4, y - 3, 8, 6);
+      }
+    }
     g.towers.forEach((t, i) => {
       if (t.state === 'up') return;
       const tip = g.towerTip(i);
@@ -782,20 +823,6 @@ export class Hud {
   }
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-}
-
-/** A row of buttons; the first is the main one. */
-function buttons(list: [string, string][]): string {
-  return `<div class="buttons">${list.map(([a, t], i) => `<button class="btn${i === 0 ? ' main' : ''}" data-action="${a}">${t}</button>`).join('')}</div>`;
-}
-
-/** The navy sheet with the livery stripe that every menu page is written on. */
-function sheet(head: string, body: string, foot: string): string {
-  return `<div class="sheet"><header>${head}</header><div class="body">${body}</div><footer>${foot}</footer></div>`;
-}
-
 /** How much of a slider is filled, for its painted track. */
 export function rangeFill(value: number, min: number, max: number): string {
   return `${Math.round(((value - min) / (max - min)) * 100)}%`;
@@ -833,7 +860,7 @@ function nextLevel(number: number): { open: LevelDef | null; text: string } {
   return { open: null, text: `Complete levels 1 to ${Math.floor((next.number - 1) / 3) * 3} to open level ${next.number}.` };
 }
 
-function menuHtml(records: Record<string, LevelRecord>): string {
+function menuHtml(records: Record<string, LevelRecord>, freshSkins: number): string {
   const total = Object.values(records).reduce((sum, r) => sum + r.score, 0);
   const scored = (id: string) => (records[id]?.score ?? 0) > 0;
   const levels = LEVEL_NAMES.map((name, i) => {
@@ -859,7 +886,7 @@ function menuHtml(records: Record<string, LevelRecord>): string {
     .join('');
   return `<div class="sheet">
       <header><h1 class="logo"><img src="${import.meta.env.BASE_URL}logo.webp" alt="RescueBlade 3D" width="480" height="480"></h1></header>
-      <nav><button class="btn" data-action="free">Free flight</button><button class="btn" data-action="options">Options</button><button
+      <nav><button class="btn" data-action="free">Free flight</button><button class="btn" data-action="workshop">Workshop${freshSkins ? `<b class="new" aria-label="${freshSkins} new">${freshSkins}</b>` : ''}</button><button class="btn" data-action="options">Options</button><button
         class="btn" data-action="controls">Controls</button><button class="btn" data-action="news">What's new</button></nav>
       <p class="total">Total score <b>${total}</b>${unlockAll ? '<small>All levels are unlocked in Options</small>' : ''}</p>
     </div>

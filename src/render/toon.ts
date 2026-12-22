@@ -55,7 +55,7 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
   readonly surf = new THREE.Vector3();
   /** Thin leaves: both faces are lit by the painted normals, and the sun shines through. */
   leafy = false;
-  /** Gloss painted next to a colour map (red channel). */
+  /** Gloss (red channel) and glow (green) painted next to a colour map. */
   glossMap: THREE.Texture | null = null;
   /** Colour of the back faces of a hollow shell (the copter's cabin). */
   inside: THREE.Color | null = null;
@@ -115,6 +115,8 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
         ${this.inside ? 'if (!gl_FrontFacing) gloss = 0.0;' : ''}
         gloss *= 1.0 - texDull;
         float glow = vSurf.y + uSurf.y;
+        ${this.glossMap ? 'glow += texture2D(uGlossMap, vMapUv).g;' : ''}
+        ${this.inside ? 'if (!gl_FrontFacing) glow = 0.0;' : ''}
         float fres = pow(1.0 - clamp(dot(wn, wv), 0.0, 1.0), 3.0);
         // Sky light on the edges, stronger where the surface looks up.
         outgoingLight += uEnvTop * fres * 0.13 * (0.55 + 0.45 * wn.y);

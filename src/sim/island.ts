@@ -437,6 +437,7 @@ export class Island {
     this.placeScenery();
     this.placeRafts();
     this.placeTraffic();
+    this.placeBonusChest();
 
     const grand = rng(99);
     for (let i = 0; i < 9; i++) {
@@ -1120,6 +1121,40 @@ export class Island {
         put({ kind: 'treasure', x, z, y: 0, floating: true });
         break;
       }
+    }
+  }
+
+  /**
+   * Remake: a treasure chest on the far side from the base, for the levels
+   * whose original map has none. Placed last, so nothing else moves for it.
+   */
+  private placeBonusChest(): void {
+    const where = this.level.bonusChest;
+    if (!where) return;
+    const base = this.helipads.find((p) => p.isBase) ?? this.helipads[0];
+    const from = base ? (Math.atan2(base.z, base.x) / (Math.PI * 2)) * this.count : 0;
+    const rand = rng(505);
+    const clear = (x: number, z: number, m: number): boolean =>
+      [...this.helipads, ...this.rafts, ...this.bergs].every((p) => Math.hypot(p.x - x, p.z - z) > p.radius + m) &&
+      this.obstacles.every((o) => Math.hypot(o.x - x, o.z - z) > Math.max(o.halfWidth, o.halfDepth) + m) &&
+      this.scenery.every((s) => Math.hypot(s.x - x, s.z - z) > SCENERY_FOOTPRINT[s.kind] * s.scale + PICKUP_FOOTPRINT) &&
+      [...this.pickups, ...this.survivors, ...this.buoys].every((p) => Math.hypot(p.x - x, p.z - z) > 60) &&
+      [...this.fires, ...this.valves, ...this.transformers, ...this.towers, ...(this.snowball ? [this.snowball] : []), ...(this.whale ? [this.whale] : [])].every((p) => Math.hypot(p.x - x, p.z - z) > 110);
+    for (let k = 0; k < 2000; k++) {
+      // First straight across the island from the base, then ever wider.
+      const t = from + this.count * (0.5 + (rand() - 0.5) * Math.min(0.7, 0.1 + k / 1000));
+      if (where === 'sea') {
+        const [x, z] = this.outAtSea(t, 30, 60 + rand() * 80);
+        if (this.terrainHeight(x, z) > -25 || !clear(x, z, 50)) continue;
+        this.pickups.push({ kind: 'treasure', x, z, y: 0, floating: true });
+        return;
+      }
+      const [x, z] = this.polar(t, this.coastRadius(t) * (0.45 + rand() * 0.45));
+      const y = this.terrainHeight(x, z);
+      const steep = Math.hypot(this.terrainHeight(x + 6, z) - this.terrainHeight(x - 6, z), this.terrainHeight(x, z + 6) - this.terrainHeight(x, z - 6)) / 12;
+      if (y < 3 || steep > 0.45 || !clear(x, z, 30)) continue;
+      this.pickups.push({ kind: 'treasure', x, z, y, floating: false });
+      return;
     }
   }
 

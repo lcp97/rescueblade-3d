@@ -1,5 +1,6 @@
 import { MissionStats } from '../sim/game';
 import { Medal } from '../sim/level';
+import { DEFAULT_SKIN, skinById, SKINS } from '../sim/skins';
 
 const MEDAL_RANK: Record<Medal, number> = { bronze: 1, silver: 2, gold: 3 };
 
@@ -19,6 +20,7 @@ const RECORDS_KEY = 'rb3d_records';
 const OLD_BEST_KEY = 'rb3d_best_rb1';
 const FLAGS_KEY = 'rb3d_flags';
 const NEWS_KEY = 'rb3d_news';
+const SKINS_KEY = 'rb3d_skins';
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -142,6 +144,50 @@ export function playedBefore(): boolean {
   } catch {
     return false;
   }
+}
+
+/** The player's skins, kept in localStorage. */
+export interface SkinSave {
+  /** Won so far, the standard one aside. */
+  owned: string[];
+  equipped: string;
+  /** Won but not looked at in the workshop yet. */
+  fresh: string[];
+  /** Temporary, while the game is being made: every skin can be worn. */
+  all: boolean;
+}
+
+export function sanitizeSkins(raw: unknown): SkinSave {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const ids = (v: unknown) => (Array.isArray(v) ? SKINS.map((s) => s.id).filter((id) => id !== DEFAULT_SKIN && v.includes(id)) : []);
+  const save: SkinSave = { owned: ids(r.owned), equipped: DEFAULT_SKIN, fresh: [], all: r.all === true };
+  save.fresh = ids(r.fresh).filter((id) => save.owned.includes(id));
+  if (typeof r.equipped === 'string' && skinById(r.equipped) && canWear(save, r.equipped)) save.equipped = r.equipped;
+  return save;
+}
+
+export function ownsSkin(save: SkinSave, id: string): boolean {
+  return id === DEFAULT_SKIN || save.owned.includes(id);
+}
+
+export function canWear(save: SkinSave, id: string): boolean {
+  return save.all || ownsSkin(save, id);
+}
+
+/** Adds a skin just won; false when the player already had it. */
+export function winSkin(save: SkinSave, id: string): boolean {
+  if (ownsSkin(save, id)) return false;
+  save.owned.push(id);
+  save.fresh.push(id);
+  return true;
+}
+
+export function loadSkins(): SkinSave {
+  return sanitizeSkins(read<Record<string, unknown>>(SKINS_KEY, {}));
+}
+
+export function saveSkins(save: SkinSave): void {
+  write(SKINS_KEY, save);
 }
 
 export function formatTicks(ticks: number): string {

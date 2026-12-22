@@ -3,15 +3,20 @@ import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { Governor } from './render/governor';
 import { SceneView, snapshot, Snapshot } from './render/scene';
+import { FeatTracker } from './sim/feats';
 import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
 import { LEVEL1, LEVELS, LevelDef, Medal, medalFor } from './sim/level';
+import { openChest, skinById } from './sim/skins';
 import { CHANGELOG, unseenNews } from './ui/changelog';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
-import { LevelRecord, levelRecord, loadRecords, loadSeenNews, NewRecords, playedBefore, saveCompleted, saveSeenNews } from './ui/save';
+import {
+  canWear, LevelRecord, levelRecord, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, sanitizeSkins, saveCompleted, saveSeenNews, saveSkins, winSkin,
+} from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
 import { rangeFill, setHelpBindings, setUnlockAll } from './ui/hud';
+import { Prize } from './ui/workshop';
 import { registerServiceWorker } from './pwa';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -21,13 +26,16 @@ const sound = new Sound(import.meta.env.BASE_URL);
 registerServiceWorker(import.meta.env.BASE_URL);
 
 /** What is on screen besides the flight: the main menu, one of its pages, or a level. */
-type Screen = 'menu' | 'controls' | 'options' | 'news' | 'level';
+type Screen = 'menu' | 'controls' | 'options' | 'news' | 'workshop' | 'level';
 let screen: Screen = 'menu';
 let mode: GameMode = 'mission';
 let level: LevelDef = LEVEL1;
 let game = new Game(level, levelRecord(level.id).score, mode);
 const hints = new Hints();
 const settings = loadSettings();
+let skins = loadSkins();
+/** Watches the mission for the deeds that earn a secret skin. */
+let feats = new FeatTracker();
 /** Where Back goes from the controls page: the menu, the options or the pause panel. */
 let controlsFrom: Screen | 'pause' = 'menu';
 
@@ -104,7 +112,7 @@ function changed(): void {
   if (quality() !== shown) getReady(applySettings);
   else applySettings();
 }
-const view = new SceneView(canvas, game);
+const view = new SceneView(canvas, game, skins.equipped);
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
 let cur: Snapshot = snapshot(game);
@@ -116,7 +124,12 @@ let restartArmedAt = -Infinity;
 const RESTART_WINDOW = 1500;
 let completeShownNext = false;
 /** Result of the mission just completed, saved at once and shown a little later. */
-let debrief: { score: number; stats: MissionStats; old: LevelRecord; nr: NewRecords; medal: Medal } | null = null;
+let debrief: { score: number; stats: MissionStats; old: LevelRecord; nr: NewRecords; medal: Medal; chests: number } | null = null;
+/** What the completed mission brought home, already saved, and the one on show (-1: none yet, count: all seen). */
+let prizes: Prize[] = [];
+let prizeAt = -1;
+/** Counts the prizes shown, so that a late reveal of one already left behind does nothing. */
+let reveals = 0;
 /** The failure panel waits a moment, so the explosion can be seen. */
 let failShown = false;
 /** Tick (endTicks) of the next crackle of flames on the burning wreck. */
@@ -149,7 +162,7 @@ const DELIVER_SOUND = {
 function showMenu(): void {
   screen = 'menu';
   if (game.mission !== 'briefing' || game.mode !== 'mission') newGame('mission', level);
-  hud.showMenu(loadRecords());
+  hud.showMenu(loadRecords(), skins.fresh.length);
 }
 
 /** At the start: what was published since this player's last visit, if anything, before the menu. */
@@ -235,6 +248,13 @@ function onAction(action: string): void {
   } else if (action === 'news') {
     screen = 'news';
     hud.showNews(CHANGELOG, false);
+  } else if (action === 'workshop') openWorkshop();
+  else if (action.startsWith('skin:')) pickSkin(action.slice(5));
+  else if (action === 'loot') showPrize(0);
+  else if (action === 'nextloot') showPrize(prizeAt + 1);
+  else if (action === 'wear') {
+    wearSkin(prizes[prizeAt].skin.id);
+    showPrize(prizeAt + 1);
   } else if (action === 'back') back();
   else if (action.startsWith('bind:')) {
     const [a, i] = action.slice(5).split(':') as [BindAction, string];
@@ -275,7 +295,65 @@ function onAction(action: string): void {
   else if (action === 'again') restart();
 }
 
+function openWorkshop(): void {
+  screen = 'workshop';
+  hud.showWorkshop(skins, skins.equipped);
+}
+
+/** A skin picked in the workshop: worn at once when it may be, else only looked at. */
+function pickSkin(id: string): void {
+  if (canWear(skins, id)) wearSkin(id);
+  view.setSkin(id);
+  hud.markSkin(skins, id);
+}
+
+function wearSkin(id: string): void {
+  skins.equipped = id;
+  skins.fresh = skins.fresh.filter((f) => f !== id);
+  saveSkins(skins);
+  view.setSkin(id);
+}
+
+/** Opens the mission's chests and what its deeds earned. Saved at once, shown later. */
+function collectPrizes(chests: number): void {
+  const golds = Object.values(loadRecords()).filter((r) => r.medal === 'gold').length;
+  const found = [
+    ...Array.from({ length: chests }, () => ({ skin: openChest(level.number, Math.random), from: 'chest' as const })),
+    // A deed is news only the first time.
+    ...feats.earned(game, golds).map((id) => ({ skin: skinById(id)!, from: 'secret' as const })).filter((p) => !skins.owned.includes(p.skin.id)),
+  ];
+  prizes = found.map((p) => ({ ...p, isNew: winSkin(skins, p.skin.id) }));
+  if (prizes.length) saveSkins(skins);
+}
+
+/** Shows a prize: the closed chest for a moment, then the copter in the skin it held. After the last, the debrief again. */
+function showPrize(i: number): void {
+  prizeAt = i;
+  const turn = ++reveals;
+  const prize = prizes[i];
+  if (!prize) {
+    view.setSkin(skins.equipped);
+    showDebrief();
+    return;
+  }
+  hud.showLoot(prize, i, prizes.length, false);
+  sound.play('grab-treasure', 4);
+  setTimeout(() => {
+    if (turn !== reveals) return;
+    view.setSkin(prize.skin.id);
+    hud.showLoot(prize, i, prizes.length, true);
+    sound.play(prize.isNew ? 'get-treasure' : 'points', 3);
+  }, 1100);
+}
+
+function showDebrief(): void {
+  if (!debrief) return;
+  hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal, debrief.chests, prizes, prizeAt >= 0);
+}
+
 function back(): void {
+  // A skin that was only looked at comes off again.
+  if (screen === 'workshop') view.setSkin(skins.equipped);
   // Noted when the page is closed, so news cut short by a reload shows again.
   if (screen === 'news') markNewsSeen();
   if (screen === 'controls' && controlsFrom === 'options') {
@@ -290,6 +368,15 @@ function back(): void {
 // Options: sliders, check boxes and the quality list apply at once.
 document.getElementById('panel')!.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement | HTMLSelectElement;
+  if ('unlockSkins' in el.dataset) {
+    // Off again: back to a skin that was really won.
+    skins = sanitizeSkins({ ...skins, all: (el as HTMLInputElement).checked });
+    saveSkins(skins);
+    view.setSkin(skins.equipped);
+    hud.showWorkshop(skins, skins.equipped);
+    document.querySelector<HTMLElement>('#panel [data-unlock-skins]')?.focus({ preventScroll: true });
+    return;
+  }
   const key = el.dataset.setting as keyof Settings | undefined;
   if (!key) return;
   const rec = settings as unknown as Record<string, unknown>;
@@ -412,6 +499,11 @@ function newGame(m: GameMode, def: LevelDef = level): void {
   paused = false;
   completeShownNext = false;
   debrief = null;
+  feats = new FeatTracker();
+  prizes = [];
+  prizeAt = -1;
+  reveals++;
+  view.setSkin(skins.equipped);
   failShown = false;
   nextFlames = Infinity;
   if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
@@ -610,7 +702,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'deliver':
         sound.play(DELIVER_SOUND[e.kind], 3);
-        hud.toast(DELIVER_TEXT[e.kind]);
+        hud.toast(e.kind === 'treasure' && mode === 'mission' ? 'Treasure on board! Open it after the mission' : DELIVER_TEXT[e.kind]);
         break;
       case 'gullHit':
         sound.play('hit-gull', 3, { pan: { x: e.x, y: e.y, z: e.z } });
@@ -643,7 +735,9 @@ function handle(events: GameEvent[]): void {
         const old = levelRecord(level.id);
         const medal = medalFor(level, game.stats.ticks, game.stats.damageTaken);
         const nr = saveCompleted(level.id, game.score, game.stats, medal);
-        debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal };
+        const chests = game.stats.treasures + (level.gift ?? 0);
+        debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal, chests };
+        collectPrizes(chests);
         break;
       }
       case 'failed':
@@ -711,7 +805,7 @@ function frame(now: number): void {
 
   if (screen === 'menu') {
     // Main menu over the idle copter.
-  } else if (screen === 'controls' || screen === 'options' || screen === 'news') {
+  } else if (screen === 'controls' || screen === 'options' || screen === 'news' || screen === 'workshop') {
     if (a.back && !input.capture) back();
   } else if (game.mission === 'briefing') {
     if (a.start && !a.confirm) handle(game.start());
@@ -728,7 +822,7 @@ function frame(now: number): void {
   } else if (game.mission === 'complete') {
     if (!completeShownNext && game.endTicks >= MISSION.completeHoldTicks && debrief) {
       completeShownNext = true;
-      hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal);
+      showDebrief();
     }
     if (completeShownNext && a.restart) restart();
   } else if (game.mission === 'failed') {
@@ -750,7 +844,9 @@ function frame(now: number): void {
       acc -= TICK_SECONDS;
       prev = cur;
       knockedThisTick = false;
-      handle(game.step(input.controls()));
+      const events = game.step(input.controls());
+      feats.watch(game, events);
+      handle(events);
       cur = snapshot(game);
     }
   }
@@ -794,6 +890,8 @@ function frame(now: number): void {
     }
   }
 
+  // In the workshop and with the prizes, the camera shows off the copter beside the page.
+  view.showcase = screen === 'workshop' || (screen === 'level' && prizes[prizeAt]) ? hud.freeArea() : null;
   hints.update(game, paused ? 0 : dt);
   view.render(prev, cur, acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
