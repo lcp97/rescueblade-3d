@@ -628,7 +628,7 @@ export function buildFlowers(seed = 1): THREE.Group {
 const CLOUD_MATERIAL = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, emissive: 0xd6e2ee, emissiveIntensity: 0.6 });
 
 /** A fair-weather cloud: cauliflower towers over a flat, bluish base. */
-export function buildCloud(rand: () => number): THREE.Group {
+export function buildCloud(rand: () => number): Record<Detail, THREE.Group> {
   const puffs: { c: THREE.Vector3; r: number }[] = [];
   const n = 5 + Math.floor(rand() * 3);
   const half = n * 15;
@@ -643,8 +643,8 @@ export function buildCloud(rand: () => number): THREE.Group {
     if (rand() < 0.7) puffs.push({ c: v3(x + (rand() - 0.5) * 26, r * 0.2, (rand() < 0.5 ? -1 : 1) * (16 + rand() * 10)), r: r * 0.6 });
   }
   const heart = v3(0, -6, 0);
-  const geos = puffs.map(({ c, r }, k) => {
-    const g = blob(r, 4, 0.055, k * 1.7 + r, [1.12, 0.92, 1]).translate(c.x, c.y, c.z);
+  const build = (fine: number) => puffs.map(({ c, r }, k) => {
+    const g = blob(r, fine, 0.055, k * 1.7 + r, [1.12, 0.92, 1]).translate(c.x, c.y, c.z);
     const pos = g.attributes.position as THREE.BufferAttribute;
     const nor = g.attributes.normal as THREE.BufferAttribute;
     const nv = v3(0, 0, 0);
@@ -660,9 +660,8 @@ export function buildCloud(rand: () => number): THREE.Group {
       o.set(0xffffff).lerp(new THREE.Color(0x9fb8d8), 0.75 * ease(9, -8, q.y) + 0.3 * ease(0.1, -0.7, m.y));
     });
   });
-  const root = new THREE.Group();
-  root.add(new THREE.Mesh(join(geos), CLOUD_MATERIAL));
-  return root;
+  const model = (fine: number) => new THREE.Group().add(new THREE.Mesh(join(build(fine)), CLOUD_MATERIAL));
+  return { near: model(4), far: model(2) };
 }
 
 // ---------------------------------------------------------------------------

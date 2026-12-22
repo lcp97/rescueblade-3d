@@ -53,6 +53,8 @@ export interface Settings {
   /** Gamepad stick response: 0.5 gentle to 1.5 sharp. */
   stickSensitivity: number;
   quality: Quality;
+  /** Draw fewer pixels when the game cannot hold 60 frames per second. */
+  adaptive: boolean;
   hints: boolean;
   /** Gamepad / phone vibration and camera shake on knocks. */
   vibration: boolean;
@@ -69,6 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   invertClimb: false,
   stickSensitivity: 1,
   quality: 'auto',
+  adaptive: true,
   hints: true,
   vibration: true,
   shake: true,
@@ -106,6 +109,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     invertClimb: bool(s.invertClimb, d.invertClimb),
     stickSensitivity: num(s.stickSensitivity, 0.5, 1.5, d.stickSensitivity),
     quality: QUALITIES.includes(s.quality as Quality) ? (s.quality as Quality) : d.quality,
+    adaptive: bool(s.adaptive, d.adaptive),
     hints: bool(s.hints, d.hints),
     vibration: bool(s.vibration, d.vibration),
     shake: bool(s.shake, d.shake),
@@ -126,6 +130,45 @@ export function loadSettings(): Settings {
 export function saveSettings(s: Settings): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
+  } catch {
+    /* private mode */
+  }
+}
+
+/** What the automatic graphics settled on, so the next visit starts smooth. */
+export interface Tuning {
+  /** What 'auto' came down to. */
+  auto: 'low' | 'medium' | 'high';
+  /** Share of the full size the scene is drawn at, and the quality that goes with it. */
+  scale: number;
+  quality: 'low' | 'medium' | 'high';
+}
+
+const TUNING_KEY = 'rb3d_tuning';
+/** After this long, or on another screen, it is measured afresh. */
+const TUNING_DAYS = 14;
+
+/** `screen` says what the game was drawn on: size and pixel ratio. */
+export function sanitizeTuning(raw: unknown, screen: string, now: number): Tuning | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const t = raw as Record<string, unknown>;
+  const known = (q: unknown): q is Tuning['auto'] => q === 'low' || q === 'medium' || q === 'high';
+  if (!known(t.auto) || !known(t.quality) || typeof t.scale !== 'number' || !(t.scale > 0 && t.scale <= 1)) return null;
+  if (t.screen !== screen || typeof t.time !== 'number' || !(Math.abs(now - t.time) < TUNING_DAYS * 864e5)) return null;
+  return { auto: t.auto, quality: t.quality, scale: t.scale };
+}
+
+export function loadTuning(screen: string): Tuning | null {
+  try {
+    return sanitizeTuning(JSON.parse(localStorage.getItem(TUNING_KEY) ?? 'null'), screen, Date.now());
+  } catch {
+    return null;
+  }
+}
+
+export function saveTuning(t: Tuning, screen: string): void {
+  try {
+    localStorage.setItem(TUNING_KEY, JSON.stringify({ ...t, screen, time: Date.now() }));
   } catch {
     /* private mode */
   }

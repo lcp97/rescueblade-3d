@@ -1,6 +1,7 @@
 import './style.css';
 import { Sound } from './audio/audio';
 import { Input } from './input/input';
+import { Governor } from './render/governor';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
@@ -8,7 +9,7 @@ import { LEVEL1, LEVELS, LevelDef, Medal, medalFor } from './sim/level';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
 import { LevelRecord, levelRecord, loadRecords, NewRecords, saveCompleted } from './ui/save';
-import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
+import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
 import { setHelpBindings, setUnlockAll } from './ui/hud';
 import { registerServiceWorker } from './pwa';
 
@@ -28,40 +29,50 @@ const settings = loadSettings();
 /** Where Back goes from the controls page: the menu, the options or the pause panel. */
 let controlsFrom: Screen | 'pause' = 'menu';
 
+/** The screen the game runs on: the graphics that suit one may not suit another. */
+const screenKey = () => `${window.screen.width}x${window.screen.height}@${window.devicePixelRatio}`;
+const tuned = loadTuning(screenKey());
+
 /**
- * What "auto" graphics resolve to. It starts from a guess (phones and tablets
- * at medium) and steps down when the game runs slowly; it never steps back up
- * by itself, so it cannot flip back and forth.
+ * What "auto" graphics resolve to. It starts from what the last visit settled
+ * on, or a guess (phones and tablets at medium), and steps down when the game
+ * runs slowly; it never steps back up by itself, so it cannot flip back and forth.
  */
-let autoQuality: 'low' | 'medium' | 'high' = input.touch.enabled ? 'medium' : 'high';
+let autoQuality: 'low' | 'medium' | 'high' = tuned?.auto ?? (input.touch.enabled ? 'medium' : 'high');
 const quality = () => (settings.quality === 'auto' ? autoQuality : settings.quality);
-/** Frame-rate watch for auto graphics: seconds to wait, then seconds and frames measured. */
-const perf = { settle: 2, time: 0, frames: 0 };
-const SLOW_FPS = 27;
+/** Keeps the frame rate up, first by drawing fewer pixels (see governor.ts). */
+const governor = new Governor();
+/** Medium drops to low, without shadows and grass, only below this. */
+const POOR_FPS = 42;
+
+/** The governor starts over with other graphics or on another screen; to a new window size it adapts. */
+let governed = '';
+function resetGovernor(): void {
+  const key = `${quality()} ${settings.adaptive} ${screenKey()}`;
+  if (key === governed) return;
+  const first = governed === '';
+  governed = key;
+  const floor = settings.adaptive ? view.smallest : 1;
+  governor.reset(floor, first && tuned?.quality === quality() ? tuned.scale : 1);
+  view.setScale(governor.scale);
+}
 
 function watchFrameRate(rawDt: number): void {
-  if (settings.quality !== 'auto' || autoQuality === 'low') return;
   // Only a flight in progress says how fast the game runs; a long gap is a tab switch.
   if (screen !== 'level' || paused || game.mission !== 'running' || rawDt > 0.3) {
-    perf.settle = 1;
-    perf.time = perf.frames = 0;
+    governor.pause();
     return;
   }
-  if (perf.settle > 0) {
-    perf.settle -= rawDt;
-    return;
+  const verdict = governor.frame(rawDt);
+  if (!verdict) return;
+  view.setScale(governor.scale);
+  if (verdict === 'slow' && settings.quality === 'auto' && (autoQuality === 'high' || (autoQuality === 'medium' && governor.fps < POOR_FPS))) {
+    autoQuality = autoQuality === 'high' ? 'medium' : 'low';
+    view.setQuality(autoQuality);
+    resize();
+    hud.toast(`Graphics set to ${autoQuality} for a smoother flight`);
   }
-  perf.time += rawDt;
-  perf.frames++;
-  if (perf.time < 4) return;
-  const fps = perf.frames / perf.time;
-  perf.time = perf.frames = 0;
-  if (fps >= SLOW_FPS) return;
-  autoQuality = autoQuality === 'high' ? 'medium' : 'low';
-  perf.settle = 2;
-  view.setQuality(autoQuality);
-  resize();
-  hud.toast(`Graphics set to ${autoQuality} for a smoother flight`);
+  saveTuning({ auto: autoQuality, quality: quality(), scale: governor.scale }, screenKey());
 }
 
 function applySettings(): void {
@@ -248,9 +259,9 @@ function adjustFocused(step: number): boolean {
 
 function resize(): void {
   view.resize(window.innerWidth, window.innerHeight);
+  resetGovernor();
 }
 window.addEventListener('resize', resize);
-resize();
 
 function setPaused(p: boolean): void {
   paused = p;

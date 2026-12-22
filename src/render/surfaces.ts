@@ -157,7 +157,7 @@ async function load(size: number): Promise<void> {
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = size > 256 ? 8 : 4;
+  t.anisotropy = 4;
   t.needsUpdate = true;
   TEX.uTex.value.dispose();
   TEX.uTex.value = t;

@@ -142,7 +142,10 @@ export function groundMaterial(theme: string): THREE.Material {
           float w0 = max(0.0, 1.0 - w1 - w2 - w3 - w4);
           float sum = 1e-4, mixTone = 0.0;
           vec4 mixAccent = vec4(0.0);
-          ${code.join('')}
+          // Deep under the sea there is nothing to see of all this.
+          if (vWorld.y > -24.0) {
+            ${code.join('')}
+          }
           mixTone /= sum;
           mixAccent /= sum;
           groundSlope /= sum;
