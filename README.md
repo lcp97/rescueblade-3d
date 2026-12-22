@@ -79,7 +79,7 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
 - Light beams and floating markers over the goals still to do (the base once it is the last goal), fading out as you get close.
 - The camera never hides the copter: a hill, building or rock between them pulls the camera in, and foliage in between (or right in front of the lens) fades out with a dither.
-- Particle effects: billowing smoke lit by the sun, the sky and the fire below it, flames that lick and tear off, embers, steam, splashes, foam and ripples, dust, sparks and fireballs. Forked lightning strikes from the clouds down to the sea, with a farther bolt in view; rain hangs in the air as you fly through it and bursts on the ground and the sea; light snow falls on level 7 and ash on level 9, where the lava churns under a drifting crust and throws up fountains.
+- Particle effects: billowing smoke lit by the sun, the sky and the fire below it, living flames that sway, split and tear off at the top, embers, steam, splashes, foam and ripples, dust, sparks and fireballs. Forked lightning strikes from the clouds down to the sea, with a farther bolt in view; rain hangs in the air as you fly through it and bursts on the ground and the sea; light snow falls on level 7 and ash on level 9, where the lava churns under a drifting crust and throws up fountains.
 - High quality adds ambient occlusion (contact shading), a soft glow on the brightest lights, a light colour grade and cascaded shadow maps, so scenery keeps its shadows all the way to the fog. Add `?fx=0` to the address to turn these off.
 - The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
 
@@ -148,7 +148,7 @@ The models are detailed and built from many small parts, so the renderer works t
 - Repeated models (cooling towers, reactors, transformers, gulls, clouds) are built once per level and copied.
 - The textures are grey tiles in one texture array, coloured by the models and projected on them in the shader, so parts of any surface still merge into one draw call. Tiles are 512 px on `high` and 256 px below it; `low` also drops the relief and samples each point once. They are painted by `scripts/make-textures.py` (Python, numpy, Pillow) into `public/textures/`, about 1.4 MB in all; the game does not need the script to build.
 - The HUD only touches the page when a value changes.
-- Particles share one pool, one painted atlas (`scripts/make-particles.py`) and one draw call. Graphics quality sets how many are made, and far fires make fewer, bigger ones. Rain, snow and ash move on the GPU.
+- Particles share one pool, one painted atlas (`scripts/make-particles.py`) and one draw call. Graphics quality sets how many are made, and far fires make fewer, bigger ones. A flame is a single quad with the fire drawn in it by moving noise. Rain, snow and ash move on the GPU.
 - Graphics quality: `high` is everything (with post-processing and cascaded shadows), `medium` has a smaller shadow map and 1x resolution, `low` has no shadows, 3/4 resolution and no grass, flowers or shells. `auto` picks for you.
 
 On `low` and `medium` a flight draws roughly 140 to 470 calls and 0.8 to 1.7 million triangles a frame; `high` draws several times that, for its shadow cascades and ambient occlusion. `window.rb3d.view.renderer.info` shows the live numbers in the browser console.

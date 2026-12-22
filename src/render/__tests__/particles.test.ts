@@ -34,6 +34,18 @@ describe('particles', () => {
     expect(geometry.instanceCount).toBe(0);
   });
 
+  it('shows a flame for one frame, whatever its length', () => {
+    const { p, camera, geometry } = setup();
+    p.begin();
+    p.emit(DOT, 0, 0, 0);
+    p.flame(0, 0, 0, 0, 80, 0, 10, 1);
+    p.update(0.5, camera);
+    expect(geometry.instanceCount).toBe(2);
+    p.begin();
+    p.update(0.1, camera);
+    expect(geometry.instanceCount).toBe(1);
+  });
+
   it('never holds more than the quality allows', () => {
     const { p, camera, geometry } = setup();
     for (let i = 0; i < 9000; i++) p.emit(DOT, 0, 0, 0);

@@ -388,6 +388,7 @@ export class Wreck {
       left -= step;
       this.advance(step);
     }
+    for (const p of this.pieces) this.burn(p, dt);
   }
 
   private advance(dt: number): void {
@@ -473,7 +474,6 @@ export class Wreck {
       if (p.trail > 0 && p.age < p.trail) {
         const big = p.radius > 4;
         this.fx.trail(o.position.x, o.position.y, o.position.z, big ? 0.42 : 0.2, true, big ? 26 : 16, dt);
-        if (big) this.fx.engineFire(o.position.x, o.position.y, o.position.z, 0, 0, 0, dt);
       }
       if (water) {
         if (o.position.y <= p.radius * 0.3) {
@@ -523,13 +523,20 @@ export class Wreck {
     }
 
     // Resting on land: burns.
-    if (p.state === 'resting' && p.burn > 0 && !water) {
-      p.burn -= dt;
-      // The cabin burns on; the tail burns out.
-      const big = p.radius > 8;
-      const h = (big ? 46 : 24) * Math.min(1, p.age * 0.8, 0.3 + p.burn * 0.5);
-      this.fx.fire(o.position.x, surf.height + p.radius * 0.5, o.position.z, h, big ? 15 : 8, dt, big ? 1.1 : 0.7);
-    }
+    if (p.state === 'resting' && p.burn > 0 && !water) p.burn -= dt;
+  }
+
+  /** The flames of one piece. They last a frame, so this runs once a frame, however many steps it took. */
+  private burn(p: Piece, dt: number): void {
+    const at = p.obj.position;
+    if (p.state === 'flying' && p.radius > 4 && p.trail > 0 && p.age < p.trail) this.fx.engineFire(at.x, at.y, at.z, 0, 0, 0, dt);
+    if (p.state !== 'resting' || p.burn <= 0) return;
+    const surf = this.island().surfaceAt(at.x, at.z);
+    if (surf.type === TileType.Sea || surf.type === TileType.Shallows) return;
+    // The cabin burns on; the tail burns out.
+    const big = p.radius > 8;
+    const h = (big ? 46 : 24) * Math.min(1, p.age * 0.8, 0.3 + p.burn * 0.5);
+    this.fx.fire(at.x, surf.height + p.radius * 0.5, at.z, h, big ? 15 : 8, dt, big ? 1.1 : 0.7);
   }
 
   private dust(at: THREE.Vector3, ground: number, size: number): void {

@@ -929,7 +929,7 @@ export class SceneView {
     for (const b of this.world.beams) b.rotation.y = t * 0.8;
     for (const f of this.world.flares) {
       const p = f.getWorldPosition(new THREE.Vector3());
-      this.fx.fire(p.x, p.y - 4, p.z, 24, 6, dt, 0.35);
+      this.fx.fire(p.x, p.y - 4, p.z, 26, 7, dt, 0.5);
     }
     for (const f of this.world.floaters) {
       f.obj.position.y = f.baseY + this.game.island.swellAt(f.obj.position.x, f.obj.position.z) + Math.sin(t * 1.4 + f.phase) * 1.5;

@@ -10,17 +10,12 @@ import { EmitOptions, Particles, SPRITE, Style } from './particles';
  * per second.
  */
 
-const PUFF = { sprite: SPRITE.puff, variants: 3 };
-const LICK = { sprite: SPRITE.lick, variants: 3 };
+const PUFF = { sprite: SPRITE.puff, variants: 6 };
 
 // --- Fire -------------------------------------------------------------------
 
-/** Tongue of flame: springs up from the bed of the fire and tears off at the top. */
-const FLAME: Style = { ...LICK, life: [0.45, 0.8], size: [21, 9], tall: 1.7, color: [0xffffff], alpha: 0.95, fadeIn: 0.14, fadeOut: 0.25, erode: [0, 0.72], soft: 0.16, add: 0.3, heat: [1.05, 0.5], upright: true, spin: 0.05, wind: 0.5 };
-/** The round, rolling heart of a fire. */
-const FIRE_BODY: Style = { ...PUFF, life: [0.42, 0.75], size: [17, 11], color: [0xffffff], alpha: 0.95, fadeIn: 0.2, fadeOut: 0.3, erode: [0.05, 0.65], soft: 0.2, add: 0.35, heat: [1.0, 0.42], spin: 0.35, wind: 0.4 };
 const EMBER: Style = { sprite: SPRITE.streak, life: [0.9, 2.1], size: [0.7, 0.35], color: [0xffe29a, 0xff8a2a, 0xd8330c], alpha: 1, fadeIn: 0.05, fadeOut: 0.35, soft: 0.5, add: 1, gravity: -26, drag: 0.9, wind: 1.3, stretch: 0.035, flutter: true };
-const SMOKE: Style = { ...PUFF, life: [2.8, 4.6], size: [13, 48], growth: 1.7, color: [0x2a272b, 0x3a373b, 0x56535a, 0x7b7880], alpha: 0.88, fadeIn: 0.1, fadeOut: 0.55, erode: [0.02, 0.62], soft: 0.36, lit: 1, under: 1.15, gravity: -5, drag: 0.55, wind: 1.2, spin: 0.07 };
+const SMOKE: Style = { ...PUFF, life: [2.6, 4.6], size: [9, 46], growth: 1.5, color: [0x2f2b2e, 0x3f3b3f, 0x5d5960, 0x85828a], alpha: 0.72, fadeIn: 0.2, fadeOut: 0.75, erode: [0.06, 0.66], soft: 0.45, lit: 1, under: 1.15, gravity: -5, drag: 0.55, wind: 1.2, spin: 0.07 };
 const STEAM: Style = { ...PUFF, life: [0.9, 1.7], size: [5, 26], growth: 2, color: [0xf4f8fb], alpha: 0.72, fadeIn: 0.12, fadeOut: 0.7, erode: [0.05, 0.7], soft: 0.4, lit: 0.85, gravity: -22, drag: 1.4, wind: 1, spin: 0.15 };
 const GLOW: Style = { sprite: SPRITE.glow, life: [0.18, 0.3], size: [1, 1], color: [0xff8a35], alpha: 0.2, fadeIn: 0.4, fadeOut: 0.6, soft: 0.9, add: 1 };
 const GROUND_GLOW: Style = { ...GLOW, flat: true, alpha: 0.34 };
@@ -68,6 +63,7 @@ export class Effects {
 
   /** Once a frame, before the layers. */
   begin(camera: THREE.Camera, wind: { x: number; z: number }): void {
+    this.p.begin();
     this.eye.copy(camera.position);
     // The simulation's wind is a push per tick: a fresh breeze drifts smoke at about 30 px a second.
     this.p.wind.set(wind.x * 420, 0, wind.z * 420);
@@ -87,25 +83,25 @@ export class Effects {
     const lod = this.lod(x, y, z);
     const big = 1 / sqrt(lod);
     const full = min(1, h / 120);
-    const s = (r / 24) * (0.55 + 0.45 * full) * big;
-    for (let k = p.count(48 * lod, dt); k > 0; k--) {
-      const a = random() * 2 * PI;
-      const d = r * 0.6 * sqrt(random());
-      // The tallest tongues rise from the middle.
-      const v = h * (1.3 - (d / r) * 0.85) * (0.75 + random() * 0.5);
-      p.emit(FLAME, x + cos(a) * d, y + 5 + h * 0.1, z + sin(a) * d, -cos(a) * d * 0.7, v, -sin(a) * d * 0.7, { size: s * (1.12 - (d / r) * 0.4) });
-    }
-    for (let k = p.count(26 * lod, dt); k > 0; k--) {
-      const a = random() * 2 * PI;
-      const d = r * 0.65 * sqrt(random());
-      p.emit(FIRE_BODY, x + cos(a) * d, y + 4 + random() * 6, z + sin(a) * d, -cos(a) * d * 0.5, h * 0.42 * (0.7 + random() * 0.6), -sin(a) * d * 0.5, { size: s });
+    // One tall flame in the middle and lower ones around it, all leaning with the wind.
+    const seed = x * 0.0137 + z * 0.0071;
+    const lean = h * 0.0035;
+    const wx = p.wind.x * lean;
+    const wz = p.wind.z * lean;
+    const foot = y - h * 0.04;
+    p.flame(x, foot, z, wx, h * 1.45, wz, r * (0.9 + 0.6 * full), seed);
+    const around = lod > 0.6 ? 4 : lod > 0.4 ? 2 : 0;
+    for (let k = 0; k < around; k++) {
+      const a = seed * 7 + (k * 2 * PI) / around;
+      const tall = 0.62 + 0.2 * sin(k * 2.4 + seed * 5);
+      p.flame(x + cos(a) * r * 0.75, foot, z + sin(a) * r * 0.75, wx * tall - cos(a) * r * 0.4, h * 1.3 * tall, wz * tall - sin(a) * r * 0.4, r * 0.85, seed + 1.7 + k * 2.3, 0.04);
     }
     if (lod > 0.45) for (let k = p.count(9 * full, dt); k > 0; k--) p.emit(EMBER, x + r1() * r * 0.6, y + h * (0.3 + random() * 0.5), z + r1() * r * 0.6, r1() * 26, h * 0.5 + random() * 45, r1() * 26);
-    for (let k = p.count(11, dt); k > 0; k--) {
-      p.emit(GLOW, x, y + h * 0.4, z, 0, 0, 0, { size: r * 1.2 + h * 0.75, alpha: 0.5 + 0.5 * full });
-      p.emit(GROUND_GLOW, x, y + 2, z, 0, 0, 0, { size: r * 3.1 * (0.6 + 0.4 * full) });
+    for (let k = p.count(26, dt); k > 0; k--) {
+      p.emit(GLOW, x, y + h * 0.4, z, 0, 0, 0, { size: r * 1.2 + h * 0.75, alpha: 0.24 + 0.24 * full });
+      p.emit(GROUND_GLOW, x, y + 2, z, 0, 0, 0, { size: r * 3.1 * (0.6 + 0.4 * full), alpha: 0.45 });
     }
-    if (smoke > 0) this.smoke(x, y + h * 0.66, z, r * 0.4, 9 * smoke * lod, dt, { size: (0.65 + 0.35 * full) * min(1, r / 19) * big, under: 1 });
+    if (smoke > 0) this.smoke(x + wx * 0.6, y + h * 0.7, z + wz * 0.6, r * 0.45, 15 * smoke * lod, dt, { size: (0.65 + 0.35 * full) * min(1, r / 19) * big, under: 1 });
   }
 
   /** A column of smoke from a spot `r` wide. */
@@ -310,8 +306,10 @@ export class Effects {
   /** Flames and black smoke out of a broken engine, blown back along (bx, by, bz). */
   engineFire(x: number, y: number, z: number, bx: number, by: number, bz: number, dt: number): void {
     const { p } = this;
-    for (let k = p.count(36, dt); k > 0; k--) p.emit(FIRE_BODY, x + r1(), y + r1(), z + r1(), bx * 48 + r1() * 7, by * 48 + 12 + random() * 14, bz * 48 + r1() * 7, { size: 0.24, life: 0.55 });
-    for (let k = p.count(16, dt); k > 0; k--) p.emit(FLAME, x, y + 1, z, bx * 40 + r1() * 7, 18 + random() * 20, bz * 40 + r1() * 7, { size: 0.21, life: 0.6 });
+    // Thrown back by the airflow, and up by its own heat; hovering, it stands almost straight.
+    p.flame(x - bx * 2, y - 1, z - bz * 2, bx * 24, by * 24 + 15, bz * 24, 5.5, 3.1);
+    p.flame(x, y, z, bx * 15 - bz * 3, by * 15 + 12, bz * 15 + bx * 3, 4.2, 8.4, 0.03);
+    for (let k = p.count(14, dt); k > 0; k--) p.emit(GLOW, x + bx * 8, y + 6, z + bz * 8, 0, 0, 0, { size: 21, alpha: 0.6 });
     for (let k = p.count(6, dt); k > 0; k--) p.emit(EMBER, x, y, z, bx * 80 + r1() * 25, 24 + random() * 30, bz * 80 + r1() * 25, { life: 0.6 });
   }
 
@@ -323,9 +321,9 @@ export class Effects {
   /** A rocket motor: flame, and a white trail that hangs in the air. */
   rocket(x: number, y: number, z: number, dx: number, dy: number, dz: number, dt: number): void {
     const { p } = this;
-    for (let k = p.count(60, dt); k > 0; k--) p.emit(FIRE_BODY, x, y, z, -dx * 95 + r1() * 7, -dy * 95 + r1() * 7, -dz * 95 + r1() * 7, { size: 0.27, life: 0.45 });
+    p.flame(x + dx * 2, y + dy * 2, z + dz * 2, -dx * 34, -dy * 34, -dz * 34, 5, 5.3, 0, 1.12);
     for (let k = p.count(46, dt); k > 0; k--) p.emit(STEAM, x - dx * 6 * random(), y - dy * 6 * random(), z - dz * 6 * random(), -dx * 26 + r1() * 7, -dy * 26 + 6, -dz * 26 + r1() * 7, { size: 0.4, life: 1.25 });
-    p.emit(GLOW, x - dx * 4, y - dy * 4, z - dz * 4, 0, 0, 0, { size: 22, life: 0.35 });
+    for (let k = p.count(60, dt); k > 0; k--) p.emit(GLOW, x - dx * 4, y - dy * 4, z - dz * 4, 0, 0, 0, { size: 22, life: 0.35 });
   }
 
   bubble(x: number, z: number, r: number): void {

@@ -96,28 +96,6 @@ def puff(seed):
     return density * ease(0.95, 0.84, R), height / height.max(), height
 
 
-def lick(seed):
-    """A tongue of flame: a round belly, drawn up into a few curling tips."""
-    r = np.random.default_rng(seed)
-    t = (Y + 0.86) / 1.72
-    sway = np.sin(t * r.uniform(3.4, 4.8) + r.uniform(0, 6)) * 0.13 * t + fbm(3, 3, seed + 1) * 0.2 * ease(0.1, 0.9, t)
-    x = X - sway
-    width = 0.52 * np.sin(np.clip(t * 4.2, 0, np.pi / 2)) ** 0.55 * np.clip(1 - t, 0, 1) ** 0.72
-    core = 1 - np.abs(x) / np.maximum(width, 1e-3)
-    # Side tongues splitting off towards the top.
-    for side in (-1, 1):
-        t0, h = r.uniform(0.08, 0.2), r.uniform(0.5, 0.72)
-        u = np.clip((t - t0) / h, 0, 1)
-        cx = side * (0.2 + 0.24 * np.sin(u * 2.2)) + fbm(4, 2, seed + 5 + side) * 0.08
-        w = 0.2 * np.sin(np.clip(u * np.pi, 0, np.pi)) ** 0.7 * (1 - u * 0.7)
-        core = np.maximum(core, np.where((t > t0) & (u < 1), 0.8 * (1 - np.abs(X - cx) / np.maximum(w, 1e-3)), 0))
-    core = np.where((t > 0) & (t < 1), np.clip(core, 0, 1), 0)
-    streak = 0.5 + 0.5 * fbm(5, 4, seed + 9, X - sway * 0.6, Y, 2.5)
-    density = ease(0, 0.42, core) * np.clip(0.95 - 0.5 * t + 0.55 * (streak - 0.5), 0.05, 1)
-    heat = np.clip(ease(0.05, 0.95, core) * (1.12 - 0.95 * t) + 0.3 * (streak - 0.5), 0, 1) * ease(0, 0.05, core)
-    return blur(density, 1.2), blur(heat, 1.5), core
-
-
 def glow():
     d = np.clip(1 - R / 0.98, 0, 1)
     return d ** 2.4, d, d
@@ -224,8 +202,8 @@ def feather():
 
 
 SPRITES = [
-    lambda: puff(101), lambda: puff(202), lambda: puff(303), lambda: lick(41),
-    lambda: lick(52), lambda: lick(63), glow, blast,
+    lambda: puff(101), lambda: puff(202), lambda: puff(303), lambda: puff(404),
+    lambda: puff(505), lambda: puff(606), glow, blast,
     spatter, drop, streak, ring,
     foam, lambda: wisp(71), leaf, feather,
 ]

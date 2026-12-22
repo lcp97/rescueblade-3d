@@ -173,7 +173,7 @@ export class ArcticLayer {
         mr.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(ms.dx, ms.dy, ms.dz));
         this.missile.flame.scale.set(0.8 + Math.random() * 0.6, 1, 1);
         const at = this.missileSmooth;
-        if (dt > 0) this.fx.rocket(at.x - ms.dx * 8, at.y - ms.dy * 8, at.z - ms.dz * 8, ms.dx, ms.dy, ms.dz, dt);
+        this.fx.rocket(at.x - ms.dx * 8, at.y - ms.dy * 8, at.z - ms.dz * 8, ms.dx, ms.dy, ms.dz, dt);
       }
       if (ms.state === 'boom' && !this.boomed) {
         const surf = isl.surfaceAt(ms.x, ms.z);

@@ -15,12 +15,17 @@ import { packTiles } from './surfaces';
  * - an ageing particle is eaten away from its thin parts, so it breaks up
  *   into shreds instead of fading like a pane of glass.
  *
+ * A burning flame is not made of sprites: it is one quad per tongue, shown for
+ * one frame at a time, with a flame drawn in it by rising, swirling noise. So it
+ * stays one body of fire that licks, splits and tears off at the top, and it
+ * still sorts among the smoke around it.
+ *
  * A `Style` describes a kind of particle over its whole life (effects.ts has
  * the list); emit() only says where one starts and how fast it moves.
  */
 
 /** Sprites in the atlas, four to a row from the top. */
-export const SPRITE = { puff: 0, lick: 3, glow: 6, blast: 7, spatter: 8, drop: 9, streak: 10, ring: 11, foam: 12, wisp: 13, leaf: 14, feather: 15 } as const;
+export const SPRITE = { puff: 0, glow: 6, blast: 7, spatter: 8, drop: 9, streak: 10, ring: 11, foam: 12, wisp: 13, leaf: 14, feather: 15 } as const;
 
 export interface Style {
   /** First sprite, and how many variants follow it. */
@@ -68,6 +73,8 @@ export interface Style {
   flat?: boolean;
   /** What happens at the floor given to emit(): it stops there, bounces with this share of its speed, or (default) goes. */
   floor?: 'stop' | number;
+  /** A flame drawn by the shader, see flame(). */
+  flame?: boolean;
   /** Leaves and feathers: they turn over and sway as they fall. */
   flutter?: boolean;
 }
@@ -95,9 +102,51 @@ const PX = 0, PY = 1, PZ = 2, VX = 3, VY = 4, VZ = 5, AGE = 6, LIFE = 7, SIZE = 
 
 /** Numbers sent to the GPU per particle. */
 const G = 20;
+const FLAME: Style = { sprite: 0, life: [1, 1], size: [1, 1], color: [0xffffff], alpha: 1, fadeIn: 0, fadeOut: 0, add: 0.22, stretch: 1, flame: true };
 const CAPACITY = { low: 900, medium: 1800, high: 3200 };
 const DENSITY = { low: 0.45, medium: 0.75, high: 1 };
 const BUCKETS = 2048;
+
+/** Two layers of soft noise that tile, for the flames to move through. */
+function noise(): THREE.DataTexture {
+  const N = 128;
+  const px = new Uint8Array(N * N * 4);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let c = 0; c < 2; c++) {
+    const sum = new Float32Array(N * N);
+    for (let cells = 8, gain = 1; cells <= 32; cells *= 2, gain *= c ? 0.5 : 0.35) {
+      const grid = Float32Array.from({ length: cells * cells }, rnd);
+      const at = (x: number, y: number) => grid[(y % cells) * cells + (x % cells)];
+      for (let y = 0; y < N; y++)
+        for (let x = 0; x < N; x++) {
+          const gx = (x * cells) / N;
+          const gy = (y * cells) / N;
+          const ix = Math.floor(gx);
+          const iy = Math.floor(gy);
+          const fx = (gx - ix) ** 2 * (3 - 2 * (gx - ix));
+          const fy = (gy - iy) ** 2 * (3 - 2 * (gy - iy));
+          const a = at(ix, iy) + (at(ix + 1, iy) - at(ix, iy)) * fx;
+          const b = at(ix, iy + 1) + (at(ix + 1, iy + 1) - at(ix, iy + 1)) * fx;
+          sum[y * N + x] += (a + (b - a) * fy) * gain;
+        }
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const v of sum) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    sum.forEach((v, i) => (px[i * 4 + c] = ((v - lo) / (hi - lo)) * 255));
+  }
+  const t = new THREE.DataTexture(px, N, N);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
 
 const tmp = new THREE.Color();
 const ramps = new WeakMap<Style, Float32Array>();
@@ -172,10 +221,14 @@ const VERTEX = /* glsl */ `
     vCell = vec2(mod(sprite, 4.0), 3.0 - floor(sprite / 4.0));
     vUv = q * 0.5 + 0.5;
     vErode = vec3(iShape.w, fract(iShape.y), iShape.x * 3.0 + uTime);
+    // A flame needs its height over its width, and a place of its own in the noise.
+    if (iMode.w < 0.0) vErode = vec3(iShape.w, tall, iShape.x);
   }`;
 
 const FRAGMENT = /* glsl */ `
   uniform sampler2D uAtlas;
+  uniform sampler2D uNoise;
+  uniform float uTime;
   uniform vec3 uSunDir;
   uniform vec3 uSun;
   uniform vec3 uSky;
@@ -201,8 +254,37 @@ const FRAGMENT = /* glsl */ `
     return mix(c, vec3(1.5, 1.25, 0.6), smoothstep(0.66, 0.95, h));
   }
 
+  /** How deep inside the flame a point is: 0 at its edge, 1 in its heart. p: across, and up from the foot, in half widths. */
+  float flame(vec2 p, float v, float seed) {
+    float t = uTime + seed * 9.0;
+    vec2 at = vec2(seed * 0.618, seed * 0.37);
+    // It sways slowly as a whole, and swirls faster the higher it gets.
+    float slow = texture2D(uNoise, p * vec2(0.04, 0.05) + at - vec2(0.0, t * 0.2)).r - 0.5;
+    float quick = texture2D(uNoise, p * vec2(0.2, 0.13) + at.yx - vec2(0.0, t * 0.62)).r - 0.5;
+    float x = p.x + slow * 1.3 * smoothstep(0.0, 0.8, v) + quick * (0.25 + 0.75 * v);
+    float tongues = texture2D(uNoise, vec2(x * 0.24, p.y * 0.1) + at - vec2(0.0, t * 0.75)).g - 0.5;
+    // Round at the foot, narrow at the top.
+    float w = 0.74 * sqrt(smoothstep(-0.05, 0.16, v)) * (1.0 - 0.9 * smoothstep(0.08, 0.95, v));
+    float d = 1.0 - abs(x) / max(w, 0.02);
+    return min(d, 0.75) * 0.9 + tongues * (0.9 + 1.9 * v) - 0.95 * v * v;
+  }
+
   void main() {
-    // Flames lick and smoke boils: the sprite is bent a little, differently at every moment.
+    if (vMode.w < 0.0) {
+      float v = vUv.y;
+      float d = flame(vec2(vUv.x * 2.0 - 1.0, v * 2.0 * vErode.y), v, vErode.z) - vErode.x;
+      float a = smoothstep(0.0, 0.2, d) * smoothstep(0.0, 0.1, v) * smoothstep(1.0, 0.86, v) * smoothstep(1.0, 0.8, abs(vUv.x * 2.0 - 1.0)) * vTint.a;
+      if (a < 0.004) discard;
+      // Pale yellow in the heart, orange around it, red at the edges and where it dies.
+      float h = 0.36 + 0.6 * smoothstep(0.05, 1.05, d) * (1.0 - 0.75 * v) - 0.13 * v;
+      float fog = smoothstep(fogNear, fogFar, vFogDepth);
+      a *= 1.0 - fog * 0.5;
+      gl_FragColor = vec4(fire(clamp(h * vMode.z, 0.0, 1.0)) * vTint.rgb, 1.0);
+      #include <colorspace_fragment>
+      gl_FragColor = vec4(gl_FragColor.rgb * a, a * (1.0 - vMode.x));
+      return;
+    }
+    // Fire rolls and smoke boils: the sprite is bent a little, differently at every moment.
     float bend = vMode.z > 0.0 ? 0.035 : vMode.y * 0.012;
     vec2 uv = vUv + bend * vec2(sin(vUv.y * 9.0 - vErode.z * 7.0), sin(vUv.x * 8.0 + vErode.z * 5.0) * 0.6) * vUv.y;
     uv = clamp(uv, 0.01, 0.99);
@@ -280,6 +362,7 @@ export class Particles {
       uniforms: {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uAtlas: { value: blank },
+        uNoise: { value: noise() },
         uTime: { value: 0 },
         uSunDir: { value: new THREE.Vector3() },
         uUp: { value: new THREE.Vector3() },
@@ -358,7 +441,8 @@ export class Particles {
     return Math.max(1, Math.round(n * (0.35 + 0.65 * this.density)));
   }
 
-  emit(s: Style, x: number, y: number, z: number, vx = 0, vy = 0, vz = 0, o: EmitOptions = {}): void {
+  /** Returns where in the pool it went. */
+  emit(s: Style, x: number, y: number, z: number, vx = 0, vy = 0, vz = 0, o: EmitOptions = {}): number {
     let i = this.n;
     if (i >= this.cap) {
       // Full: take the place of one of the others.
@@ -390,6 +474,29 @@ export class Particles {
     d[k + UNDER] = o.under ?? 1;
     d[k + SEED] = Math.random();
     this.styles[i] = s;
+    return i;
+  }
+
+  /** Once a frame, before anything is emitted: the flames of the last frame go. */
+  begin(): void {
+    for (let i = this.n - 1; i >= 0; i--) if (this.styles[i].flame) this.remove(i);
+  }
+
+  /**
+   * A tongue of flame for this frame only: call it every frame while it burns.
+   * From its foot at (x, y, z) along (dx, dy, dz), its length included, and `r`
+   * wide either way. `seed` tells it apart from the others, `wane` 0..1 makes it
+   * thinner and `heat` cooler or hotter.
+   */
+  flame(x: number, y: number, z: number, dx: number, dy: number, dz: number, r: number, seed: number, wane = 0, heat = 1): void {
+    const long = Math.hypot(dx, dy, dz);
+    if (long < 0.5) return;
+    // The quad is drawn out from a square, so it reaches its own half width further than its axis.
+    const k = Math.max(0, long / 2 - r) / long;
+    const o = F * this.emit(FLAME, x + dx / 2, y + dy / 2, z + dz / 2, dx * k, dy * k, dz * k, { angle: seed });
+    this.data[o + SIZE] = r;
+    this.data[o + UNDER] = wane;
+    this.data[o + SEED] = heat;
   }
 
   private remove(i: number): void {
@@ -412,6 +519,7 @@ export class Particles {
     for (let i = this.n - 1; i >= 0; i--) {
       const k = i * F;
       const s = this.styles[i];
+      if (s.flame) continue;
       const age = (d[k + AGE] += dt);
       if (age < 0) continue;
       if (age >= d[k + LIFE]) {
@@ -513,6 +621,12 @@ export class Particles {
       g[o + 13] = s.lit ?? 0;
       g[o + 14] = s.heat ? Math.max(0.01, s.heat[0] + (s.heat[1] - s.heat[0]) * t) : 0;
       g[o + 15] = (s.under ?? 0) * d[k + UNDER] * Math.max(0, 1 - t * 2.2) ** 2;
+
+      if (s.flame) {
+        g[o + 11] = d[k + UNDER];
+        g[o + 14] = d[k + SEED];
+        g[o + 15] = -1;
+      }
 
       const st = s.stretch ?? 0;
       g[o + 16] = d[k + VX] * st;
