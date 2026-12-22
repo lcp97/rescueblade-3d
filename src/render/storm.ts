@@ -5,6 +5,7 @@ import { TileType } from '../sim/level';
 import { Bolt, lightning } from './bolt';
 import type { Motion } from './motion';
 import type { Effects } from './effects';
+import { MOON, Sky } from './sky';
 import { buildShipWreck } from './models';
 import { Weather } from './weather';
 
@@ -25,7 +26,7 @@ const CLOUDS = 620;
 export interface Lights {
   hemi: THREE.HemisphereLight;
   sun: THREE.DirectionalLight;
-  sky: THREE.Mesh;
+  sky: Sky;
   scene: THREE.Scene;
 }
 
@@ -41,19 +42,14 @@ export class StormLayer {
   /** Level 9 (VolcanoLightning.ls): flashes without the rain, under a red sky. */
   private volcanic = false;
   private wreck: THREE.Group | null = null;
-  private readonly base: { hemi: number; sun: number; fog: THREE.Color; bg: THREE.Color; near: number; far: number; sky: THREE.Color; ground: THREE.Color; sunColor: THREE.Color };
+  private readonly base: { hemi: number; sun: number; sky: THREE.Color; ground: THREE.Color; sunColor: THREE.Color };
   /** The red moon of level 6's night sky (REDMOON backdrop). */
   private moon: THREE.Group;
 
   constructor(readonly l: Lights, private readonly fx: Effects) {
-    const fog = l.scene.fog as THREE.Fog;
     this.base = {
       hemi: l.hemi.intensity,
       sun: l.sun.intensity,
-      fog: fog.color.clone(),
-      bg: (l.scene.background as THREE.Color).clone(),
-      near: fog.near,
-      far: fog.far,
       sky: l.hemi.color.clone(),
       ground: l.hemi.groundColor.clone(),
       sunColor: l.sun.color.clone(),
@@ -86,55 +82,23 @@ export class StormLayer {
   setLevel(game: Game): void {
     this.on = !!game.level.storm;
     this.volcanic = !!game.level.volcano;
-    const fog = this.l.scene.fog as THREE.Fog;
-    const skyMat = this.l.sky.material as THREE.MeshBasicMaterial;
+    this.l.sky.setLevel(game.level, this.l.scene.fog as THREE.Fog);
     const night = !!game.level.night;
     this.moon.visible = night;
     this.l.hemi.color.copy(night ? new THREE.Color(0x8d86c8) : this.base.sky);
     this.l.hemi.groundColor.copy(night ? new THREE.Color(0x5a3a3a) : this.base.ground);
     this.l.sun.color.copy(night ? new THREE.Color(0xc8d4ff) : this.base.sunColor);
     if (this.volcanic) {
-      // VOLCAN backdrop: a smoky red sky, the ground lit by the glow of the lava.
-      skyMat.color.set(0xb0503a);
-      fog.color.set(0x5a2c26);
-      (this.l.scene.background as THREE.Color).set(0x5a2c26);
-      fog.near = 900;
-      fog.far = 3400;
+      // VOLCAN backdrop: the ground lit by the glow of the lava.
       this.l.hemi.color.set(0xd88a6a);
       this.l.hemi.groundColor.set(0x4a2620);
       this.l.sun.color.set(0xffa070);
       this.l.hemi.intensity = this.base.hemi * 0.65;
       this.l.sun.intensity = this.base.sun * 0.55;
-    } else if (game.level.theme === 'snow') {
-      // Arctic sky (ARCTIC_1): deep blue overhead, pink at the horizon.
-      skyMat.color.set(0xd9d2ff);
-      fog.color.set(0xe9d9f0);
-      (this.l.scene.background as THREE.Color).set(0xe9d9f0);
-      fog.near = this.base.near;
-      fog.far = this.base.far;
-      this.l.hemi.intensity = this.base.hemi;
-      this.l.sun.intensity = this.base.sun;
     } else if (night) {
-      // Dark purple sky turning red at the horizon, under a big moon.
-      skyMat.color.set(0x3d2a5a);
-      fog.color.set(0x3a2232);
-      (this.l.scene.background as THREE.Color).set(0x3a2232);
-      fog.near = 900;
-      fog.far = 3600;
       this.l.hemi.intensity = this.base.hemi * 0.5;
       this.l.sun.intensity = this.base.sun * 0.3;
-    } else if (this.on) {
-      skyMat.color.set(0x59616c);
-      fog.color.set(0x4e5862);
-      (this.l.scene.background as THREE.Color).set(0x4e5862);
-      fog.near = 700;
-      fog.far = 2600;
-    } else {
-      skyMat.color.set(0xffffff);
-      fog.color.copy(this.base.fog);
-      (this.l.scene.background as THREE.Color).copy(this.base.bg);
-      fog.near = this.base.near;
-      fog.far = this.base.far;
+    } else if (!this.on) {
       this.l.hemi.intensity = this.base.hemi;
       this.l.sun.intensity = this.base.sun;
     }
@@ -157,7 +121,7 @@ export class StormLayer {
     const cam = camera.position;
     if (this.moon.visible) {
       // Far away above the horizon, always facing the camera.
-      this.moon.position.set(cam.x - 5200, cam.y + 2300, cam.z - 4200);
+      this.moon.position.copy(cam).add(MOON);
       this.moon.lookAt(cam);
     }
     // The wreck rocks in the swell; the spray of a breaking wave climbs its side.
@@ -174,7 +138,7 @@ export class StormLayer {
       const flash = this.flash(game);
       this.l.hemi.intensity = this.base.hemi * 0.65 + flash * 1.3;
       this.l.sun.intensity = this.base.sun * 0.55 + flash * 1;
-      (this.l.sky.material as THREE.MeshBasicMaterial).color.setRGB(0.69 + flash * 0.2, 0.31 + flash * 0.3, 0.23 + flash * 0.36);
+      this.l.sky.flash(flash * 0.3, flash * 0.75, flash);
       this.drawBolts(game, camera, dt);
       this.weather.update(cam, game.wind, 1 + flash, dt);
       return;
@@ -185,7 +149,7 @@ export class StormLayer {
     // A flash lights the clouds and the sea a cold blue-white; it does not bring the day back.
     this.l.hemi.intensity = this.base.hemi * 0.4 + flash * 1.5;
     this.l.sun.intensity = this.base.sun * 0.18 + flash * 1.1;
-    (this.l.sky.material as THREE.MeshBasicMaterial).color.setRGB(0.13 + flash * 0.4, 0.13 + flash * 0.43, 0.13 + flash * 0.52);
+    this.l.sky.flash(flash * 1.2, flash * 1.3, flash * 1.6);
     this.weather.update(cam, game.wind, 0.55 + flash * 0.9, dt);
     this.drawBolts(game, camera, dt);
     this.rainOnGround(game, camera, dt);
