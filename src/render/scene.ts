@@ -10,6 +10,7 @@ import type { Person } from './people';
 import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
 import { Effects, Surface } from './effects';
 import { FireLayer } from './fire';
+import { copyMoving, lerpAngle, Motion, Moving } from './motion';
 import { Particles } from './particles';
 import { StormLayer } from './storm';
 import { PlantLayer } from './plant';
@@ -69,18 +70,13 @@ export interface Snapshot {
   heading: number;
   pitch: number;
   roll: number;
+  /** Everything else that moves. */
+  moving: Moving;
 }
 
 export function snapshot(g: Game): Snapshot {
   const c = g.copter;
-  return { x: c.x, y: c.y, z: c.z, heading: c.heading, pitch: c.pitch, roll: c.roll };
-}
-
-function lerpAngle(a: number, b: number, t: number): number {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return a + d * t;
+  return { x: c.x, y: c.y, z: c.z, heading: c.heading, pitch: c.pitch, roll: c.roll, moving: copyMoving(g) };
 }
 
 function skyDome(): THREE.Mesh {
@@ -171,6 +167,8 @@ export class SceneView {
   private height = 1;
   private padBeacons: Beacon[] = [];
   private wreck: Wreck;
+  /** Where things are between the last two ticks. */
+  private readonly motion = new Motion();
   private fire: FireLayer;
   private storm: StormLayer;
   private plant: PlantLayer;
@@ -544,10 +542,13 @@ export class SceneView {
     return this.cameraMode;
   }
 
-  /** Draws one frame, interpolating the copter between two ticks. */
+  /** Draws one frame, interpolating everything that moves between two ticks. */
   render(prev: Snapshot, cur: Snapshot, alpha: number, dt: number): void {
     const g = this.game;
     this.time += dt;
+    const { motion } = this;
+    motion.set(prev.moving, alpha);
+    const swellTick = g.tick - motion.lag;
     this.fx.begin(this.camera, g.wind);
     const x = prev.x + (cur.x - prev.x) * alpha;
     const y = prev.y + (cur.y - prev.y) * alpha;
@@ -589,9 +590,10 @@ export class SceneView {
     m.navLights.beacon.visible = engineOn && this.time % 1 < 0.5;
 
     // Blob shadow on whatever is below.
-    const agl = y - 16 - c.groundY;
+    const { groundY } = motion.of(c);
+    const agl = y - 16 - groundY;
     this.blob.visible = !this.wreck.active;
-    this.blob.position.set(x, c.groundY + 0.8, z);
+    this.blob.position.set(x, groundY + 0.8, z);
     const s = THREE.MathUtils.clamp(1 - agl / 400, 0.3, 1);
     this.blob.scale.setScalar(s);
     (this.blob.material as THREE.MeshBasicMaterial).opacity = 0.32 * s;
@@ -618,9 +620,10 @@ export class SceneView {
     m.fin.rotation.x = c.damage > 60 && engineOn ? Math.sin(this.time * 47) * 0.05 * ((c.damage - 60) / 40) : 0;
     this.wreck.update(dt);
     // Buoys: bob with the swell and tip over with their sway.
-    g.buoys.forEach((b, i) => {
+    g.buoys.forEach((state, i) => {
+      const b = motion.of(state);
       const v = this.buoys[i];
-      v.root.position.set(b.x, g.buoyY(b) - 4, b.z);
+      v.root.position.set(b.x, g.buoyY(state, motion.lag) - 4, b.z);
       const ang = (b.sway * Math.PI) / 180;
       v.tilt.rotation.set(Math.cos(b.swayAxis) * ang, 0, Math.sin(b.swayAxis) * ang);
       const lit = b.rung || Math.floor(this.time * 2 + i) % 2 === 0;
@@ -642,16 +645,16 @@ export class SceneView {
     this.renderWinch(alpha);
     this.renderSurvivors(dt);
     this.renderTraffic(dt);
-    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, g.island, this.time, dt);
-    this.plant.update(g, this.man, new THREE.Vector3(x, y, z), this.time, dt);
-    this.snow.update(g, new THREE.Vector3(x, y, z), dt);
-    this.arctic.update(g, this.time, dt);
+    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, g.island, motion, this.time, dt);
+    this.plant.update(g, this.man, new THREE.Vector3(x, y, z), motion, this.time, dt);
+    this.snow.update(g, new THREE.Vector3(x, y, z), motion, dt);
+    this.arctic.update(g, motion, this.time, dt);
     this.volcano.update(g, this.time, dt);
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * (g.level.storm ? 0.2 : 0.02)) * 200;
     this.animateAmbient(dt, alpha, prev, cur);
-    this.world.sea.update(this.time, g.tick, g.island.swell);
+    this.world.sea.update(this.time, swellTick, g.island.swell);
 
     if (this.wreck.active) {
       // Circle slowly round the wreck, pulling back a little.
@@ -668,7 +671,7 @@ export class SceneView {
     this.sky.position.copy(this.camera.position);
     SWAY.uCam.value.copy(this.camera.position);
     SWAY.uTarget.value.set(x, y, z);
-    this.storm.update(g, this.camera, this.time, dt);
+    this.storm.update(g, this.camera, motion, this.time, dt);
     this.particles.update(dt, this.camera);
 
     if (this.cascades) this.cascades.update();
@@ -698,8 +701,12 @@ export class SceneView {
       b.marker.rotation.y = this.time * 1.5;
       (b.marker.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.6 * near;
     };
-    g.buoys.forEach((b, i) => place(this.buoyBeacons[i], !b.rung, b.x, g.buoyY(b), b.z, 75, i));
-    g.pickups.forEach((p, i) => {
+    g.buoys.forEach((state, i) => {
+      const b = this.motion.of(state);
+      place(this.buoyBeacons[i], !b.rung, b.x, g.buoyY(state, this.motion.lag), b.z, 75, i);
+    });
+    g.pickups.forEach((state, i) => {
+      const p = this.motion.of(state);
       if (this.pickupBeacons[i]) place(this.pickupBeacons[i], p.state === 'waiting', p.x, p.y, p.z, 60, i + 7);
     });
     g.island.helipads.forEach((p, i) => {
@@ -737,14 +744,15 @@ export class SceneView {
       this.cable.scale.set(1, Math.max(0.01, span.length()), 1);
       this.cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), span.normalize());
     }
-    this.game.pickups.forEach((p, i) => {
+    this.game.pickups.forEach((state, i) => {
+      const p = this.motion.of(state);
       const m = this.pickups[i];
       m.visible = p.state !== 'delivered' && !(p.state === 'cable' && this.wreck.active);
       if (p.state === 'cable') {
         m.position.set(gx, gy - WINCH.feet - 12, gz);
         m.rotation.z = Math.sin(this.time * 3 + i) * 0.15;
       } else if (p.floating) {
-        m.position.set(p.x, this.game.island.swellAt(p.x, p.z) - 2.5 + Math.sin(this.time * 1.6 + i) * 1.2, p.z);
+        m.position.set(p.x, this.game.island.swellAt(p.x, p.z, this.game.tick - this.motion.lag) - 2.5 + Math.sin(this.time * 1.6 + i) * 1.2, p.z);
         m.rotation.z = Math.sin(this.time * 1.1 + i) * 0.12;
       } else {
         m.position.set(p.x, p.y, p.z);
@@ -756,13 +764,16 @@ export class SceneView {
   private renderSurvivors(dt: number): void {
     const t = this.time;
     const g = this.game;
+    const { motion } = this;
+    const swellTick = g.tick - motion.lag;
     // On the ship they walk to the bridge.
     const hq = g.island.obstacles.find((o) => o.kind === 'hq' || o.kind === 'shipPart');
     this.rafts.forEach((r, k) => {
-      r.position.y = g.island.swellAt(r.position.x, r.position.z) + Math.sin(t * 1.6 + k) * 1.2;
+      r.position.y = g.island.swellAt(r.position.x, r.position.z, swellTick) + Math.sin(t * 1.6 + k) * 1.2;
       r.rotation.z = Math.sin(t * 1.1 + k) * 0.06;
     });
-    g.survivors.forEach((s, i) => {
+    g.survivors.forEach((state, i) => {
+      const s = motion.of(state);
       const v = this.survivors[i];
       const bob = s.raft ? Math.sin(t * 1.6 + (s.raftIndex ?? i)) * 1.2 : 0;
       v.root.visible = s.state !== 'aboard' && !(s.state === 'cable' && this.wreck.active);
@@ -783,7 +794,7 @@ export class SceneView {
       } else if (s.state === 'waiting' && s.carrier !== undefined) {
         // Hanging from the rope ladder under the yellow helicopter, legs kicking.
         v.root.position.set(s.x, s.y, s.z);
-        v.root.rotation.set(Math.sin(t * 1.3 + i) * 0.08, g.traffic[s.carrier].heading * -1, Math.sin(t * 1.7) * 0.08);
+        v.root.rotation.set(Math.sin(t * 1.3 + i) * 0.08, motion.of(g.traffic[s.carrier]).heading * -1, Math.sin(t * 1.7) * 0.08);
         v.arms[0].rotation.set(0, 0, -(Math.PI - 0.15));
         v.arms[1].rotation.set(0, 0, Math.PI - 0.15);
         v.elbows[0].rotation.z = 0;
@@ -851,7 +862,7 @@ export class SceneView {
   private renderTraffic(dt: number): void {
     const g = this.game;
     this.traffic.forEach((v, i) => {
-      const tr = g.traffic[i];
+      const tr = this.motion.of(g.traffic[i]);
       const m = v.model;
       m.root.visible = tr.state !== 'sunk';
       m.root.position.set(tr.x, tr.y, tr.z);
@@ -869,7 +880,7 @@ export class SceneView {
       v.ladder.visible = !!rider && tr.state === 'fly';
       if (rider) {
         const top = tr.y - 12;
-        const bottom = rider.y + 24;
+        const bottom = this.motion.of(rider).y + 24;
         v.ladder.position.set(tr.x, top, tr.z);
         v.ladder.scale.set(1, Math.max(1, top - bottom), 1);
       }
@@ -926,18 +937,19 @@ export class SceneView {
   /** Lighthouse beams, moored boats, sailing boats and seagulls. */
   private animateAmbient(dt: number, alpha: number, prev: Snapshot, cur: Snapshot): void {
     const t = this.time;
+    const swellTick = this.game.tick - this.motion.lag;
     for (const b of this.world.beams) b.rotation.y = t * 0.8;
     for (const f of this.world.flares) {
       const p = f.getWorldPosition(new THREE.Vector3());
       this.fx.fire(p.x, p.y - 4, p.z, 26, 7, dt, 0.5);
     }
     for (const f of this.world.floaters) {
-      f.obj.position.y = f.baseY + this.game.island.swellAt(f.obj.position.x, f.obj.position.z) + Math.sin(t * 1.4 + f.phase) * 1.5;
+      f.obj.position.y = f.baseY + this.game.island.swellAt(f.obj.position.x, f.obj.position.z, swellTick) + Math.sin(t * 1.4 + f.phase) * 1.5;
       f.obj.rotation.z = Math.sin(t * 1.1 + f.phase) * 0.04;
     }
     for (const s of this.world.sailboats) {
       const a = s.phase + t * s.speed;
-      s.obj.position.set(Math.cos(a) * s.radius, this.game.island.swellAt(Math.cos(a) * s.radius, Math.sin(a) * s.radius) + Math.sin(t * 1.2 + s.phase) * 1.2, Math.sin(a) * s.radius);
+      s.obj.position.set(Math.cos(a) * s.radius, this.game.island.swellAt(Math.cos(a) * s.radius, Math.sin(a) * s.radius, swellTick) + Math.sin(t * 1.2 + s.phase) * 1.2, Math.sin(a) * s.radius);
       s.obj.rotation.y = -(a + Math.PI / 2);
       s.obj.rotation.x = 0.06 + Math.sin(t * 0.9 + s.phase) * 0.03;
     }
