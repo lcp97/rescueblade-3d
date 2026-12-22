@@ -3,6 +3,7 @@ import { BLACK_COPTER } from '../sim/constants';
 import type { Game } from '../sim/game';
 import { TileType } from '../sim/level';
 import { BLACK, buildCopter, CopterModel } from './copter';
+import type { Motion } from './motion';
 import type { Effects } from './effects';
 import { buildBazooka, buildClaw, buildWinchMan, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead, buildWhale } from './models';
 import { buildSoldier, Person } from './people';
@@ -33,8 +34,6 @@ export class ArcticLayer {
   private guy: { root: THREE.Group; legs: THREE.Object3D[] } | null = null;
   private black: { model: CopterModel; claw: { root: THREE.Group; prongs: THREE.Group[] }; cable: THREE.Mesh; rotor: number } | null = null;
   private spoutTime = 0;
-  private smooth = new THREE.Vector3();
-  private missileSmooth = new THREE.Vector3();
 
   constructor(private readonly scene: THREE.Scene, private readonly fx: Effects) {
     scene.add(this.group);
@@ -110,7 +109,6 @@ export class ArcticLayer {
       const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 5).translate(0, -0.5, 0), new THREE.MeshLambertMaterial({ color: 0x2a2d38 }));
       this.group.add(cable);
       this.black = { model, claw, cable, rotor: 0 };
-      this.smooth.set(game.blackCopter.x, game.blackCopter.y, game.blackCopter.z);
     }
     if (game.volcanoGuy) {
       this.guy = buildWinchMan();
@@ -118,21 +116,22 @@ export class ArcticLayer {
     }
   }
 
-  update(game: Game, time: number, dt: number): void {
+  update(game: Game, motion: Motion, time: number, dt: number): void {
     if (!game.level.sea && !game.level.volcano) return;
     const isl = game.island;
-    const k = 1 - Math.exp(-dt * 25);
-    game.warheads.forEach((h, i) => {
+    game.warheads.forEach((state, i) => {
+      const h = motion.of(state);
       const m = this.warheads[i];
       m.visible = h.state !== 'home';
       m.position.set(h.x, h.y, h.z);
       // Spinning loose while it is unscrewed.
       if (h.state === 'stuck') m.rotation.y = h.pull * 0.4;
     });
-    game.bergs.forEach((st, i) => {
+    game.bergs.forEach((state, i) => {
+      const st = motion.of(state);
       const m = this.bergs[i];
       const t = Math.hypot(st.tx, st.tz);
-      const bob = isl.swellAt(isl.bergs[i].x, isl.bergs[i].z) * 0.5;
+      const bob = isl.swellAt(isl.bergs[i].x, isl.bergs[i].z, game.tick - motion.lag) * 0.5;
       m.position.y = bob;
       if (t > 1e-4) m.quaternion.setFromAxisAngle(new THREE.Vector3(st.tz / t, 0, -st.tx / t), (-t * Math.PI) / 180);
       else m.quaternion.identity();
@@ -142,8 +141,9 @@ export class ArcticLayer {
         this.fx.blow('snow', b.x + Math.cos(a) * 30, b.top + 2, b.z + Math.sin(a) * 30, Math.cos(a), Math.sin(a), dt, 16);
       }
     });
-    const c = game.copter;
-    game.bergEnemies.forEach((e, i) => {
+    const c = motion.of(game.copter);
+    game.bergEnemies.forEach((state, i) => {
+      const e = motion.of(state);
       const p = this.soldiers[i];
       p.root.visible = e.state !== 'sunk';
       p.root.position.set(e.x, e.y, e.z);
@@ -162,18 +162,16 @@ export class ArcticLayer {
       }
     });
 
-    const ms = game.missile;
+    // A new missile does not glide over from where the last one burst.
+    const ms = game.missile.age <= 1 ? game.missile : motion.of(game.missile);
     if (this.missile) {
       const mr = this.missile.root;
       mr.visible = ms.state === 'fly';
       if (ms.state === 'fly') {
-        if (ms.age <= 1) this.missileSmooth.set(ms.x, ms.y, ms.z);
-        this.missileSmooth.lerp(new THREE.Vector3(ms.x, ms.y, ms.z), k);
-        mr.position.copy(this.missileSmooth);
-        mr.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(ms.dx, ms.dy, ms.dz));
+        mr.position.set(ms.x, ms.y, ms.z);
+        mr.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(ms.dx, ms.dy, ms.dz).normalize());
         this.missile.flame.scale.set(0.8 + Math.random() * 0.6, 1, 1);
-        const at = this.missileSmooth;
-        this.fx.rocket(at.x - ms.dx * 8, at.y - ms.dy * 8, at.z - ms.dz * 8, ms.dx, ms.dy, ms.dz, dt);
+        this.fx.rocket(ms.x - ms.dx * 8, ms.y - ms.dy * 8, ms.z - ms.dz * 8, ms.dx, ms.dy, ms.dz, dt);
       }
       if (ms.state === 'boom' && !this.boomed) {
         const surf = isl.surfaceAt(ms.x, ms.z);
@@ -186,7 +184,7 @@ export class ArcticLayer {
     const wh = game.whale;
     const ws = isl.whale;
     if (this.whale && wh && ws) {
-      this.whale.body.rotation.x = (wh.tilt * Math.PI) / 180;
+      this.whale.body.rotation.x = (motion.of(wh).tilt * Math.PI) / 180;
       this.whale.root.position.y = -4 + Math.sin(time * 0.8) * 2;
       // A blow from the spout every few seconds while it waits.
       this.spoutTime += dt;
@@ -196,28 +194,27 @@ export class ArcticLayer {
       }
     }
 
-    const b = game.blackCopter;
+    const b = game.blackCopter && motion.of(game.blackCopter);
     if (this.black && b) {
       const m = this.black.model;
-      this.smooth.lerp(new THREE.Vector3(b.x, b.y, b.z), k);
-      m.root.position.copy(this.smooth);
+      m.root.position.set(b.x, b.y, b.z);
       m.root.rotation.y = -b.heading;
       m.body.rotation.set(-b.vx * 0, 0, (-Math.min(6, Math.hypot(b.vx, b.vz)) * 3 * Math.PI) / 180);
       this.black.rotor += 40 * dt;
       m.rotor.rotation.y = this.black.rotor;
       m.tailRotor.rotation.z = this.black.rotor * 1.7;
       m.navLights.beacon.visible = time % 1 < 0.5;
-      const clawY = this.smooth.y - BLACK_COPTER.clawDrop - b.claw;
+      const clawY = b.y - BLACK_COPTER.clawDrop - b.claw;
       const cl = this.black.claw;
-      cl.root.position.set(this.smooth.x, clawY + 9, this.smooth.z);
+      cl.root.position.set(b.x, clawY + 9, b.z);
       const open = b.got ? 0.05 : 0.5;
       for (const p of cl.prongs) p.rotation.z = open;
-      const top = this.smooth.y - 10;
-      this.black.cable.position.set(this.smooth.x, top, this.smooth.z);
+      const top = b.y - 10;
+      this.black.cable.position.set(b.x, top, b.z);
       this.black.cable.scale.set(1, Math.max(1, top - clawY - 12), 1);
     }
 
-    const guy = game.volcanoGuy;
+    const guy = game.volcanoGuy && motion.of(game.volcanoGuy);
     if (this.guy && guy) {
       const m = this.guy;
       const hanging = guy.state === 'claw';

@@ -3,6 +3,7 @@ import { FIRE, NOZZLE, TICK_RATE } from '../sim/constants';
 import type { FireState, HoseState } from '../sim/game';
 import type { Island } from '../sim/island';
 import { TileType } from '../sim/level';
+import type { Motion } from './motion';
 import type { Effects } from './effects';
 import { buildBurntPalm, buildDebris, buildNozzle } from './models';
 
@@ -65,7 +66,7 @@ export class FireLayer {
     });
   }
 
-  update(fires: FireState[], hose: HoseState | null, copter: { x: number; y: number; z: number }, island: Island, time: number, dt: number): void {
+  update(fires: FireState[], hoseState: HoseState | null, copter: { x: number; y: number; z: number }, island: Island, motion: Motion, time: number, dt: number): void {
     const fx = this.fx;
     fires.forEach((f, i) => {
       const v = this.fires[i];
@@ -87,8 +88,9 @@ export class FireLayer {
       }
     });
 
-    this.nozzle.visible = !!hose;
-    if (!hose) return;
+    this.nozzle.visible = !!hoseState;
+    if (!hoseState) return;
+    const hose = motion.of(hoseState);
     this.nozzle.position.set(copter.x, copter.y - 12, copter.z);
     const swing = Math.hypot(hose.swingX, hose.swingZ);
     const ang = (swing * Math.PI) / 180;
