@@ -1,5 +1,6 @@
 import { copterPoint, rotorProbes, sphereContact } from './collide';
 import { AUTOROTATION, COLLISION, COPTER, ETL, GROUND_EFFECT, REMAKE, SLOPE } from './constants';
+import { galePush } from './gale';
 import { Island } from './island';
 import { TileType } from './level';
 
@@ -192,12 +193,10 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   if (c.y > COPTER.ceiling) c.vy -= (c.y - COPTER.ceiling) * COPTER.ceilingSpring;
 
   // Soft border of the play area (not in the original: the strip looped).
-  const r = Math.hypot(c.x, c.z);
-  if (r > island.playRadius) {
-    const push = (r - island.playRadius) * 0.004;
-    c.vx -= (c.x / r) * push;
-    c.vz -= (c.z / r) * push;
-  }
+  const [gx, gy, gz] = galePush(island, c.x, c.z, island.tick);
+  c.vx += gx;
+  c.vz += gz;
+  if (c.contact === 'none') c.vy += gy;
 
   // DoFly
   if (c.fuel > 0) {

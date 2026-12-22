@@ -117,7 +117,8 @@ export class StormLayer {
     }
   }
 
-  update(game: Game, camera: THREE.Camera, motion: Motion, time: number, dt: number): void {
+  /** `wind`: what drives the rain, snow or ash (px/tick²). */
+  update(game: Game, camera: THREE.Camera, motion: Motion, time: number, dt: number, wind: { x: number; z: number }): void {
     const cam = camera.position;
     if (this.moon.visible) {
       // Far away above the horizon, always facing the camera.
@@ -140,17 +141,17 @@ export class StormLayer {
       this.l.sun.intensity = this.base.sun * 0.55 + flash * 1;
       this.l.sky.flash(flash * 0.3, flash * 0.75, flash);
       this.drawBolts(game, camera, dt);
-      this.weather.update(cam, game.wind, 1 + flash, dt);
+      this.weather.update(cam, wind, 1 + flash, dt);
       return;
     }
-    this.weather.update(cam, game.wind, 1, dt);
+    this.weather.update(cam, wind, 1, dt);
     if (!this.on) return;
     const flash = this.flash(game);
     // A flash lights the clouds and the sea a cold blue-white; it does not bring the day back.
     this.l.hemi.intensity = this.base.hemi * 0.4 + flash * 1.5;
     this.l.sun.intensity = this.base.sun * 0.18 + flash * 1.1;
     this.l.sky.flash(flash * 1.2, flash * 1.3, flash * 1.6);
-    this.weather.update(cam, game.wind, 0.55 + flash * 0.9, dt);
+    this.weather.update(cam, wind, 0.55 + flash * 0.9, dt);
     this.drawBolts(game, camera, dt);
     this.rainOnGround(game, camera, dt);
   }

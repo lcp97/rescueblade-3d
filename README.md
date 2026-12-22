@@ -47,6 +47,7 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 - Translational lift: past about 1.5 px per tick of forward speed the rotor bites clean air, so the copter climbs better and burns less fuel ("Translational lift" in the HUD); hovering high above the ground, out of ground effect, sinks slowly and costs a little more fuel.
 - Autorotation: when the tank runs dry the engine stops but the rotor keeps turning in the airflow. The copter glides down (gliding forward sinks slower), the HUD shows the rotor speed, and holding climb just before touchdown flares the landing by trading the rotor's spin for lift. Land on a helipad to refuel and carry on; stranded on the ground with an empty tank, the mission fails.
 - Landing aids: the skids' suspension compresses on touchdown, and a descent meter with a green, a yellow and a red band shows how hard the touchdown would be: yellow is close to the hard-landing limit, red is past it ("Too fast").
+- Strong wind at the end of the map (`src/sim/gale.ts`, `src/render/gale.ts`): it blows back towards the island in gusts, on average as hard as a steady wind, so it turns the copter back at the same place. The copter leans, rocks and bucks in each gust and the winch man swings on his cable; drawn lines of wind rush past and curl over, spray and foam are torn off the sea, leaves, snow or ash fly by, the rain slants, the wind howls and the gamepad shakes. The wind gauge shows it.
 - Rotor wash: rings of spray and foam on the water, clouds of sand, snow or ash off the ground and blades of grass thrown up, a rippling ring of flattened grass under a low copter, palms, trees, bushes, grass and umbrellas bending away from the rotor and swaying in the wind.
 - A copter with a shape: the hull, the tail boom and the rotor disc collide with tree trunks, rocks, umbrella poles, buildings, rigs, ships and hillsides. Bumps bounce the copter back and cost damage by the closing speed; the rotor hitting something hard is a strike ("Rotor strike!", 6%); cutting into a tree crown showers leaves and slows the copter. Roofs, decks and pads are landing spots only from above: from the side they are walls.
 - Landing on slopes: the skids touch the ground at their ends and middles, so the copter sits tilted on a slope. Past 24° it slides downhill; set down across a slope steeper than 32° (or 38° nose up or down) and it tips over.
@@ -161,7 +162,7 @@ On `medium` a flight draws roughly 1 to 1.4 million triangles a frame, and 2.3 t
 ## Differences from the original, on purpose
 
 - Free flight on two horizontal axes plus turning, so the tilt returns to level when no direction is held (the original kept its tilt).
-- The world is an island, not an endless loop: a soft wind pushes you back past the edge of the play area.
+- The world is an island, not an endless loop: a strong wind pushes you back past the edge of the play area.
 - Only the Simplified controls of the original are implemented.
 - Bell buoys are solid: the copter bounces off them and can ring them by bumping.
 - The copter is more than a point: hull, tail and rotor collide with scenery and buildings, and it sits tilted on slopes (the original only tested the ground under its centre).

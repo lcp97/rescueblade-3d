@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Game } from '../sim/game';
+import { galeAt } from '../sim/gale';
 import { solidsOf, sphereVsBox, sphereVsSolid } from '../sim/collide';
 import { buildBuoy, buildChest, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan } from './models';
 import { buildCopter, CopterModel, YELLOW } from './copter';
@@ -10,6 +11,7 @@ import { TileType } from '../sim/level';
 import type { Person } from './people';
 import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
 import { Effects, Surface } from './effects';
+import { dance, GaleLayer } from './gale';
 import { FireLayer } from './fire';
 import { copyMoving, lerpAngle, Motion, Moving } from './motion';
 import { Particles } from './particles';
@@ -117,6 +119,9 @@ export class SceneView {
   private lastTick = -1;
   private lastDip = -1;
   private shakeAmp = 0;
+  /** How hard the gale blows on the copter right now, 0..1, and how much it is thrown about by it. */
+  private gust = 0;
+  private danced = 0;
   /** Camera shake on/off (options). */
   shakeEnabled = true;
   private buoyBeacons: Beacon[] = [];
@@ -139,6 +144,7 @@ export class SceneView {
   private readonly motion = new Motion();
   private fire: FireLayer;
   private storm: StormLayer;
+  private gale: GaleLayer;
   private plant: PlantLayer;
   private snow: SnowLayer;
   private arctic: ArcticLayer;
@@ -176,6 +182,7 @@ export class SceneView {
     this.scene.add(this.sun, this.sun.target);
     this.particles = new Particles(this.scene, { sun: this.sun, hemi });
     this.fx = new Effects(this.particles);
+    this.gale = new GaleLayer(this.scene, this.fx);
     this.storm = new StormLayer({ hemi, sun: this.sun, sky: this.sky, scene: this.scene }, this.fx);
 
     this.world = this.buildLevel();
@@ -399,6 +406,7 @@ export class SceneView {
     }
     this.camInit = false;
     this.particles.clear();
+    this.gale.clear();
     this.resetGulls();
     this.wreck.reset();
     this.copter.root.visible = true;
@@ -466,6 +474,7 @@ export class SceneView {
     void setSurfaceQuality(q);
     this.particles.setQuality(q);
     this.storm.setQuality(q);
+    this.gale.setQuality(q);
     // High: ambient occlusion, glow, colour grade and cascaded shadows.
     const fancy = q === 'high' && this.fancyAllowed;
     if (fancy && !this.post) {
@@ -560,6 +569,10 @@ export class SceneView {
     motion.set(prev.moving, alpha);
     const swellTick = g.tick - motion.lag;
     this.fx.begin(this.camera, g.wind);
+    // The strong wind at the end of the map, where and when this frame is drawn.
+    const galeTick = g.tick - motion.lag;
+    const gale = galeAt(g.island, prev.x + (cur.x - prev.x) * alpha, prev.z + (cur.z - prev.z) * alpha, galeTick);
+    this.gust = gale.strength * (0.3 + 0.7 * gale.gust);
     const x = prev.x + (cur.x - prev.x) * alpha;
     const y = prev.y + (cur.y - prev.y) * alpha;
     const z = prev.z + (cur.z - prev.z) * alpha;
@@ -583,9 +596,18 @@ export class SceneView {
     m.skids.position.y = this.susp;
     m.root.position.set(x, y, z);
     m.root.rotation.y = -heading;
+    // Thrown about by the gale, in the air only.
+    const flying = c0.contact === 'none' && c0.damage < 100;
+    this.danced += ((flying ? 1 : 0) - this.danced) * (1 - Math.exp(-dt * 6));
+    const d = dance(gale, heading, galeTick / TICK_RATE);
+    const w = this.danced;
+    m.root.position.x += (Math.cos(heading) * d.ahead - Math.sin(heading) * d.side) * w;
+    m.root.position.y += d.up * w;
+    m.root.position.z += (Math.sin(heading) * d.ahead + Math.cos(heading) * d.side) * w;
+    m.root.rotation.y -= THREE.MathUtils.degToRad(d.yaw * w);
     m.root.visible = !this.wreck.active;
     this.lastHeading = heading;
-    m.body.rotation.set((roll * Math.PI) / 180, 0, (-pitch * Math.PI) / 180);
+    m.body.rotation.set(THREE.MathUtils.degToRad(roll + d.roll * w), 0, THREE.MathUtils.degToRad(-pitch - d.pitch * w));
     const c = g.copter;
     const engineOn = c.fuel > 0 && c.damage < 100 && g.mission !== 'briefing';
     const spin = g.mission === 'briefing' ? 6 : engineOn ? 38 : 4 + 34 * c.rotor;
@@ -616,8 +638,8 @@ export class SceneView {
       m.root.updateMatrixWorld(true);
       const back = new THREE.Vector3(-1, 0.15, 0).transformDirection(m.body.matrixWorld);
       // Half the copter's own speed: the air drags the smoke behind.
-      const vx = c.vx * TICK_RATE * 0.35;
-      const vz = c.vz * TICK_RATE * 0.35;
+      const vx = c.vx * TICK_RATE * 0.35 + gale.x * this.gust * 260;
+      const vz = c.vz * TICK_RATE * 0.35 + gale.z * this.gust * 260;
       m.exhausts.forEach((e, i) => {
         if (!critical && i > 0) return;
         const at = e.getWorldPosition(new THREE.Vector3());
@@ -681,7 +703,20 @@ export class SceneView {
     this.sky.update(this.time);
     SWAY.uCam.value.copy(this.camera.position);
     SWAY.uTarget.value.set(x, y, z);
-    this.storm.update(g, this.camera, motion, this.time, dt);
+    // Rain, snow and ash are driven by the gale too: 1500 px a second for each px/tick² of wind.
+    this.storm.update(g, this.camera, motion, this.time, dt, { x: g.wind.x + gale.x * this.gust * 0.28, z: g.wind.z + gale.z * this.gust * 0.28 });
+    const { hemi } = this.storm.l;
+    this.gale.update(
+      {
+        gale,
+        at: m.root.position,
+        camera: this.camera,
+        floor: (px, pz) => Math.max(g.island.swellAt(px, pz, swellTick), g.island.terrainHeight(px, pz)),
+        kind: g.level.theme === 'snow' ? 'snow' : g.level.theme === 'volcanic' ? 'ash' : 'water',
+        light: THREE.MathUtils.clamp(0.25 + (hemi.intensity + this.sun.intensity) * 0.25, 0.4, 1),
+      },
+      dt,
+    );
     this.particles.update(dt, this.camera);
 
     this.cascades?.update(this.cut);
@@ -1131,6 +1166,14 @@ export class SceneView {
     this.camLook.lerp(look, 1 - Math.exp(-dt * 8));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    if (this.shakeEnabled && this.gust > 0.01) {
+      // The gale rocks the camera as well, more gently than the copter.
+      const t = this.time;
+      const a = this.gust;
+      this.camera.position.y += a * 2.5 * Math.sin(t * 4.1);
+      this.camera.rotateZ(a * (0.016 * Math.sin(t * 2.3) + 0.007 * Math.sin(t * 6.1 + 1)));
+      this.camera.rotateX(a * 0.005 * Math.sin(t * 5.3 + 2));
+    }
     if (this.shakeAmp > 0.05) {
       const a = this.shakeAmp;
       this.camera.position.x += (Math.random() - 0.5) * a;
