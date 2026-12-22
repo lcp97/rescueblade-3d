@@ -68,9 +68,9 @@ export function buildDeconShip(): THREE.Group {
       { color: WHITE, to: 99 },
     ],
   };
-  root.add(ink(part(shipHull(spec), 0xffffff, PAINT), 1));
+  root.add(ink(part(shipHull(spec), 0xffffff, { ...PAINT, tex: 'hull' }), 1));
   const line = deckLine(spec, 0.4, 0, 40);
-  root.add(part(shade(deckGeo(deckLine(spec, 1.4, -0.3, 40), 10), (p, _n, o) => o.set(0x5f8a7d).multiplyScalar(0.96 + 0.05 * Math.sin(p.x * 0.35))), 0xffffff));
+  root.add(part(shade(deckGeo(deckLine(spec, 1.4, -0.3, 40), 10), (p, _n, o) => o.set(0x5f8a7d).multiplyScalar(0.96 + 0.05 * Math.sin(p.x * 0.35))), 0xffffff, { tex: 'panel' }));
   const at = (x: number): number => {
     let k = 0;
     while (k < line.starboard.length - 2 && line.starboard[k + 1][0] < x) k++;
@@ -96,7 +96,7 @@ export function buildDeconShip(): THREE.Group {
   }
 
   // Superstructure aft: two storeys, the bridge with wings, a funnel, a radar mast.
-  const house = (x: number, y: number, w: number, h: number, d: number, r = 1.6) => root.add(ink(part(block(w, h, d, r, 9).translate(x, y + h / 2, 0), WHITE, PAINT), 0.9));
+  const house = (x: number, y: number, w: number, h: number, d: number, r = 1.6) => root.add(ink(part(block(w, h, d, r, 9).translate(x, y + h / 2, 0), WHITE, { ...PAINT, tex: 'panel' }), 0.9));
   house(-86, D, 66, 19, 52);
   house(-87, D + 19, 60, 17, 46);
   house(-80, D + 36, 44, 16, 50, 2.4);
@@ -128,7 +128,7 @@ export function buildDeconShip(): THREE.Group {
   }
   list.push(T(block(1.4, 14, 9, 0.8).translate(-52.8, D + 8.4, 0), 0x2f7f86, PAINT));
   const oval = (t: number) => Array.from({ length: 28 }, (_, j) => v3(-111 - t * 4 + Math.sin((j / 28) * Math.PI * 2) * (9 - t * 1.4), D + 34 + t * 28, Math.cos((j / 28) * Math.PI * 2) * (7 - t)));
-  root.add(ink(part(banded(loft([0, 0.3, 0.6, 0.85, 1].map(oval), { flip: true }), (p) => p.y, [D + 42, D + 53, D + 58], (p, _f, o) => o.set(p.y < D + 42 ? NAVY : p.y < D + 53 ? YELLOW : p.y < D + 58 ? NAVY : DARK)), 0xffffff, PAINT), 0.8));
+  root.add(ink(part(banded(loft([0, 0.3, 0.6, 0.85, 1].map(oval), { flip: true }), (p) => p.y, [D + 42, D + 53, D + 58], (p, _f, o) => o.set(p.y < D + 42 ? NAVY : p.y < D + 53 ? YELLOW : p.y < D + 58 ? NAVY : DARK)), 0xffffff, { ...PAINT, tex: 'panel' }), 0.8));
   list.push(T(new THREE.CylinderGeometry(6.8, 6.8, 0.4, 28).scale(1.1, 1, 0.88).translate(-115, D + 61.6, 0), 0x17181f));
   for (const z of [-2.4, 2.4]) list.push(T(lathe([[1.7, 0], [1.7, 5], [1.3, 5]], 14).translate(-115, D + 60, z), STEEL_DARK, METAL));
   for (const s of [-1, 1]) {
@@ -191,7 +191,7 @@ export function buildSubmarine(): THREE.Group {
   const prof: [number, number][] = [[1.4, -123], [3.6, -114], [7.4, -102], [11.6, -86], [14.6, -66], [16, -40], [16.2, 0], [16.2, 60], [15.6, 84], [13.6, 102], [10.4, 114], [6, 121.4], [2.4, 124], [0, 124.4]];
   const curve = new THREE.CatmullRomCurve3(prof.map(([r, x]) => v3(x, r, 0)));
   const hull = latheX(curve.getPoints(60).map((p) => [Math.max(0, p.y), p.x] as [number, number]), 44, 80).translate(0, -4, 0);
-  root.add(ink(part(banded(hull, (p) => p.y, [-0.6, 0.8], (p, _f, o) => o.set(p.y < -0.6 ? 0xa8382f : p.y < 0.8 ? 0xe8e4d8 : HULL)), 0xffffff, { gloss: 0.42 }), 1));
+  root.add(ink(part(banded(hull, (p) => p.y, [-0.6, 0.8], (p, _f, o) => o.set(p.y < -0.6 ? 0xa8382f : p.y < 0.8 ? 0xe8e4d8 : HULL)), 0xffffff, { gloss: 0.42, tex: 'panel' }), 1));
   // Casing: the flat walking deck, its sides slotted with limber holes.
   const W = (x: number) => 7.6 * ease(-116, -84, x) * (1 - 0.8 * ease(86, 116, x));
   const ring = (x: number) => {
@@ -221,7 +221,7 @@ export function buildSubmarine(): THREE.Group {
     const x = c > 0 ? Math.pow(c, 0.75) * 15 : -Math.pow(-c, 0.9) * 18;
     return v3(-62 + (x - t * 1.4) * k, 11 + t * 33, Math.sign(Math.sin(a)) * Math.pow(Math.abs(Math.sin(a)), 0.8) * (7.6 - t * 1.4) * k);
   });
-  root.add(ink(part(loft([sail(0, 1.12), sail(0.06, 1.02), sail(0.12), sail(0.5), sail(0.95), sail(1, 0.95), sail(1.01, 0.8)], { caps: true }), HULL, { gloss: 0.42 }), 0.9));
+  root.add(ink(part(loft([sail(0, 1.12), sail(0.06, 1.02), sail(0.12), sail(0.5), sail(0.95), sail(1, 0.95), sail(1.01, 0.8)], { caps: true }), HULL, { gloss: 0.42, tex: 'panel' }), 0.9));
   list.push(T(block(8, 1.2, 6.4, 0.5).translate(-54, 44.2, 0), 0x1b1e28));
   root.add(railing([[-49.6, 44, -3.6], [-49.6, 44, 3.6], [-58, 44, 4.4], [-58, 44, -4.4]], { h: 4, gap: 4, bars: 2, r: 0.26, color: 0xe8e4d8, closed: true }));
   for (let k = -1; k <= 1; k++) list.push(T(block(1.2, 2.6, 2.6, 0.5).applyMatrix4(place(-47.9 - Math.abs(k) * 1.1, 39, k * 3.2, 0, Math.PI - k * 0.5)), 0x5fb0cf, GLASS));
@@ -280,7 +280,7 @@ export function buildWarhead(): THREE.Group {
   const root = new THREE.Group();
   const list: Geos = [];
   const body = lathe([[3.4, 0], [5, 0.6], [5.2, 2], [5.2, 5.6], [5, 7.6], [4.4, 10], [3.4, 12.4], [2, 14.8], [0.9, 16], [0, 16.4]], 28, 60);
-  root.add(ink(part(banded(body, (p) => p.y, [1.4, 3.8, 12, 12.7], (p, _f, o) => o.set(p.y < 1.4 ? 0x3c5243 : p.y < 3.8 ? YELLOW : p.y < 12 ? 0x67906c : p.y < 12.7 ? WHITE : RED)), 0xffffff, { gloss: 0.4 }), 0.35));
+  root.add(ink(part(banded(body, (p) => p.y, [1.4, 3.8, 12, 12.7], (p, _f, o) => o.set(p.y < 1.4 ? 0x3c5243 : p.y < 3.8 ? YELLOW : p.y < 12 ? 0x67906c : p.y < 12.7 ? WHITE : RED)), 0xffffff, { gloss: 0.4, tex: 'panel' }), 0.35));
   for (let k = 0; k < 12; k++) list.push(T(plate([[-1, -1.2], [0.2, -1.2], [1, 1.2], [-0.2, 1.2]], 0.3, 0.05).applyMatrix4(place(Math.sin(k * 0.5236) * 5.2, 2.6, Math.cos(k * 0.5236) * 5.2, 0, k * 0.5236)), DARK));
   for (let k = 0; k < 3; k++) put(badge(1.7), new THREE.Matrix4().makeRotationY(k * 2.094).multiply(place(0, 7.4, 5, -0.16)), list);
   for (let k = 0; k < 8; k++) list.push(T(ball(0.32, 7, 5).translate(Math.sin(k * 0.785 + 0.39) * 5.15, 4.6, Math.cos(k * 0.785 + 0.39) * 5.15), 0xcdd3dc, CHROME));
@@ -355,7 +355,7 @@ export function buildWhale(): { root: THREE.Group; body: THREE.Group } {
       o.setScalar(1 - (groove < 0.35 ? 0.2 : 0) * ease(-14, 8, p.x));
     } else o.setRGB(1, 1, 1).lerp(new THREE.Color(DEEP.r / BLUE.r, DEEP.g / BLUE.g, DEEP.b / BLUE.b), ease(0.2, 1, n.y) * 0.75);
   });
-  body.add(ink(part(painted, 0xffffff, { gloss: 0.6 }), 0.8));
+  body.add(ink(part(painted, 0xffffff, { gloss: 0.6, tex: 'skin' }), 0.8));
   const b: Geos = [];
   const side = (x: number, y: number): number => {
     // Half width of the skin at (x, y).
@@ -415,7 +415,7 @@ export function buildWhale(): { root: THREE.Group; body: THREE.Group } {
     }
     b.push(shade(s < 0 ? mirrored(g) : g, (_p, n, o) => o.copy(n.y > -0.3 ? DEEP : CREAM)));
   }
-  body.add(ink(part(join(b), 0xffffff, { gloss: 0.5 }), 0.5));
+  body.add(ink(part(join(b), 0xffffff, { gloss: 0.5, tex: 'skin' }), 0.5));
   finish(root, { joints: [body], shade: 0.35, cell: 2.2 });
   return { root, body };
 }
@@ -471,7 +471,7 @@ export function buildIceberg(seed: number, radius: number, top: number): THREE.G
     for (let v = 0; v < 3; v++) col.set([c.r, c.g, c.b], (i + v) * 3);
   }
   cliff.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const face = part(cliff, 0xffffff, { gloss: 0.55 });
+  const face = part(cliff, 0xffffff, { gloss: 0.55, tex: 'ice' });
   face.userData.sheer = true;
   root.add(ink(face, 0.9));
   // Snow: a smooth field that rounds over the brink, with wind-blown ripples and tongues down the cliff.
@@ -487,7 +487,7 @@ export function buildIceberg(seed: number, radius: number, top: number): THREE.G
     part(
       shade(loft(snow), (p, m, o) => o.set(0xc3dcf4).lerp(new THREE.Color(0xe8f1f9), Math.min(1, 0.3 + ease(-0.2, 0.8, m.y) * 0.6 + ease(top - 10, top, p.y) * 0.2))),
       0xffffff,
-      SATIN,
+      { ...SATIN, tex: 'snow' },
     ),
   );
   const list: Geos = [];
@@ -512,7 +512,7 @@ export function buildIceberg(seed: number, radius: number, top: number): THREE.G
   // Low drifts on the flat.
   const drifts: Geos = [];
   for (const [a, d, r] of [[0.4, 0.45, 5], [3.9, 0.55, 6.5], [1.7, 0.62, 4.4]]) drifts.push(shade(blob(r, 2, 0.08, a, [1.5, 0.32, 1]).translate(Math.sin(a + seed) * radius * d, top + 0.6, Math.cos(a + seed) * radius * d), (_p, m, o) => o.set(0xc3dcf4).lerp(new THREE.Color(0xe8f1f9), ease(-0.4, 0.5, m.y))));
-  root.add(part(join(drifts), 0xffffff, SATIN));
-  root.add(ink(part(join(list), 0xffffff, { gloss: 0.4 }), 0.5));
+  root.add(part(join(drifts), 0xffffff, { ...SATIN, tex: 'snow' }));
+  root.add(ink(part(join(list), 0xffffff, { gloss: 0.4, tex: 'ice' }), 0.5));
   return finish(root, { receive: true, shade: 0.35, cell: Math.max(1.6, radius / 24) });
 }

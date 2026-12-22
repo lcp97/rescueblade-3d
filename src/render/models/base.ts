@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rng } from '../../sim/island';
-import { ball, banded, block, CHROME, ease, finish, GLASS, hoop, ink, invert, join, LAMP, lathe, loft, METAL, PAINT, part, place, plate, railing, rodGeo, SATIN, shade, tinted, torus, tube, v3, V3 } from '../kit';
+import { ball, banded, block, CHROME, ease, finish, GLASS, hoop, ink, invert, join, LAMP, lathe, loft, METAL, PAINT, part, place, plate, railing, rodGeo, SATIN, shade, surfaced, tinted, torus, tube, v3, V3 } from '../kit';
 import { ModelMaterial, toonUnique } from '../toon';
 import { buildBarrel, buildCrate } from './coast';
 
@@ -135,8 +135,8 @@ export function buildHelipad(radius: number, isBase: boolean): PadModel {
   const root = new THREE.Group();
   const drum = lathe([[radius + 6, -14], [radius + 5, -6.6], [radius + 4.4, -6], [radius + 1.6, -5.4], [radius + 1.4, -1.6], [radius + 2.2, -1.2], [radius + 2.2, -0.2], [radius + 1.6, 0.2], [radius - 1, 0.25]], 64, 25);
   shade(drum, (p, _n, o) => o.set(p.y > -1.3 ? 0xdfdccf : 0xb9b5a8).multiplyScalar(0.94 + 0.06 * Math.sin(Math.atan2(p.x, p.z) * 32)));
-  root.add(ink(part(drum, 0xffffff), 1));
-  const top = new THREE.Mesh(new THREE.CircleGeometry(radius - 0.6, 64), new ModelMaterial({ map: padTexture(isBase) }));
+  root.add(ink(part(drum, 0xffffff, { tex: 'concrete' }), 1));
+  const top = new THREE.Mesh(new THREE.CircleGeometry(radius - 0.6, 64), new ModelMaterial({ map: padTexture(isBase) }, { tex: 'asphalt' }));
   top.rotation.x = -Math.PI / 2;
   top.position.y = 0.3;
   top.receiveShadow = true;
@@ -170,7 +170,7 @@ export function buildHelipad(radius: number, isBase: boolean): PadModel {
   let sock: THREE.Group | null = null;
   if (isBase) {
     // Steps up to the deck.
-    for (let k = 0; k < 4; k++) bits.push(T(block(3.2, 1.8, 13, 0.3).translate(-radius - 5.4 - k * 2.8, -1.4 - k * 1.7, 0), 0xcfcabb));
+    for (let k = 0; k < 4; k++) bits.push(T(block(3.2, 1.8, 13, 0.3).translate(-radius - 5.4 - k * 2.8, -1.4 - k * 1.7, 0), 0xcfcabb, { tex: 'concrete' }));
     bits.push(T(lathe([[3, -6], [3, -3.4], [1.4, -2.6], [0.85, 0], [0.6, 30.4], [0, 30.6]], 12).translate(radius + 10, 0, 0), WHITE, PAINT));
     for (const y of [9, 16, 23]) bits.push(T(new THREE.CylinderGeometry(0.88, 0.88, 3, 12).translate(radius + 10, y, 0), ORANGE, PAINT));
     bits.push(T(ball(1.1, 10, 8).translate(radius + 10, 32.4, 0), 0xff4a3a, LAMP));
@@ -183,7 +183,7 @@ export function buildHelipad(radius: number, isBase: boolean): PadModel {
       const r = 3.9 * (1 - 0.52 * t) * (1 + 0.035 * Math.sin(i * 2.1));
       return Array.from({ length: 16 }, (_, j) => v3(1 + t * 17, Math.cos((j / 16) * Math.PI * 2) * r - t * t * 0.8, Math.sin((j / 16) * Math.PI * 2) * r + 0.35 * Math.sin(i * 0.9) * t));
     };
-    for (let b = 0; b < 5; b++) cloth.push(T(loft([0, 1, 2, 3].map((k) => ring(b * 3 + k)), { flip: true }), b % 2 ? WHITE : ORANGE));
+    for (let b = 0; b < 5; b++) cloth.push(T(loft([0, 1, 2, 3].map((k) => ring(b * 3 + k)), { flip: true }), b % 2 ? WHITE : ORANGE, { tex: 'canvas' }));
     sock.add(part(join(cloth), 0xffffff, { side: THREE.DoubleSide } as object));
     const frame = [T(torus(3.95, 0.24, 20, 5).rotateY(Math.PI / 2).translate(1, 0, 0), DARK, METAL), T(rodGeo([0, -3.9, 0], [0, 3.9, 0], 0.3, 6), DARK, METAL)];
     for (const y of [-3.9, 3.9]) frame.push(T(rodGeo([0, y, 0], [1, y, 0], 0.24, 5), DARK, METAL));
@@ -281,8 +281,8 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
   const add = (g: THREE.BufferGeometry, m?: THREE.Matrix4) => list.push(m ? g.applyMatrix4(m) : g);
 
   // Massing: a stone plinth, the main block, floor bands and a parapet.
-  root.add(ink(part(block(hw * 2, roof, hd * 2, 2.2, 12).translate(0, roof / 2, 0), WALL), 1));
-  add(T(block(hw * 2 + 3, 9, hd * 2 + 3, 0.8, 12).translate(0, 2.5, 0), 0xa9a392));
+  root.add(ink(part(block(hw * 2, roof, hd * 2, 2.2, 12).translate(0, roof / 2, 0), WALL, { tex: 'plaster' }), 1));
+  add(T(block(hw * 2 + 3, 9, hd * 2 + 3, 0.8, 12).translate(0, 2.5, 0), 0xa9a392, { tex: 'concrete' }));
   add(T(block(hw * 2 + 3.4, 1.4, hd * 2 + 3.4, 0.5, 14).translate(0, 7.6, 0), 0xc9c3b2));
   const floor = (roof - 32) / 2;
   const y1 = 31;
@@ -294,7 +294,7 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
   add(T(block(hw * 2 + 4, 4.4, hd * 2 + 4, 1, 14).translate(0, roof - 0.6, 0), ORANGE, SATIN));
   add(T(block(hw * 2 + 5, 1.1, hd * 2 + 5, 0.4, 14).translate(0, roof + 2, 0), WHITE));
   // Roof: gravel with a walkway.
-  add(T(new THREE.BoxGeometry(hw * 2 + 2, 0.8, hd * 2 + 2).translate(0, roof + 2.4, 0), 0xb7b2a4));
+  add(T(new THREE.BoxGeometry(hw * 2 + 2, 0.8, hd * 2 + 2).translate(0, roof + 2.4, 0), 0xb7b2a4, { tex: 'gravel' }));
   const top = roof + 2.8;
   add(T(block(hw * 1.1, 0.5, 9, 0.2).translate(hw * 0.38, top + 0.1, 2), 0x8f8b80));
 
@@ -308,7 +308,7 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
   walls.forEach(({ m, half }, w) => {
     const bays = Math.round((half * 2) / 19);
     const bw = (half * 2 - 6) / bays;
-    for (let k = 0; k <= bays; k++) add(T(block(2.2, roof - 10, 2.6, 0.5).translate(-half + 3 + bw * k, (roof + 8) / 2 - 1, 0.5), 0xe3dccb), m);
+    for (let k = 0; k <= bays; k++) add(T(block(2.2, roof - 10, 2.6, 0.5).translate(-half + 3 + bw * k, (roof + 8) / 2 - 1, 0.5), 0xe3dccb, { tex: 'plaster' }), m);
     for (let k = 0; k < bays; k++) {
       const x = -half + 3 + bw * (k + 0.5);
       for (const [f, y] of [[0, y1 + floor / 2 + 1.4], [1, y2 + floor / 2 + 0.4]] as const) {
@@ -329,11 +329,11 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
   add(T(block(30, 1.8, 13, 0.6).translate(ex, 28.2, 6.4), ORANGE, PAINT), front);
   add(T(block(30.6, 0.7, 13.6, 0.25).translate(ex, 27, 6.4), WHITE), front);
   for (const x of [-13, 13]) add(T(rodGeo([ex + x, 4, 11.4], [ex + x, 27, 11.4], 0.75, 10), 0xe4e7ec, METAL), front);
-  for (let k = 0; k < 3; k++) add(T(block(30 + k * 2, 2.2, 12 + k * 3, 0.4).translate(ex, 6.6 - k * 1.9, 5 + k * 1.4), k ? 0xc4bead : 0xd3cdbd), front);
+  for (let k = 0; k < 3; k++) add(T(block(30 + k * 2, 2.2, 12 + k * 3, 0.4).translate(ex, 6.6 - k * 1.9, 5 + k * 1.4), k ? 0xc4bead : 0xd3cdbd, { tex: 'concrete' }), front);
   for (const s of [-1, 1]) {
     // Planters with clipped bushes.
     add(T(block(6, 5, 5, 0.6).translate(ex + s * 19.6, 6, 6), 0x8f5a3a), front);
-    for (const [dx, dy, r] of [[-1.3, 10.4, 2.5], [1.4, 10.6, 2.6], [0, 12.4, 2.4]]) add(shade(ball(r, 10, 8).translate(ex + s * 19.6 + dx, dy, 6), (p, _n, o) => o.set(0x2f7a3a).lerp(new THREE.Color(0x86c84e), ease(8.5, 14, p.y))), front);
+    for (const [dx, dy, r] of [[-1.3, 10.4, 2.5], [1.4, 10.6, 2.6], [0, 12.4, 2.4]]) add(surfaced(shade(ball(r, 10, 8).translate(ex + s * 19.6 + dx, dy, 6), (p, _n, o) => o.set(0x2f7a3a).lerp(new THREE.Color(0x86c84e), ease(8.5, 14, p.y))), 'foliage'), front);
   }
   for (let d = 0; d < 2; d++) {
     const x = hw - 17 - d * 28;
@@ -363,7 +363,7 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
     return f;
   };
   const cab = top + 7;
-  add(T(facets(loft([oct(18, top - 1), oct(16.5, cab)], { caps: true, flip: true })), WALL));
+  add(T(facets(loft([oct(18, top - 1), oct(16.5, cab)], { caps: true, flip: true })), WALL, { tex: 'plaster' }));
   add(T(facets(loft([oct(20, cab), oct(21, cab + 1), oct(21, cab + 3), oct(19.4, cab + 3.4)], { caps: true, flip: true })), ORANGE, SATIN));
   add(T(facets(loft([oct(18.6, cab + 3.3), oct(21.6, cab + 13)], { flip: true })), 0x4a94b4, GLASS));
   const lo = oct(18.8, cab + 3.3);
@@ -440,7 +440,7 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
     const y = thread(p);
     o.set((y < 44.4 && y > 41) || (x > fx + 5.4 && x < fx + 8.8) ? WHITE : ORANGE);
   });
-  root.add(part(flag, 0xffffff, { side: THREE.DoubleSide } as object));
+  root.add(part(flag, 0xffffff, { side: THREE.DoubleSide, tex: 'canvas' } as object));
 
   const drums: [number, number, number, number][] = [[0xd8462b, 0, 0, 0], [0x2f6fd0, 12, 1, 0], [0xf0b429, 6, 10.6, 0]];
   for (const [c, dx, dz] of drums) {

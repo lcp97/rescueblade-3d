@@ -153,7 +153,7 @@ export function buildWeatherBalloon(): THREE.Group {
     const x = Math.abs(p.x);
     o.set(x > 19 ? 0xe8463a : x > 11 ? 0xfdf8ee : x > 7 ? 0xe8463a : 0xfdf8ee);
   });
-  root.add(ink(part(skin, 0xffffff, { gloss: 0.3 }), 0.5));
+  root.add(ink(part(skin, 0xffffff, { gloss: 0.3, tex: 'canvas' }), 0.5));
   const b: THREE.BufferGeometry[] = [];
   // Inflated tail fins at the back (-x).
   for (let k = 0; k < 4; k++) {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { mergeRigid } from './merge';
+import { mergeRigid, uprightGrain } from './merge';
+import { runsAlong, surfaceId, SurfaceName } from './surfaces';
 import { Look, ModelMaterial, outlineMesh, shadows, toon } from './toon';
 
 /**
@@ -21,9 +22,58 @@ export const PAINT: Look = { gloss: 0.26 };
 export const SATIN: Look = { gloss: 0.12 };
 export const LAMP: Look = { glow: 1 };
 
-/** A mesh with a shared toon material; geometry painted with shade() keeps its paint. */
+const hsl = { h: 0, s: 0, l: 0 };
+const span = v3(0, 0, 0);
+/** The surface of a part that does not name one, guessed from its colour, gloss and size. */
+function guess(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, look: Look): SurfaceName {
+  const gloss = look.gloss ?? 0;
+  if (look.glow || gloss > 0.55) return 'none';
+  if (gloss > 0.3) return 'metal';
+  if (gloss > 0) return 'paint';
+  new THREE.Color(color).getHSL(hsl, THREE.SRGBColorSpace);
+  if (hsl.l < 0.12) return 'none';
+  if (hsl.h > 0.04 && hsl.h < 0.125 && hsl.s > 0.2 && hsl.s < 0.75 && hsl.l < 0.66) return 'wood';
+  // Pale, matt and broad: a wall or a slab.
+  geo.computeBoundingBox();
+  geo.boundingBox!.getSize(span);
+  const broad = [span.x, span.y, span.z].sort((a, b) => b - a)[1] > 7;
+  if (broad && hsl.s < 0.3 && hsl.l > 0.35) return hsl.l > 0.74 ? 'plaster' : 'concrete';
+  return 'paint';
+}
+
+/** Lays the grain of a part along its longest side, unless it already has a direction. */
+function layGrain(geo: THREE.BufferGeometry, tex: SurfaceName | undefined): void {
+  if (geo.attributes.tangent) return;
+  const t = uprightGrain(geo.attributes.position.count);
+  if (runsAlong(tex)) {
+    geo.computeBoundingBox();
+    const d = geo.boundingBox!.getSize(v3(0, 0, 0));
+    const axis = d.y >= d.x && d.y >= d.z ? 1 : d.x >= d.z ? 0 : 2;
+    if (axis !== 1) for (let i = 0; i < t.count; i++) t.setXYZ(i, axis === 0 ? 1 : 0, 0, axis === 2 ? 1 : 0);
+  }
+  geo.setAttribute('tangent', t);
+}
+
+/** Says what a geometry is made of without painting it: for parts coloured with shade() or banded(). */
+export function surfaced(geo: THREE.BufferGeometry, tex: SurfaceName, look: Look = {}): THREE.BufferGeometry {
+  const n = geo.attributes.position.count;
+  const surf = new Float32Array(n * 4);
+  const id = surfaceId(tex) / 255;
+  for (let i = 0; i < n; i++) surf.set([look.gloss ?? 0, look.glow ?? 0, id], i * 4);
+  geo.setAttribute('surf', new THREE.BufferAttribute(surf, 4));
+  layGrain(geo, tex);
+  return geo;
+}
+
+/**
+ * A mesh with a shared toon material; geometry painted with shade() keeps its
+ * paint, and parts of it that already name their surface keep that too.
+ */
 export function part(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, look: Look = {}, x = 0, y = 0, z = 0): THREE.Mesh {
-  const m = new THREE.Mesh(geo, toon(color, { ...look, painted: !!geo.attributes.color }));
+  const painted = !!geo.attributes.color;
+  const tex = look.tex ?? (painted ? undefined : guess(geo, color, look));
+  if (tex) layGrain(geo, tex);
+  const m = new THREE.Mesh(geo, toon(color, { ...look, tex, painted }));
   m.position.set(x, y, z);
   return m;
 }
@@ -154,10 +204,11 @@ export function geometry(pos: number[], idx: number[], nor?: number[]): THREE.Bu
   return g;
 }
 
-/** Merges geometries of any kind into one indexed geometry (position, normal, and paint if any part has it). */
+/** Merges geometries of any kind into one indexed geometry (position, normal, and paint and surface if any part has them). */
 export function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const painted = list.some((g) => g.attributes.color);
   const surfed = list.some((g) => g.attributes.surf);
+  const grained = list.some((g) => g.attributes.tangent);
   const ready = list.map((src) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', src.attributes.position);
@@ -165,7 +216,8 @@ export function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
     g.setAttribute('normal', src.attributes.normal);
     const n = src.attributes.position.count;
     if (painted) g.setAttribute('color', src.attributes.color ?? new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
-    if (surfed) g.setAttribute('surf', src.attributes.surf ?? new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    if (surfed) g.setAttribute('surf', src.attributes.surf ?? new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+    if (grained) g.setAttribute('tangent', src.attributes.tangent ?? uprightGrain(n));
     g.setIndex(src.index ?? Array.from({ length: n }, (_, i) => i));
     return g;
   });
@@ -203,6 +255,8 @@ export function rodGeo(a: THREE.Vector3 | V3, b: THREE.Vector3 | V3, r0: number,
   const d = q.clone().sub(p);
   const len = d.length();
   const g = new THREE.CylinderGeometry(r1, r0, len, segs, 1);
+  // The grain runs along the rod.
+  g.setAttribute('tangent', uprightGrain(g.attributes.position.count));
   const m = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, d.normalize()));
   return g.applyMatrix4(m.setPosition(p.clone().add(q).multiplyScalar(0.5)));
 }
@@ -423,10 +477,7 @@ export function shade(geo: THREE.BufferGeometry, fn: (p: THREE.Vector3, n: THREE
 /** The whole geometry in one colour, for parts painted in several colours and joined. */
 export function tinted(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, look: Look = {}): THREE.BufferGeometry {
   const c = new THREE.Color(color);
-  const n = geo.attributes.position.count;
-  const surf = new Float32Array(n * 2);
-  for (let i = 0; i < n; i++) surf.set([look.gloss ?? 0, look.glow ?? 0], i * 2);
-  geo.setAttribute('surf', new THREE.BufferAttribute(surf, 2));
+  surfaced(geo, look.tex ?? guess(geo, color, look), look);
   return shade(geo, (_p, _n, out) => out.copy(c));
 }
 

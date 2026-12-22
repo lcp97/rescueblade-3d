@@ -328,7 +328,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
 
   // -- Hull: fuselage and cowling in one textured mesh, windows cut out ------
   const white = (g: THREE.BufferGeometry) => g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
-  const skin = new ModelMaterial({ map: sheet.map, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide });
+  const skin = new ModelMaterial({ map: sheet.map, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide }, { tex: 'paint' });
   skin.glossMap = sheet.gloss;
   skin.inside = new THREE.Color(0x454a57);
   const hull = new THREE.Mesh(white(FUSELAGE.geometry(FUSELAGE_RECT, 76, 48)), skin);

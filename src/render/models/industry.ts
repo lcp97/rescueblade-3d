@@ -50,8 +50,8 @@ export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Me
   // Legs: concrete feet at the waterline, yellow columns with ring stiffeners, splash-zone paint.
   const leg = banded(lathe([[7.6, -72], [7.4, 0], [6.2, 5], [6, 6], [6, deckY - 34], [7.4, deckY - 30], [7.4, deckY - 8]], 22), (p) => p.y, [8, 13, 26], (p, _f, o) => o.set(p.y < 8 ? 0x59503f : p.y < 13 ? DARK : p.y < 26 ? RED : YELLOW));
   for (const [x, z] of legs) {
-    root.add(ink(part(leg.clone(), 0xffffff, PAINT, x, 0, z), 0.8));
-    add(lathe([[7, -3], [9.6, -2], [9.6, 3], [8.6, 4.4], [6, 4.8]], 22).translate(x, 0, z), 0x6d6a62, {});
+    root.add(ink(part(leg.clone(), 0xffffff, { ...PAINT, tex: 'panel' }, x, 0, z), 0.8));
+    add(lathe([[7, -3], [9.6, -2], [9.6, 3], [8.6, 4.4], [6, 4.8]], 22).translate(x, 0, z), 0x6d6a62, { tex: 'concrete' });
     for (const y of [34, 52, 70]) add(hoop(6.2, 0.7, 22, 6).translate(x, y, z), 0xd99f16, PAINT);
   }
   for (let k = 0; k < 4; k++) {
@@ -71,8 +71,8 @@ export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Me
   }
 
   // Lower deck with its machinery, and the main deck on a grid of beams.
-  root.add(ink(part(block(112, 3.6, 112, 0.6, 16).translate(0, deckY - 28, 0), 0x707988, SATIN), 0.7));
-  root.add(ink(part(banded(block(124, 6, 124, 0.8, 14).translate(0, deckY - 3, 0), (p) => p.y, [deckY - 0.7, deckY - 4.6], (p, _f, o) => o.set(p.y > deckY - 0.7 ? 0x7b8695 : p.y > deckY - 4.6 ? YELLOW : STEEL_DARK)), 0xffffff, SATIN), 0.8));
+  root.add(ink(part(block(112, 3.6, 112, 0.6, 16).translate(0, deckY - 28, 0), 0x707988, { ...SATIN, tex: 'panel' }), 0.7));
+  root.add(ink(part(banded(block(124, 6, 124, 0.8, 14).translate(0, deckY - 3, 0), (p) => p.y, [deckY - 0.7, deckY - 4.6], (p, _f, o) => o.set(p.y > deckY - 0.7 ? 0x7b8695 : p.y > deckY - 4.6 ? YELLOW : STEEL_DARK)), 0xffffff, { ...SATIN, tex: 'panel' }), 0.8));
   for (let k = -2; k <= 2; k++) {
     add(new THREE.BoxGeometry(110, 3.4, 1.6).translate(0, deckY - 7.6, k * 26), STEEL_DARK);
     add(new THREE.BoxGeometry(1.6, 3.4, 110).translate(k * 26, deckY - 7.6, 0), STEEL_DARK);
@@ -127,7 +127,7 @@ export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Me
   // Living quarters: two storeys with windows, doors, pipes; the helideck stands on top.
   const qx = 30;
   const qz = 26;
-  root.add(ink(part(block(56, 24, 60, 1.6, 10).translate(qx, deckY + 12, qz), WHITE, PAINT), 0.8));
+  root.add(ink(part(block(56, 24, 60, 1.6, 10).translate(qx, deckY + 12, qz), WHITE, { ...PAINT, tex: 'panel' }), 0.8));
   for (const y of [1.8, 12.4, 22.6]) add(block(57, y === 12.4 ? 1.2 : 1.8, 61, 0.4).translate(qx, deckY + y, qz), y === 12.4 ? STEEL : 0x2c7a82, PAINT);
   const wall = (m: THREE.Matrix4, half: number, door: boolean) => {
     const w: Geos = [];
@@ -200,7 +200,7 @@ export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Me
   for (const s of [-1, 1]) add(rodGeo([57 + s * 3, deckY + 16, -57 + s * 3], [82, deckY + 21, -82], 0.24, 5), DARK), add(rodGeo([57 + s * 3, deckY, -57 + s * 3], [57 + s * 3, deckY + 16, -57 + s * 3], 0.7, 7), RED, PAINT);
   // Mud tanks, containers and drums on the free corner of the deck.
   for (const [x, z, w, h, d, c] of [[-2, -43, 9, 12, 20, 0x3f78c4], [12, -45, 12, 10, 12, 0x9aa3ae], [28, -47, 14, 11, 9, RED], [28, -33, 14, 10, 9, 0x4f9a70]] as const) {
-    add(block(w, h, d, 0.5).translate(x, deckY + h / 2, z), c, PAINT);
+    add(block(w, h, d, 0.5).translate(x, deckY + h / 2, z), c, { ...PAINT, tex: 'panel' });
     const along = w > d;
     const n = Math.floor((along ? w : d) / 1.9) - 1;
     for (let i = 0; i < n; i++) {
@@ -274,10 +274,10 @@ export function buildShipWreck(): THREE.Group {
     const r = Math.max(0, Math.min(0.85, 0.28 * n + ease(14, -2, p.y) * 0.5 - 0.1));
     o.setRGB(1, 1, 1).lerp(new THREE.Color(1.5, 0.72, 0.42), r);
   });
-  root.add(ink(part(hull, 0xffffff, { gloss: 0.1 }), 1));
+  root.add(ink(part(hull, 0xffffff, { gloss: 0.1, tex: 'hull' }), 1));
   const line = deckLine(spec, 0.4, 0);
   const deck = shade(deckGeo(deckLine(spec, 1.6, -0.8), 14), (p, _n, o) => o.set(0x9a7350).multiplyScalar(0.86 + 0.1 * Math.sin(p.x * 0.7) + 0.08 * Math.sin(p.z * 2.1)));
-  root.add(part(deck, 0xffffff));
+  root.add(part(deck, 0xffffff, { tex: 'wood' }));
   for (const side of [line.port, line.starboard]) old(tube(side, 0.95, 60, 6), 0xd9cfba);
   // Bulwark forward, and torn railings along the sides.
   for (const side of [line.port, line.starboard]) {
@@ -305,7 +305,7 @@ export function buildShipWreck(): THREE.Group {
 
   // Bridge aft: three stepped storeys with broken windows, a funnel and radar.
   const house = (x: number, y: number, w: number, h: number, d: number) => {
-    root.add(ink(part(weather(block(w, h, d, 1, 8).translate(x, y + h / 2, 0), x + h, 0.2, 0.3), 0xe7dfce, SATIN), 0.8));
+    root.add(ink(part(weather(block(w, h, d, 1, 8).translate(x, y + h / 2, 0), x + h, 0.2, 0.3), 0xe7dfce, { ...SATIN, tex: 'hull' }), 0.8));
     old(block(w + 2.6, 1.4, d + 2.6, 0.4).translate(x, y + h, 0), 0x7a4a34);
   };
   house(-117, 27, 46, 15, 48);
@@ -328,7 +328,7 @@ export function buildShipWreck(): THREE.Group {
   for (let k = 0; k < 4; k++) pane(-93.8, 34.6, -16.5 + k * 11, Math.PI / 2, 4.4, 4.4);
   old(block(1, 9.6, 5.4, 0.3).translate(-93.8, 32.6, 0), 0x7a4a34);
   const funnel = banded(loft([0, 0.35, 0.7, 1].map((t) => Array.from({ length: 24 }, (_, j) => v3(-128 - t * 5 + Math.sin((j / 24) * Math.PI * 2) * (8.4 - t), 54 + t * 30, Math.cos((j / 24) * Math.PI * 2) * (6.2 - t * 0.6)))), { flip: true }), (p) => p.y, [64, 69, 78], (p, _f, o) => o.set(p.y < 64 ? 0xd9cfba : p.y < 69 ? 0xc4452f : p.y < 78 ? 0xd9cfba : DARK));
-  root.add(ink(part(weather(funnel, 3, 0.25, 0.3), 0xffffff, SATIN), 0.7));
+  root.add(ink(part(weather(funnel, 3, 0.25, 0.3), 0xffffff, { ...SATIN, tex: 'panel' }), 0.7));
   list.push(T(new THREE.CylinderGeometry(6.6, 6.6, 0.4, 24).scale(1.08, 1, 0.8).translate(-132.8, 83.2, 0), 0x17181f));
   old(rodGeo([-112, 68, 0], [-110, 82, 1], 0.8, 8), 0xcfc4ae);
   old(block(1.6, 1.6, 12, 0.4).rotateY(0.5).rotateX(0.24).translate(-110, 82.6, 1), 0xd9cfba);
@@ -345,7 +345,7 @@ export function buildShipWreck(): THREE.Group {
     for (let i = 0; i < 4; i++) {
       if (k === 1 && i > 1) continue;
       if (k === 2 && i > 0) continue;
-      old(block(8.6, 1.8, d + 1, 0.4).translate(x - 13.2 + i * 8.8, 32.6, 0), i % 2 ? 0x9b5638 : 0xa86a46);
+      old(block(8.6, 1.8, d + 1, 0.4).translate(x - 13.2 + i * 8.8, 32.6, 0), i % 2 ? 0x9b5638 : 0xa86a46, { ...SATIN, tex: 'rust' });
     }
     if (k === 1) {
       old(block(8.6, 1.8, d + 1, 0.4).rotateX(0.5).rotateY(0.3).translate(x + 5, 30, 4), 0x9b5638);
@@ -375,7 +375,7 @@ export function buildShipWreck(): THREE.Group {
   old(block(8, 4, 9, 0.6).translate(126, 35.6, 0), 0x6f7d86);
   // Containers that broke loose, one of them open over the rail.
   const box = (m: THREE.Matrix4, c: number) => {
-    const g: Geos = [T(block(26, 10.4, 10, 0.5), c, PAINT)];
+    const g: Geos = [T(block(26, 10.4, 10, 0.5), c, { ...PAINT, tex: 'panel' })];
     for (let i = 0; i < 11; i++) for (const s of [-1, 1]) g.push(T(block(1.1, 8.4, 0.6, 0.15).translate(-11.5 + i * 2.3, 0, s * 5.05), new THREE.Color(c).multiplyScalar(0.82), PAINT));
     for (const s of [-1, 1]) g.push(T(block(0.6, 8.6, 0.6, 0.1).translate(13.1, 0, s * 1.4), 0xd7dbe2, METAL), T(block(0.5, 9, 4.4, 0.1).translate(13, 0, s * 2.4), new THREE.Color(c).multiplyScalar(0.9), PAINT));
     for (const x of [-12.6, 12.6]) for (const y of [-4.8, 4.8]) for (const z of [-4.6, 4.6]) g.push(T(block(1.4, 1.4, 1.4, 0.2).translate(x, y, z), 0x5b4a40));
@@ -435,7 +435,7 @@ export function buildCoolingTower(radius: number, height: number): THREE.Group {
     const low = ease(height * 0.34, foot, p.y) * 0.16;
     o.setRGB(rib - stain - low, rib - stain * 1.05 - low, rib - stain * 1.2 - low * 1.2);
   });
-  root.add(ink(part(painted, 0xffffff), 1));
+  root.add(ink(part(painted, 0xffffff, { tex: 'bigConcrete' }), 1));
   for (const t of [0.34, 0.56]) list.push(T(hoop(rad(height * t) + 0.3, 0.8, 72, 6).translate(0, height * t, 0), CONCRETE_DARK));
   // Legs, the basin they stand in, and the dark packing seen between them.
   list.push(T(lathe([[radius + 4, -8], [radius + 4, 2.6], [radius + 3.2, 3.4], [radius + 1, 3.4], [radius + 0.8, 1]], 64), CONCRETE_DARK));
@@ -517,7 +517,7 @@ export function buildReactor(hw: number, hd: number, height: number): THREE.Grou
   const root = new THREE.Group();
   const list: Geos = [];
   const baseH = height * 0.42;
-  root.add(ink(part(weather(block(hw * 2, baseH, hd * 2, 2, 8).translate(0, baseH / 2, 0), 2, 0.12), CONCRETE), 1));
+  root.add(ink(part(weather(block(hw * 2, baseH, hd * 2, 2, 8).translate(0, baseH / 2, 0), 2, 0.12), CONCRETE, { tex: 'concrete' }), 1));
   list.push(T(block(hw * 2 + 3, 7, hd * 2 + 3, 0.8, 14).translate(0, 1.5, 0), 0x8f8871));
   list.push(T(block(hw * 2 + 3, 4.4, hd * 2 + 3, 0.9, 14).translate(0, baseH - 1.4, 0), 0x2c7a82, SATIN), T(block(hw * 2 + 4, 1.2, hd * 2 + 4, 0.4, 14).translate(0, baseH + 1.2, 0), WHITE));
   const wall = (m: THREE.Matrix4, half: number, front: boolean) => {
@@ -558,7 +558,7 @@ export function buildReactor(hw: number, hd: number, height: number): THREE.Grou
     const d = Math.hypot(a - 0.7, (p.y - baseH - 26) * 0.035) + 0.08 * Math.sin(a * 23) + 0.05 * Math.sin(p.y * 0.9);
     o.set(0xfaf7ee).lerp(new THREE.Color(0x6a6461), ease(0.42, 0.1, d) * 0.7);
   });
-  root.add(ink(part(shell, 0xffffff, { gloss: 0.3 }), 1));
+  root.add(ink(part(shell, 0xffffff, { gloss: 0.3, tex: 'bigConcrete' }), 1));
   for (let k = 0; k < 16; k++) {
     const a = (k / 16) * Math.PI * 2 + 0.1;
     list.push(T(tube(Array.from({ length: 9 }, (_, i) => {
@@ -580,7 +580,7 @@ export function buildReactor(hw: number, hd: number, height: number): THREE.Grou
   const ah = baseH + 18;
   const ax = -hw + 10;
   const az = -hd + 14;
-  root.add(ink(part(weather(block(26, ah, 22, 1.2, 8).translate(ax, ah / 2, az), 5, 0.12), 0xc6bda5), 0.8));
+  root.add(ink(part(weather(block(26, ah, 22, 1.2, 8).translate(ax, ah / 2, az), 5, 0.12), 0xc6bda5, { tex: 'concrete' }), 0.8));
   list.push(T(block(28, 2, 24, 0.5).translate(ax, ah - 0.4, az), RED, PAINT));
   for (let i = 0; i < 3; i++) for (const y of [ah - 9, ah - 18]) list.push(T(block(5, 5.4, 1.2, 0.4).translate(ax - 7 + i * 7, y, az + 11), 0x3a7291, GLASS), T(block(1.2, 5.4, 5, 0.4).translate(ax - 13, y, az - 6 + i * 6), 0x3a7291, GLASS));
   list.push(T(banded(lathe([[3.4, ah], [2.8, ah + 26], [3.3, ah + 26.4], [3.3, ah + 29], [2.5, ah + 29]], 18).translate(ax - 6, 0, az - 4), (p) => p.y, []), WHITE, PAINT));
@@ -631,7 +631,7 @@ function dangerTexture(): THREE.CanvasTexture {
 export function buildRodLab(hw: number, hd: number, height: number, stacks: [number, number, number][]): THREE.Group {
   const root = new THREE.Group();
   const list: Geos = [];
-  root.add(ink(part(weather(block(hw * 2, height, hd * 2, 1.6, 8).translate(0, height / 2, 0), 1, 0.1), 0xeae5d8), 1));
+  root.add(ink(part(weather(block(hw * 2, height, hd * 2, 1.6, 8).translate(0, height / 2, 0), 1, 0.1), 0xeae5d8, { tex: 'corrugated' }), 1));
   // Wall cladding: vertical seams, a coloured skirt, a window band under the roof.
   const wall = (m: THREE.Matrix4, half: number, front: boolean) => {
     const w: Geos = [];
@@ -651,10 +651,10 @@ export function buildRodLab(hw: number, hd: number, height: number, stacks: [num
   wall(place(-hw, 0, 0, 0, -Math.PI / 2), hd, false);
   list.push(T(block(hw * 2 + 2.6, 9, hd * 2 + 2.6, 0.8, 14).translate(0, 3, 0), 0x8f8871));
   list.push(T(block(hw * 2 + 3, 5, hd * 2 + 3, 0.9, 14).translate(0, height - 2.4, 0), 0x2c7a82, SATIN), T(block(hw * 2 + 4, 1.2, hd * 2 + 4, 0.4, 14).translate(0, height + 0.2, 0), WHITE));
-  list.push(T(new THREE.BoxGeometry(hw * 2 - 2, 0.6, hd * 2 - 2).translate(0, height + 0.2, 0), 0xb7b2a4));
+  list.push(T(new THREE.BoxGeometry(hw * 2 - 2, 0.6, hd * 2 - 2).translate(0, height + 0.2, 0), 0xb7b2a4, { tex: 'gravel' }));
   // Loading bay across the front with roller doors and striped bollards.
   const bz = hd * 0.5 + 6 + (hd + 10) / 2;
-  list.push(T(block(hw * 2 + 8, 14, hd + 10, 1, 14).translate(0, 7, hd * 0.5 + 6), CONCRETE));
+  list.push(T(block(hw * 2 + 8, 14, hd + 10, 1, 14).translate(0, 7, hd * 0.5 + 6), CONCRETE, { tex: 'concrete' }));
   list.push(T(block(hw * 2 + 10, 1.8, hd + 12, 0.5, 14).translate(0, 14.6, hd * 0.5 + 6), RED, PAINT));
   for (let k = 0; k < 4; k++) {
     const x = -36 + k * 24;
@@ -671,7 +671,7 @@ export function buildRodLab(hw: number, hd: number, height: number, stacks: [num
       const y = top - p.y;
       o.set(p.y < height + 5 ? CONCRETE_DARK : y < 8 ? RED : y < 16 ? WHITE : y < 24 ? RED : y < 32 ? WHITE : CONCRETE);
     });
-    root.add(ink(part(weather(flue.translate(x, 0, z), x, 0.12), 0xffffff, SATIN), 0.9));
+    root.add(ink(part(weather(flue.translate(x, 0, z), x, 0.12), 0xffffff, { ...SATIN, tex: 'brick' }), 0.9));
     list.push(T(new THREE.CylinderGeometry(5.6, 5.6, 0.6, 24).translate(x, top - 3, z), 0x17181f));
     const cy = height + h * 0.55;
     const cr = 8.4 - 2 * 0.52;
@@ -704,7 +704,7 @@ export function buildTransformer(hw: number, hd: number, height: number): THREE.
   const bodyH = height * 0.62;
   const TANK = 0x7f9c93;
   list.push(T(block(hw * 2 + 8, 5, hd * 2 + 10, 0.6).translate(0, 0.5, 0), CONCRETE_DARK));
-  root.add(ink(part(block(hw * 2, bodyH - 3, hd * 2, 1.6, 9).translate(0, bodyH / 2 + 1.5, 0), TANK, PAINT), 0.8));
+  root.add(ink(part(block(hw * 2, bodyH - 3, hd * 2, 1.6, 9).translate(0, bodyH / 2 + 1.5, 0), TANK, { ...PAINT, tex: 'panel' }), 0.8));
   list.push(T(block(hw * 2 + 2.4, 2, hd * 2 + 2.4, 0.5).translate(0, bodyH - 1.4, 0), 0x5f7a72, PAINT));
   const bolts = Math.floor((hw * 2) / 6);
   for (let i = 0; i <= bolts; i++) for (const s of [-1, 1]) list.push(T(new THREE.CylinderGeometry(0.6, 0.6, 0.7, 6).translate(-hw + 1 + (i * (hw * 2 - 2)) / bolts, bodyH - 0.2, s * (hd + 0.4)), 0xcdd3dc, METAL));
@@ -787,7 +787,7 @@ export function buildSteamValve(hw: number, height: number): { root: THREE.Group
 export function buildRodPod(hw: number, hd: number, height: number): THREE.Group {
   const root = new THREE.Group();
   const list: Geos = [];
-  root.add(ink(part(weather(block(hw * 2, height + 6, hd * 2, 1.4, 8).translate(0, height / 2 - 3, 0), 4, 0.12), CONCRETE_DARK), 0.9));
+  root.add(ink(part(weather(block(hw * 2, height + 6, hd * 2, 1.4, 8).translate(0, height / 2 - 3, 0), 4, 0.12), CONCRETE_DARK, { tex: 'concrete' }), 0.9));
   list.push(T(block(hw * 2 + 1.6, 1.8, hd * 2 + 1.6, 0.5).translate(0, height - 0.6, 0), WHITE));
   // Collars of the wells: a machined ring, a glowing lip and the dark water below.
   for (const x of [-hw * 0.5, hw * 0.5]) {

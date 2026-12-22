@@ -3,6 +3,7 @@ import { Game } from '../sim/game';
 import { solidsOf, sphereVsBox, sphereVsSolid } from '../sim/collide';
 import { buildBuoy, buildChest, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan } from './models';
 import { buildCopter, CopterModel, YELLOW } from './copter';
+import { layerIndex, setSurfaceQuality, TEX } from './surfaces';
 import { ENV } from './toon';
 import { TileType } from '../sim/level';
 import type { Person } from './people';
@@ -91,7 +92,28 @@ function skyDome(): THREE.Mesh {
     col.push(c.r, c.g, c.b);
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false });
+  // Painted high clouds, a shade lighter than the sky behind them whatever its colour.
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTex = TEX.uTex;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkyDir = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;\nuniform sampler2DArray uTex;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 dir = normalize(vSkyDir);
+        vec2 high = dir.xz / (max(dir.y, 0.0) + 0.22);
+        float wisp = max(texture(uTex, vec3(high * 0.31, ${layerIndex('cirrus')}.0)).x - 0.19, 0.0) * 1.6;
+        float bank = texture(uTex, vec3(high.yx * 0.23 + 0.37, ${layerIndex('cirrus')}.0)).w;
+        float veil = min(wisp * 0.8 + bank * 0.45, 1.0) * smoothstep(0.02, 0.22, dir.y);
+        float bright = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, vec3(bright), 0.75) * 1.08, veil);`,
+      );
+  };
+  const m = new THREE.Mesh(geo, mat);
   m.renderOrder = -1;
   return m;
 }
@@ -509,6 +531,7 @@ export class SceneView {
    */
   setQuality(q: 'low' | 'medium' | 'high'): void {
     this.quality = q;
+    void setSurfaceQuality(q);
     // High: ambient occlusion, glow, colour grade and cascaded shadows.
     const fancy = q === 'high' && this.fancyAllowed;
     if (fancy && !this.post) {

@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
+import { part, surfaced } from '../kit';
 import { mergeInCells, mergeInLods, mergeRigid, toPart } from '../merge';
+import { LAYERS, layerIndex, packTiles, SURFACES, surfaceId } from '../surfaces';
 import { toon, toonUnique } from '../toon';
 
 const meshes = (o: THREE.Object3D) => {
@@ -143,5 +146,66 @@ describe('mergeInLods', () => {
       expect(box.getSize(new THREE.Vector3()).x).toBeCloseTo(4);
       expect(box.setFromObject(far.object).getSize(new THREE.Vector3()).x).toBeCloseTo(2);
     }
+  });
+});
+
+describe('painted surfaces', () => {
+  const surfaceAt = (g: THREE.BufferGeometry, i: number) => Math.round(g.attributes.surf.getZ(i) * 255);
+  const grainAt = (g: THREE.BufferGeometry, i: number) => new THREE.Vector4().fromBufferAttribute(g.attributes.tangent as THREE.BufferAttribute, i);
+
+  test('parts of different surfaces share a mesh and each keeps its own', () => {
+    const root = new THREE.Group();
+    root.add(part(new THREE.BoxGeometry(4, 4, 4), 0x885522, { tex: 'wood' }), part(new THREE.BoxGeometry(4, 4, 4), 0xaa4433, { tex: 'brick' }));
+    mergeRigid(root);
+    const out = meshes(root);
+    expect(out).toHaveLength(1);
+    expect(surfaceAt(out[0].geometry, 0)).toBe(surfaceId('wood'));
+    expect(surfaceAt(out[0].geometry, 24)).toBe(surfaceId('brick'));
+  });
+
+  test('a surface stamped on a shape wins over the one of its material', () => {
+    const root = new THREE.Group();
+    root.add(part(surfaced(new THREE.BoxGeometry(4, 4, 4), 'bark'), 0x885522, { tex: 'paint' }), part(new THREE.BoxGeometry(4, 4, 4), 0xffffff, { tex: 'paint' }));
+    mergeRigid(root);
+    expect(surfaceAt(meshes(root)[0].geometry, 0)).toBe(surfaceId('bark'));
+    expect(surfaceAt(meshes(root)[0].geometry, 24)).toBe(surfaceId('paint'));
+  });
+
+  test('the grain of a plank follows its long side, and turns with it', () => {
+    const root = new THREE.Group();
+    const plank = part(new THREE.BoxGeometry(20, 1, 3), 0x885522, { tex: 'wood' });
+    plank.rotation.z = Math.PI / 2;
+    root.add(plank, part(new THREE.BoxGeometry(20, 1, 3), 0x885522, { tex: 'wood' }));
+    mergeRigid(root);
+    const g = meshes(root)[0].geometry;
+    expect(Math.abs(grainAt(g, 0).y)).toBeCloseTo(1, 1);
+    expect(Math.abs(grainAt(g, 24).x)).toBeCloseTo(1, 1);
+  });
+
+  test('walls remember how far they were turned', () => {
+    const root = new THREE.Group();
+    const wall = part(new THREE.BoxGeometry(10, 10, 10), 0xffffff, { tex: 'brick' });
+    wall.rotation.y = Math.PI / 4;
+    root.add(wall, part(new THREE.BoxGeometry(10, 10, 10), 0xffffff, { tex: 'brick' }));
+    mergeRigid(root);
+    const g = meshes(root)[0].geometry;
+    expect(grainAt(g, 0).w * Math.PI).toBeCloseTo(Math.PI / 4, 1);
+    expect(grainAt(g, 24).w).toBeCloseTo(0, 2);
+  });
+
+  test('every layer has its texture, and the ids fit in a byte', () => {
+    for (const name of LAYERS) expect(existsSync(`public/textures/${name}.webp`), name).toBe(true);
+    expect(Object.keys(SURFACES).length).toBeLessThan(255);
+    for (const [name, s] of Object.entries(SURFACES)) expect(layerIndex(s.layer), name).toBeGreaterThanOrEqual(0);
+  });
+
+  test('the four tiles of an image go into the four channels, upside down', () => {
+    // 4 x 4 image, 2 px tiles: the red channel holds the number of the pixel.
+    const src = new Uint8ClampedArray(64).map((_, i) => (i % 4 ? 0 : i / 4));
+    const out = new Uint8Array(16);
+    packTiles(src, 2, out, 0);
+    // First texel: bottom left of tone, relief x, relief y, mask.
+    expect([...out.slice(0, 4)]).toEqual([4, 12, 14, 6]);
+    expect([...out.slice(8, 12)]).toEqual([0, 8, 10, 2]);
   });
 });

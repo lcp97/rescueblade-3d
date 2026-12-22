@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rng } from '../../sim/island';
-import { bakeShade, ball, blob, ease, finish, geometry, join, loft, part, place, shade, tinted, tube, v3, V3 } from '../kit';
+import { bakeShade, ball, blob, ease, finish, geometry, join, loft, part, place, shade, surfaced, tinted, tube, v3, V3 } from '../kit';
 import { mergeRigid } from '../merge';
+import { SurfaceName } from '../surfaces';
 
 /**
  * Plants, rocks, clouds and what the sea leaves on the beach. The bigger ones
@@ -16,8 +17,8 @@ const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THR
 const UP = v3(0, 1, 0);
 
 /** Mesh of leaves: drawn on both faces, lit by the normals given to it, with the sun shining through. */
-function leaves(geo: THREE.BufferGeometry): THREE.Mesh {
-  const m = part(geo, 0xffffff, { side: THREE.DoubleSide, leafy: true } as object);
+function leaves(geo: THREE.BufferGeometry, tex: SurfaceName = 'none'): THREE.Mesh {
+  const m = part(geo, 0xffffff, { side: THREE.DoubleSide, leafy: true, tex } as object);
   return m;
 }
 
@@ -177,7 +178,7 @@ export function buildPalm(seed = 1, detail: Detail = 'near'): THREE.Group {
   const near = detail === 'near';
   const lean = 6 + rand() * 6;
   const curve = palmCurve(lean);
-  root.add(part(palmTrunk(curve, near ? 13 : 4, 2.75, 1.75, [0x8a6a48, 0xb89a72, 0x6b4c30], near ? 9 : 5), 0xffffff));
+  root.add(part(palmTrunk(curve, near ? 13 : 4, 2.75, 1.75, [0x8a6a48, 0xb89a72, 0x6b4c30], near ? 9 : 5), 0xffffff, { tex: 'bark' }));
   const top = v3(lean * 1.3, 48.4, 0);
   const sheaf = new Sheaf();
   const solids: THREE.BufferGeometry[] = [];
@@ -226,7 +227,7 @@ export function buildBurntPalm(seed = 1): THREE.Group {
   const root = new THREE.Group();
   const lean = 5 + rand() * 6;
   const curve = palmCurve(lean);
-  root.add(part(palmTrunk(curve, 12, 2.9, 1.8, [0x2b211b, 0x4a382b, 0x15100d], 9), 0xffffff));
+  root.add(part(palmTrunk(curve, 12, 2.9, 1.8, [0x2b211b, 0x4a382b, 0x15100d], 9), 0xffffff, { tex: 'bark' }));
   const top = v3(lean * 1.3, 48.4, 0);
   const sheaf = new Sheaf();
   const solids: THREE.BufferGeometry[] = [];
@@ -263,7 +264,7 @@ export function buildDebris(seed: number): THREE.Group {
     const m = place(Math.sin(a) * 7, 1.8 + (k % 4) * 1.3, Math.cos(a * 1.3) * 7, 0, k * 1.3 + seed, (rand() - 0.5) * 0.7);
     const w = 1.6 + rand() * 1.4;
     // Beams burnt through at one end, glowing where they broke.
-    list.push(T(tube([[-l / 2, 0, 0], [-l / 6, 0.2, 0.3], [l / 4, 0, -0.2], [l / 2, 0.4, 0]], (t) => w * (1 - 0.5 * t * t), 7, 5).applyMatrix4(m), k % 3 ? 0x2b2321 : 0x3b302b));
+    list.push(T(tube([[-l / 2, 0, 0], [-l / 6, 0.2, 0.3], [l / 4, 0, -0.2], [l / 2, 0.4, 0]], (t) => w * (1 - 0.5 * t * t), 7, 5).applyMatrix4(m), k % 3 ? 0x2b2321 : 0x3b302b, { tex: 'bark' }));
     list.push(T(ball(w * 0.55, 7, 5).translate(l / 2, 0.4, 0).applyMatrix4(m), 0xff7a22, { glow: 1 }));
   }
   for (let k = 0; k < 5; k++) {
@@ -384,7 +385,7 @@ function foliage(clumps: Clump[], per: number, size: number, tones: [number, num
       sheaf.tri(lf, rt, tip);
     }
   }
-  return leaves(sheaf.build());
+  return leaves(sheaf.build(), 'foliage');
 }
 
 const TREE_TONES: [number, number, number][] = [
@@ -426,7 +427,7 @@ export function buildTree(seed = 1, detail: Detail = 'near'): THREE.Group {
       wood.push(bark(tube([v3(Math.cos(a) * 1.4, 3, Math.sin(a) * 1.4), v3(Math.cos(a) * 3.6, 0.5, Math.sin(a) * 3.6), v3(Math.cos(a) * 6, -1.5, Math.sin(a) * 6)], (t) => 1.3 - 0.8 * t, 4, 5)));
     }
   }
-  root.add(part(join(wood), 0xffffff));
+  root.add(part(join(wood), 0xffffff, { tex: 'bark' }));
   root.add(foliage(clumps, 125, 3.9, TREE_TONES[seed % 4], seed, detail));
   mergeRigid(root);
   bakeShade(root, near ? 0.6 : 0.5, 1.9, -1);
@@ -549,7 +550,7 @@ export function buildRock(seed = 1, color = 0x9c9488, moss = color === 0x9c9488,
     const d = 9.4 - r * 0.25;
     list.push(stone(boulder(r, near ? 3 : 1, 11, rand, [1.1, 0.8, 1]).rotateY(rand() * 6).translate(Math.cos(a) * d, r * 0.32, Math.sin(a) * d * 0.86), moss ? 0.5 : 0));
   }
-  root.add(part(join(list), 0xffffff));
+  root.add(part(join(list), 0xffffff, { tex: base.getHSL({ h: 0, s: 0, l: 0 }).l < 0.12 ? 'basalt' : moss ? 'rock' : 'bareRock' }));
   mergeRigid(root);
   bakeShade(root, 0.6, 1.1, 0);
   return root;
@@ -722,7 +723,7 @@ export function buildBeachBits(kind: 'shell' | 'star' | 'wood' | 'pebbles', seed
   } else if (kind === 'wood') {
     const len = 14 + rand() * 6;
     const grey = (g: THREE.BufferGeometry) =>
-      shade(g, (p, n, o) => o.set(0xb9aa92).lerp(new THREE.Color(0x7d6c58), 0.4 * (0.5 + 0.5 * Math.sin(p.z * 5 + p.x * 0.6)) + 0.3 * ease(0.2, -0.8, n.y)));
+      surfaced(shade(g, (p, n, o) => o.set(0xb9aa92).lerp(new THREE.Color(0x7d6c58), 0.4 * (0.5 + 0.5 * Math.sin(p.z * 5 + p.x * 0.6)) + 0.3 * ease(0.2, -0.8, n.y))), 'bark');
     list.push(grey(tube([[-len / 2, 0.7, 0], [-len * 0.2, 1.5, 0.8], [len * 0.15, 1.3, -0.4], [len / 2, 0.9, 0.9]], (t) => 1.5 - 0.7 * t + 0.14 * Math.sin(t * 17), 14, 8)));
     list.push(grey(tube([[len * 0.05, 1.4, 0], [len * 0.16, 2.6, 2], [len * 0.34, 2.9, 3.6]], (t) => 0.75 * (1 - 0.7 * t), 6, 6)));
     list.push(grey(tube([[-len * 0.2, 1.6, 0.5], [-len * 0.28, 2.8, -1.2], [-len * 0.3, 3.2, -2.4]], (t) => 0.6 * (1 - 0.7 * t), 5, 5)));
