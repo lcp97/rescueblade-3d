@@ -123,9 +123,19 @@ export const HAZE = {
   uGlint: { value: new THREE.Color() },
   /** Lightning lighting it all up. */
   uFlash: { value: new THREE.Color(0, 0, 0) },
+  /** The coasts round the horizon (see outlines() in horizon.ts). */
+  uOutline: { value: null as THREE.Texture | null },
+  /** 0..1: lights on the coast, and the sea alive all the way out to mirror them. */
+  uLights: { value: 0 },
+  uHazeTime: { value: 0 },
 };
 
-/** hazeAt(): the air at the horizon in a direction. farSea(): the sea seen that way when only haze is left of it. */
+/**
+ * hazeAt(): the air at the horizon in a direction. farSea(): the sea seen that
+ * way when only haze is left of it. seaLanes(): how much lighter or darker the
+ * wind leaves the water at a point, `far` away; both the mesh of the sea and
+ * farSea() use it, so the lanes run on where the mesh ends.
+ */
 export const SEA_HAZE = /* glsl */ `
   uniform vec3 uHaze;
   uniform vec3 uFarSea;
@@ -133,6 +143,42 @@ export const SEA_HAZE = /* glsl */ `
   uniform vec3 uGlowDir;
   uniform vec3 uGlint;
   uniform vec3 uFlash;
+  uniform sampler2D uOutline;
+  uniform float uLights;
+  uniform float uHazeTime;
+  float hazeHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float hazeNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hazeHash(i), hazeHash(i + vec2(1.0, 0.0)), f.x), mix(hazeHash(i + vec2(0.0, 1.0)), hazeHash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float seaLanes(vec2 xz, float far) {
+    // Ground covered by a pixel: a lane fades before it is too thin to draw.
+    float foot = far * far * 0.001 / max(cameraPosition.y, 20.0);
+    vec2 p = mat2(0.8, 0.6, -0.6, 0.8) * xz + uHazeTime * vec2(5.0, 2.0);
+    float broad = hazeNoise(p / vec2(1500.0, 520.0)) - 0.5;
+    float mid = hazeNoise(p / vec2(430.0, 150.0) + 9.0) - 0.5;
+    float fine = hazeNoise(p / vec2(120.0, 44.0) + 23.0) - 0.5;
+    return 1.0 + broad * 0.6 * (1.0 - smoothstep(250.0, 900.0, foot)) + mid * 0.42 * (1.0 - smoothstep(70.0, 260.0, foot)) + fine * 0.26 * (1.0 - smoothstep(20.0, 75.0, foot));
+  }
+  /** The lit coast mirrored in the water under it, broken up by the waves. */
+  vec3 mirrored(vec3 c, vec3 dir) {
+    float down = -dir.y;
+    float turn = atan(dir.z, dir.x) / 6.2831853;
+    float ripple = hazeNoise(vec2(turn * 700.0, down * 1100.0 + uHazeTime * 0.9));
+    vec4 land = textureLod(uOutline, vec2(turn + (ripple - 0.5) * 0.0016, 0.5), 0.0);
+    float tall = max(land.r, land.g * 0.8);
+    c *= 1.0 - 0.5 * step(0.0004, tall) * exp(-down / (tall * 0.9 + 0.0005));
+    // A trail under every few lamps, longer under the tall buildings.
+    float at = turn * 1300.0 + (ripple - 0.5) * 0.7;
+    float cell = floor(at);
+    float pick = hazeHash(vec2(cell, 5.0));
+    float over = textureLod(uOutline, vec2((cell + 0.5) / 1300.0, 0.5), 0.0).r;
+    float trail = step(0.55, pick) * step(0.0015, over) * (1.0 - smoothstep(0.12, 0.5, abs(at - cell - 0.5)));
+    trail *= exp(-down / (0.006 + over * 0.9)) * (0.25 + 0.75 * smoothstep(0.3, 0.7, ripple));
+    return c + mix(vec3(1.0, 0.56, 0.2), vec3(0.7, 0.85, 1.0), step(0.93, pick)) * trail * uLights * (0.2 + 0.4 * fract(pick * 37.0));
+  }
   float glowSide(vec3 dir) { return max(0.0, dot(normalize(dir.xz + 1e-5), normalize(uGlowDir.xz))); }
   vec3 hazeAt(vec3 dir) {
     float s = glowSide(dir);
@@ -141,7 +187,15 @@ export const SEA_HAZE = /* glsl */ `
   vec3 farSea(vec3 dir) {
     float s = glowSide(dir);
     // Lighter towards the horizon, where it mirrors the low sky.
-    vec3 c = mix(uFarSea, hazeAt(dir), 0.05 + 0.24 * smoothstep(-0.05, 0.0, dir.y));
+    float low = smoothstep(-0.05, 0.0, dir.y);
+    // With a lit coast it lightens little by little, or a pale band would part the coast from the sea.
+    if (uLights > 0.0) low = exp(min(dir.y, 0.0) * 26.0) * 0.8;
+    vec3 c = mix(uFarSea, hazeAt(dir), 0.05 + 0.24 * low);
+    if (uLights > 0.0 && dir.y < -0.0002) {
+      float far = cameraPosition.y / -dir.y;
+      c *= seaLanes(cameraPosition.xz + dir.xz * far, far);
+      if (dir.y > -0.2) c = mirrored(c, dir);
+    }
     // The end of the path the moon draws on the water: narrow, and softer towards us.
     c += uGlint * 0.2 * exp((s - 1.0) * 900.0) * smoothstep(-0.3, -0.05, dir.y);
     return c * (1.0 + uFlash);
@@ -158,7 +212,6 @@ const VERTEX = /* glsl */ `
 
 const FRAGMENT = /* glsl */ `
   uniform sampler2DArray uTex;
-  uniform sampler2D uOutline;
   uniform sampler2D uBanks;
   uniform vec3 uTop;
   uniform vec3 uMid;
@@ -169,7 +222,6 @@ const FRAGMENT = /* glsl */ `
   /** x: haze over the nearest land, y: cover of the clouds, z: time, w: how far round the clouds are turned. */
   uniform vec4 uAmount;
   uniform float uStars;
-  uniform float uLights;
   uniform float uSqualls;
   uniform float uFire;
   uniform float uSnow;
@@ -236,7 +288,8 @@ const FRAGMENT = /* glsl */ `
         vec4 h = textureLod(uOutline, vec2(turn, 0.5), 0.0);
         vec4 rock = textureLod(uTex, vec3(turn * 40.0, up * 6.3, ${layerIndex('rock')}.0), 1.0);
         float grain = (rock.x - 0.5) * 0.7 + (rock.y - 0.5) * 1.1;
-        float mist = exp(-up * 170.0) * 0.4;
+        // A lit town stands on dark ground: mist at its feet would lift it off the sea.
+        float mist = exp(-up * 170.0) * 0.4 * (1.0 - 0.8 * uLights);
         vec3 far = mix(mix(uLandShade, uLandLight, 0.45 + 0.3 * uSnow * smoothstep(0.2, 0.9, up / max(h.b, 0.001)) + grain * 0.5), haze, min(1.0, uAmount.x + 0.4 + mist));
         vec3 mid = mix(mix(uLandShade, uLandLight, 0.4 + 0.35 * uSnow * smoothstep(0.2, 0.9, up / max(h.g, 0.001)) + grain * 0.8), haze, min(1.0, uAmount.x + 0.18 + mist));
         vec3 near = mix(mix(uLandShade, uLandLight, clamp(h.a + 0.25 * uSnow + grain * 0.9, 0.0, 1.0)), haze, min(1.0, uAmount.x + mist * 0.8));
@@ -250,12 +303,16 @@ const FRAGMENT = /* glsl */ `
         col = mix(col, far, smoothstep(-px, px, h.b - up) * step(0.0004, h.b));
         col = mix(col, mid, smoothstep(-px, px, h.g - up) * step(0.0004, h.g));
         col = mix(col, near, smoothstep(-px, px, h.r - up) * step(0.0004, h.r));
-        if (uLights > 0.0 && h.r > 0.0004) {
+        float roof = max(h.r, h.g);
+        if (uLights > 0.0 && roof > 0.0004) {
           // Lamps and windows of the works, and a red light on whatever is tall.
           vec2 at = vec2(turn * 2200.0, up * 350.0);
           vec2 cell = floor(at);
           float pick = hash(cell);
           float lamp = step(0.7, pick) * step((cell.y + 1.0) / 350.0, h.r);
+          // The town behind: fewer and dimmer, and only on its buildings, not on the hills.
+          float behind = step(0.82, pick) * step((cell.y + 1.0) / 350.0, h.g) * step(h.r, cell.y / 350.0) * step(0.0125, h.g) * 0.55;
+          lamp = max(lamp, behind);
           vec2 off = abs(at - cell - 0.5);
           float soft = fwidth(at.y);
           lamp *= 1.0 - smoothstep(0.2, 0.2 + soft, max(off.x, off.y));
@@ -295,7 +352,6 @@ export class Sky {
       uniforms: {
         ...HAZE,
         uTex: TEX.uTex,
-        uOutline: { value: null },
         uBanks: { value: this.banks },
         uTop: { value: this.top },
         uMid: color(),
@@ -305,7 +361,6 @@ export class Sky {
         uCloudShade: { value: this.cloudShade },
         uAmount: { value: new THREE.Vector4() },
         uStars: { value: 0 },
-        uLights: { value: 0 },
         uSqualls: { value: 0 },
         uFire: { value: 0 },
         uSnow: { value: 0 },
@@ -340,7 +395,7 @@ export class Sky {
     this.cloudShade.set(look.cloud.shade);
     u.uAmount.value.set(look.land.haze, look.cloud.cover, 0, level.number * 0.382);
     u.uStars.value = look.stars ?? 0;
-    u.uLights.value = look.lights ?? 0;
+    HAZE.uLights.value = look.lights ?? 0;
     u.uSqualls.value = look.squalls ?? 0;
     u.uFire.value = look.fire ?? 0;
     u.uSnow.value = look.snow ?? 0;
@@ -352,7 +407,7 @@ export class Sky {
     this.outline.wrapS = THREE.RepeatWrapping;
     this.outline.magFilter = this.outline.minFilter = THREE.LinearFilter;
     this.outline.needsUpdate = true;
-    u.uOutline.value = this.outline;
+    HAZE.uOutline.value = this.outline;
   }
 
   /** Lightning: 0 dark .. 1 full, in the colour of the flash. */
@@ -362,5 +417,6 @@ export class Sky {
 
   update(time: number): void {
     this.mesh.material.uniforms.uAmount.value.z = time;
+    HAZE.uHazeTime.value = time;
   }
 }

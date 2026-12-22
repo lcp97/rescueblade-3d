@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'level6-city',
+    date: '2026-12-22',
+    title: 'A real city across the water',
+    text: 'On level 6 the towns on the horizon now stand on a solid shore, with their lights mirrored in the water, and the sea is no longer flat all the way out to them.',
+  },
+  {
     id: 'skins',
     date: '2026-12-22',
     title: 'Skins and a workshop',

@@ -586,6 +586,7 @@ export class Sea {
             moonlight = uGlint * (pow(glint, 420.0) * 1.6 + pow(glint, 24.0) * 0.12);
           }
           float seaHaze = smoothstep(fogNear * 0.55, fogFar, seaFar);
+          if (uLights > 0.0) outgoingLight *= mix(1.0, seaLanes(vSeaAt.xz, seaFar), smoothstep(8.0, 40.0, d));
           // The moonlight carries on through the haze, up to where the sea ends.
           outgoingLight = mix(outgoingLight, farSea(seaRay), seaHaze) + moonlight * (1.0 - seaHaze * seaHaze);
           diffuseColor.a = mix(diffuseColor.a, 1.0, seaHaze);

@@ -110,31 +110,33 @@ export function outlines(coast: Coast, seed: number): Float32Array {
       break;
     }
     case 'port': {
-      // A mainland coast: hills behind, and works along the shore.
+      // A mainland coast: hills behind, and towns that stand on it, each with a port along the shore.
       spread(2, 5, [0.07, 0.13], [0.016, 0.032], hill(0.8, 28));
-      const box = (at: number, half: number, h: number) => land(0, at, half, h, () => 1);
-      const works = rand();
-      for (const w of [works, works + 0.31 + rand() * 0.08, works + 0.66 + rand() * 0.06]) {
+      const box = (layer: number, at: number, half: number, h: number) => land(layer, at, half, h, () => 1);
+      const first = rand();
+      for (const at of [first, first + 0.31 + rand() * 0.08, first + 0.66 + rand() * 0.06]) {
         const half = 0.045 + rand() * 0.035;
-        land(1, w, half * 1.35, 0.007, (x, u) => (1 - x * x) ** 0.4 * (0.85 + 0.3 * ringNoise(u, 300, s)));
-        for (let u = w - half; u < w + half; ) {
-          const wide = 0.0009 + rand() * 0.0021;
+        // The ground: one unbroken shore well past the last house, and low hills behind it.
+        land(0, at, half * 1.5, 0.0034, (x, u) => Math.min(1, (1 - Math.abs(x)) * 5) * (1 + 0.25 * ringNoise(u, 260, s)));
+        land(1, at, half * 1.9, 0.0105, (x, u) => (1 - x * x) ** 0.8 * (0.75 + 0.5 * ridges(u, 90, s, 3)));
+        // Houses crowd together and rise towards the middle of the town.
+        const centre = at + (rand() - 0.5) * half * 0.7;
+        const rise = (u: number) => Math.exp(-(((u - centre) / (half * 0.42)) ** 2));
+        for (let u = at - half; u < at + half; ) {
+          const wide = 0.0014 + rand() * 0.0022;
+          box(1, u, wide / 2, 0.006 + rand() * 0.005 + rise(u) * (0.004 + rand() ** 2 * 0.03));
+          u += wide * (0.75 + rand() * 0.6);
+        }
+        for (let u = at - half * 1.1; u < at + half * 1.1; ) {
+          const wide = 0.0012 + rand() * 0.0026;
           const kind = rand();
-          if (kind < 0.12) {
-            // Cooling tower: a waist two thirds of the way up.
-            const h = 0.016 + rand() * 0.008;
-            land(0, u, 0.0024, h, (x) => (Math.abs(x) < 0.62 ? 1 : 1 - (Math.abs(x) - 0.62) / 0.4));
-            u += 0.0045;
-          } else if (kind < 0.3) {
-            box(u, 0.0004, 0.02 + rand() * 0.014);
-          } else if (kind < 0.4) {
-            // Crane: a mast, and the jib across it.
-            const h = 0.017 + rand() * 0.006;
-            box(u, 0.00035, h);
-            land(0, u + 0.0015, 0.0026, h, (x) => 0.86 + x * 0.12);
-            u += 0.0045;
-          } else box(u, wide / 2, 0.005 + rand() * rand() * 0.016);
-          u += wide * (0.8 + rand() * 0.8);
+          if (kind < 0.04) {
+            // Cooling tower: wide at the foot, drawn in towards the top.
+            land(0, u + 0.002, 0.003, 0.013 + rand() * 0.004, (x) => (Math.abs(x) < 0.5 ? 1 : 1 - ((Math.abs(x) - 0.5) / 0.5) ** 0.6));
+            u += 0.0055;
+          } else if (kind < 0.09) box(0, u, 0.0004, 0.017 + rand() * 0.009);
+          else if (kind < 0.85) box(0, u, wide / 2, 0.0045 + rand() * 0.004 + rise(u) * rand() ** 2 * 0.012);
+          u += wide * (0.8 + rand() * 0.5);
         }
       }
       break;
