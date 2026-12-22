@@ -181,7 +181,17 @@ export function mergeRigid(root: THREE.Object3D, joints: Iterable<THREE.Object3D
  * renderer can skip the cells outside the view (and outside the shadow map).
  * `x` and `z` say which cell a part belongs to.
  */
-export function mergeInCells(parts: (Part & { x: number; z: number })[], cell: number, margin = 0): THREE.Group {
+export function mergeInCells(parts: CellPart[], cell: number, margin = 0): THREE.Group {
+  const out = new THREE.Group();
+  for (const list of splitInCells(parts, cell).values()) for (const m of mergeCell(list, margin)) out.add(m);
+  return out;
+}
+
+/** A part and the place on the map that says which cell it belongs to. */
+export type CellPart = Part & { x: number; z: number };
+
+/** Parts by cell of the map; the keys are "column,row". */
+function splitInCells(parts: CellPart[], cell: number): Map<string, Part[]> {
   const cells = new Map<string, Part[]>();
   for (const p of parts) {
     const id = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`;
@@ -189,14 +199,38 @@ export function mergeInCells(parts: (Part & { x: number; z: number })[], cell: n
     if (list) list.push(p);
     else cells.set(id, [p]);
   }
-  const out = new THREE.Group();
-  for (const list of cells.values()) {
-    for (const m of mergeParts(list)) {
-      m.geometry.computeBoundingSphere();
-      // Room for vertices moved in the shader (swaying leaves).
-      if (m.geometry.boundingSphere) m.geometry.boundingSphere.radius += margin;
-      out.add(m);
-    }
+  return cells;
+}
+
+function mergeCell(list: Part[], margin: number): THREE.Mesh[] {
+  const out = mergeParts(list);
+  for (const m of out) {
+    m.geometry.computeBoundingSphere();
+    // Room for vertices moved in the shader (swaying leaves).
+    if (m.geometry.boundingSphere) m.geometry.boundingSphere.radius += margin;
   }
   return out;
+}
+
+/**
+ * As mergeInCells, with two levels of detail: each cell shows its `near`
+ * meshes to a camera within `distance` px of the cell's middle, and the
+ * simpler `far` ones beyond. The distance can be changed later (LOD.levels).
+ */
+export function mergeInLods(near: CellPart[], far: CellPart[], cell: number, distance: number, margin = 0): THREE.LOD[] {
+  const a = splitInCells(near, cell);
+  const b = splitInCells(far, cell);
+  return [...a].map(([id, list]) => {
+    const [i, j] = id.split(',').map(Number);
+    const lod = new THREE.LOD();
+    lod.position.set((i + 0.5) * cell, 0, (j + 0.5) * cell);
+    [list, b.get(id) ?? []].forEach((parts, level) => {
+      const g = new THREE.Group();
+      // The vertices stay in map coordinates: the sway shader needs them.
+      g.position.copy(lod.position).negate();
+      for (const m of mergeCell(parts, margin)) g.add(m);
+      lod.addLevel(g, level * distance, 0.06);
+    });
+    return lod;
+  });
 }

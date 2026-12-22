@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import { Game } from '../sim/game';
 import { solidsOf, sphereVsBox, sphereVsSolid } from '../sim/collide';
-import { buildBuoy, buildChest, buildCopter, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan, CopterModel } from './models';
+import { buildBuoy, buildChest, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan } from './models';
+import { buildCopter, CopterModel, YELLOW } from './copter';
+import { ENV } from './toon';
 import { TileType } from '../sim/level';
 import type { Person } from './people';
 import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
-import { repaintCopter } from './copter';
 import { FireLayer } from './fire';
 import { StormLayer } from './storm';
 import { PlantLayer } from './plant';
 import { SnowLayer } from './snow';
 import { ArcticLayer } from './arctic';
 import { VolcanoLayer } from './volcano';
-import { buildWorld, Gull, SWAY, WorldView } from './world';
+import { buildWorld, Gull, LOD_DISTANCE, SWAY, WorldView } from './world';
 import { Wreck, WreckKind } from './wreck';
 import { Cascades, PostFx } from './post';
 
@@ -307,8 +308,7 @@ export class SceneView {
       return raft;
     });
     this.traffic = this.game.island.traffic.map((tr, i) => {
-      const model = buildCopter();
-      repaintCopter(model, 0xf2c21b, 0xc9971a);
+      const model = buildCopter(YELLOW);
       model.hoistTip.set(0, 0, 0);
       if (this.game.level.traffic?.[i]?.kind === 'balloon') {
         // Level 7 weather balloons fly the same route.
@@ -346,7 +346,7 @@ export class SceneView {
     const navy = !!this.game.level.sea;
     this.survivors = this.game.survivors.map((s, i) => {
       const [shirt, hair, skin] = s.carrier !== undefined ? looks[2] : (navy ? sailors : rig ? crew : looks)[i % 3];
-      const m = buildSurvivor(shirt, hair, skin);
+      const m = buildSurvivor(shirt, hair, skin, navy ? 'sailor' : rig && s.carrier === undefined ? 'rig' : 'islander');
       this.scene.add(m.root);
       return { ...m, homeTime: -1 };
     });
@@ -425,7 +425,19 @@ export class SceneView {
     }
     this.levelId = game.level.id;
     this.storm.setLevel(game);
+    this.setReflections();
     return world;
+  }
+
+  /** Glossy models mirror the sky, the light and the ground of the level. */
+  private setReflections(): void {
+    const fog = this.scene.fog as THREE.Fog;
+    const hemi = this.storm.l.hemi;
+    ENV.uEnvHorizon.value.copy(fog.color);
+    ENV.uEnvTop.value.copy(SKY_TOP).multiply((this.sky.material as THREE.MeshBasicMaterial).color);
+    ENV.uEnvGround.value.copy(hemi.groundColor).multiplyScalar(0.8);
+    const { storm, night, volcano } = this.game.level;
+    ENV.uEnvSun.value.copy(this.sun.color).multiplyScalar(storm ? 0.15 : night ? 0.35 : volcano ? 0.6 : 1);
   }
 
   setGame(game: Game): void {
@@ -433,7 +445,7 @@ export class SceneView {
     this.game = game;
     if (newLevel) {
       this.world = this.buildLevel();
-      for (const d of this.world.detail) d.visible = this.quality !== 'low';
+      this.applyDetail();
       this.buildPickups();
     } else {
       // Same level again: the models are still good, only their state starts over.
@@ -507,7 +519,7 @@ export class SceneView {
       this.cascades?.dispose();
       this.cascades = null;
     }
-    for (const d of this.world.detail) d.visible = q !== 'low';
+    this.applyDetail();
     const dpr = window.devicePixelRatio || 1;
     this.renderer.setPixelRatio(q === 'low' ? 0.75 : q === 'medium' ? 1 : Math.min(dpr, 2));
     this.sun.castShadow = q !== 'low';
@@ -517,6 +529,12 @@ export class SceneView {
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
     }
+  }
+
+  /** Small scenery on or off, and how far plants keep their full detail. */
+  private applyDetail(): void {
+    for (const d of this.world.detail) d.visible = this.quality !== 'low';
+    for (const lod of this.world.lods) lod.levels[1].distance = LOD_DISTANCE[this.quality];
   }
 
   resize(w: number, h: number): void {

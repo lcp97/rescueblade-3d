@@ -6,7 +6,7 @@ const SEA_SHALLOW = 0x48d3dc;
 const SEA_DEEP = 0x1f93c0;
 const SEA_SHALLOW_STORM = 0x5f9a96;
 const SEA_DEEP_STORM = 0x2a6274;
-import { mergeInCells, mergeRigid, Part, toPart } from './merge';
+import { CellPart, mergeInCells, mergeInLods, mergeRigid, toPart } from './merge';
 import {
   buildBeachBits,
   buildBoat,
@@ -31,6 +31,7 @@ import {
   buildSeagull,
   buildTree,
   buildUmbrella,
+  Detail,
   PadModel,
 } from './models';
 
@@ -563,7 +564,10 @@ const FLEX: Partial<Record<SceneryItem['kind'], number>> = {
 /** Adds rotor wash and wind sway to a scenery material (vertices carry a `bend` attribute). */
 function swaying(mat: THREE.Material): THREE.Material {
   const m = mat.clone();
-  m.onBeforeCompile = (shader) => {
+  const base = m.onBeforeCompile;
+  const key = m.customProgramCacheKey();
+  m.onBeforeCompile = (shader, renderer) => {
+    base.call(m, shader, renderer);
     shader.uniforms.uWash = SWAY.uWash;
     shader.uniforms.uWind = SWAY.uWind;
     shader.uniforms.uCam = SWAY.uCam;
@@ -606,7 +610,7 @@ function swaying(mat: THREE.Material): THREE.Material {
         }`,
       );
   };
-  m.customProgramCacheKey = () => 'sway';
+  m.customProgramCacheKey = () => `${key}|sway`;
   return m;
 }
 
@@ -623,6 +627,8 @@ export interface WorldView {
   sailboats: Sailboat[];
   /** Small scenery (grass, flowers, shells) that low quality leaves out. */
   detail: THREE.Object3D[];
+  /** Plants and rocks per map cell, detailed near the camera and simpler far away. */
+  lods: THREE.LOD[];
 }
 
 /** A power plant building or machine, its front facing the sea. */
@@ -707,7 +713,7 @@ export function buildWorld(island: Island): WorldView {
 
   const scenery = buildScenery(island);
   const beach = buildBeachDecor(island);
-  group.add(scenery.main, scenery.detail, beach);
+  group.add(...scenery.lods, scenery.detail, beach);
   const detail: THREE.Object3D[] = [scenery.detail, beach];
 
   // Pier with two moored boats.
@@ -763,11 +769,14 @@ export function buildWorld(island: Island): WorldView {
   // Every cloud drifts together: one mesh for the lot.
   mergeRigid(clouds);
   group.add(clouds);
-  return { group, sea, pads, clouds, beams, flares, floaters, gulls, sailboats, detail };
+  return { group, sea, pads, clouds, beams, flares, floaters, gulls, sailboats, detail, lods: scenery.lods };
 }
 
 /** Size of the square cells the scenery is merged in, in stage pixels. */
 const SCENERY_CELL = 300;
+
+/** How far from the camera plants and rocks keep their full detail, by graphics quality. */
+export const LOD_DISTANCE = { low: 300, medium: 550, high: 850 };
 
 const swayCache = new Map<THREE.Material, THREE.Material>();
 function swayOf(mat: THREE.Material): THREE.Material {
@@ -783,20 +792,28 @@ function swayOf(mat: THREE.Material): THREE.Material {
  * Vegetation, rocks and beach props. Colours are baked into the vertices and
  * everything is merged per map cell: a handful of draw calls instead of
  * thousands, and the cells out of view (or out of the shadow map) are skipped.
- * Returns the main scenery and the small detail (grass, flowers) apart, so
- * low quality can leave the detail out.
+ * Plants and rocks come in two levels of detail per cell. The small detail
+ * (grass, flowers) is apart, so low quality can leave it out.
  */
-function buildScenery(island: Island): { main: THREE.Group; detail: THREE.Group } {
+function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.Group } {
   const variants = (make: (seed: number) => THREE.Object3D) => [0, 1, 2, 3].map((v) => make(v + 1));
-  const protos: Record<SceneryItem['kind'], THREE.Object3D[]> = {
-    palm: variants(buildPalm),
-    tree: variants(buildTree),
-    bush: variants(buildBush),
-    rock: variants((s) => (island.level.theme === 'volcanic' ? buildRock(s, 0x4d4340) : buildRock(s))),
-    shoreRock: variants((s) => buildRock(s + 10, island.level.theme === 'volcanic' ? 0x3d3533 : 0x8c8478)),
+  const volcanic = island.level.theme === 'volcanic';
+  const moss = !volcanic && island.level.theme !== 'snow';
+  const umbrellas = [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c));
+  /** Kinds with two levels of detail, and those that look the same at any distance. */
+  const both = (detail: Detail): Partial<Record<SceneryItem['kind'], THREE.Object3D[]>> => ({
+    palm: variants((s) => buildPalm(s, detail)),
+    tree: variants((s) => buildTree(s, detail)),
+    bush: variants((s) => buildBush(s, detail)),
+    rock: variants((s) => buildRock(s, volcanic ? 0x4d4340 : undefined, moss, detail)),
+    shoreRock: variants((s) => buildRock(s + 10, volcanic ? 0x3d3533 : 0x8c8478, false, detail)),
+    umbrella: umbrellas,
+  });
+  const near = both('near');
+  const far = both('far');
+  const tiny: Partial<Record<SceneryItem['kind'], THREE.Object3D[]>> = {
     grass: variants(buildGrass),
     flower: [1, 2, 3, 4].map((s) => buildFlowers(s)),
-    umbrella: [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c)),
   };
   const scale: Record<SceneryItem['kind'], number> = {
     palm: 1.15,
@@ -808,12 +825,8 @@ function buildScenery(island: Island): { main: THREE.Group; detail: THREE.Group 
     flower: 1.2,
     umbrella: 1.1,
   };
-  const small = new Set<SceneryItem['kind']>(['grass', 'flower']);
-  const main: CellPart[] = [];
-  const detail: CellPart[] = [];
   const holder = new THREE.Group();
-  for (const s of island.scenery) {
-    const list = protos[s.kind];
+  const plant = (s: SceneryItem, list: THREE.Object3D[], into: CellPart[]): void => {
     const obj = list[s.variant % list.length];
     holder.position.set(s.x, s.y - (s.kind === 'shoreRock' ? 0 : 1), s.z);
     holder.rotation.set(0, s.angle, 0);
@@ -825,7 +838,7 @@ function buildScenery(island: Island): { main: THREE.Group; detail: THREE.Group 
     obj.traverse((o) => {
       if (!(o instanceof THREE.Mesh) || o.userData.noOutline) return;
       // Grass and flowers are too small to be worth a shadow.
-      o.castShadow = !small.has(s.kind);
+      o.castShadow = !tiny[s.kind];
       o.receiveShadow = true;
       const part = toPart(o, o.matrixWorld);
       if (flex > 0) {
@@ -840,15 +853,21 @@ function buildScenery(island: Island): { main: THREE.Group; detail: THREE.Group 
         part.mat = swayOf(part.mat);
         part.key += '|sway';
       }
-      (small.has(s.kind) ? detail : main).push({ ...part, x: s.x, z: s.z });
+      into.push({ ...part, x: s.x, z: s.z });
     });
     holder.remove(obj);
+  };
+  const parts = { near: [] as CellPart[], far: [] as CellPart[], tiny: [] as CellPart[] };
+  for (const s of island.scenery) {
+    if (tiny[s.kind]) plant(s, tiny[s.kind]!, parts.tiny);
+    else {
+      plant(s, near[s.kind]!, parts.near);
+      plant(s, far[s.kind]!, parts.far);
+    }
   }
   // Leaves swing up to a few tens of pixels in the rotor wash: leave room in the culling spheres.
-  return { main: mergeInCells(main, SCENERY_CELL, 50), detail: mergeInCells(detail, SCENERY_CELL, 50) };
+  return { lods: mergeInLods(parts.near, parts.far, SCENERY_CELL, LOD_DISTANCE.high, 50), detail: mergeInCells(parts.tiny, SCENERY_CELL, 50) };
 }
-
-type CellPart = Part & { x: number; z: number };
 
 /** Shells, starfish, driftwood and pebbles scattered on the beaches, merged per map cell. */
 function buildBeachDecor(island: Island): THREE.Group {

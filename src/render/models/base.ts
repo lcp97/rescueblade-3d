@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rng } from '../../sim/island';
-import { ball, banded, block, CHROME, ease, finish, GLASS, hoop, ink, join, LAMP, lathe, loft, METAL, PAINT, part, place, plate, railing, rodGeo, SATIN, shade, tinted, torus, tube, v3, V3 } from '../kit';
+import { ball, banded, block, CHROME, ease, finish, GLASS, hoop, ink, invert, join, LAMP, lathe, loft, METAL, PAINT, part, place, plate, railing, rodGeo, SATIN, shade, tinted, torus, tube, v3, V3 } from '../kit';
 import { ModelMaterial, toonUnique } from '../toon';
 import { buildBarrel, buildCrate } from './coast';
 
@@ -393,8 +393,8 @@ export function buildHQ(hw: number, hd: number, height: number): THREE.Group {
     add(T(lathe([[2.6, 0], [2.2, 0.8], [0.9, 1.4], [0.9, r * 0.75]], 12).translate(x, top, z), 0x8d95a3, METAL));
     const bowl = Array.from({ length: 7 }, (_, k) => [(r * k) / 6, r * 0.32 * (k / 6) ** 2] as [number, number]);
     const g = join([
-      T(lathe(bowl, 26), WHITE, SATIN),
-      T(lathe([...bowl].reverse().map(([a, y]) => [a, y - 0.35] as [number, number]).reverse(), 26).scale(-1, 1, 1), 0xc4c9d2),
+      T(invert(lathe(bowl, 26)), WHITE, SATIN),
+      T(lathe(bowl.map(([a, y]) => [a, y - 0.35] as [number, number]), 26), 0xc4c9d2),
       T(hoop(r, 0.35, 26, 5).translate(0, r * 0.32, 0), ORANGE),
       T(ball(0.9, 8, 6).translate(0, r * 0.95, 0), ORANGE),
       ...[0, 1, 2].map((k) => T(rodGeo([Math.sin(k * 2.09) * r * 0.9, r * 0.28, Math.cos(k * 2.09) * r * 0.9], [0, r * 0.95, 0], 0.2, 5), 0x8d95a3)),

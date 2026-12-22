@@ -115,8 +115,8 @@ function breakCap(): THREE.Mesh {
   for (let i = 0; i <= n; i++) {
     const a = (i / n) * Math.PI * 2;
     const r = i % 2 ? 0.78 : 1;
-    const y = 5.9 + Math.sin(a) * 5.2 * r;
-    const z = Math.cos(a) * 5 * r;
+    const y = 7.4 + Math.sin(a) * 4.8 * r;
+    const z = Math.cos(a) * 7 * r;
     if (i === 0) shape.moveTo(z, y);
     else shape.lineTo(z, y);
   }
@@ -168,7 +168,7 @@ export class Wreck {
     scene.add(this.light);
 
     const m = model;
-    const loose = [m.rotor, m.rotorDisc, m.tailRotor, m.skids, ...m.exhaustFire];
+    const loose = [m.rotor, m.rotorDisc, m.tailRotor, m.skids, m.crew, ...m.exhaustFire];
     const hub = m.rotor.clone(false);
     for (const child of m.rotor.children) if (child.children.length === 0) hub.add(child.clone(true));
 
@@ -191,7 +191,7 @@ export class Wreck {
     tail.clone.add(capB);
 
     // Ditching keeps the hull, the tail rotor and the skids in one piece.
-    const whole = stripClone(m.body, [m.rotor, m.rotorDisc, ...m.exhaustFire]);
+    const whole = stripClone(m.body, [m.rotor, m.rotorDisc, m.crew, ...m.exhaustFire]);
     this.sources.whole = whole.kept;
     whole.clone.add(hub.clone(true));
     this.whole = this.piece(whole.clone, 10);

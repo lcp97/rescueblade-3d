@@ -425,6 +425,29 @@ export function tinted(geo: THREE.BufferGeometry, color: THREE.ColorRepresentati
   return shade(geo, (_p, _n, out) => out.copy(c));
 }
 
+/** Welds a surface that was bent after it was made, and gives it smooth normals again. */
+export function weld(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', geo.attributes.position);
+  g.setIndex(geo.index);
+  const out = mergeVertices(g, 1e-3);
+  out.computeVertexNormals();
+  return out;
+}
+
+/** Turns a surface inside out: for the inner face of bowls, funnels and open shells. */
+export function invert(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const idx = geo.index!;
+  for (let i = 0; i < idx.count; i += 3) {
+    const b = idx.getX(i + 1);
+    idx.setX(i + 1, idx.getX(i + 2));
+    idx.setX(i + 2, b);
+  }
+  const n = geo.attributes.normal;
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
+  return geo;
+}
+
 /** Smooth step between two edges, 0 below `a` and 1 above `b` (or the reverse). */
 export function ease(a: number, b: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));

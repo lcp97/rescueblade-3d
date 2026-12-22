@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rng } from '../../sim/island';
-import { bakeShade, ball, blob, ease, finish, geometry, join, loft, part, shade, tinted, tube, v3, V3 } from '../kit';
+import { bakeShade, ball, blob, ease, finish, geometry, join, loft, part, place, shade, tinted, tube, v3, V3 } from '../kit';
 import { mergeRigid } from '../merge';
 
 /**
@@ -247,6 +247,31 @@ export function buildBurntPalm(seed = 1): THREE.Group {
   }
   solids.push(T(blob(2.5, 2, 0.2, seed, [1, 0.9, 1]).translate(top.x, top.y - 0.6, 0), 0x2b211b));
   root.add(part(join(solids), 0xffffff), leaves(sheaf.build()));
+  finish(root, { shade: 0.5, cell: 1.6, floor: -1 });
+  root.add(scorchMark(26));
+  return root;
+}
+
+/** What burns on the roofs and yards of level 6: charred beams, bent sheet and embers on a scorched patch. */
+export function buildDebris(seed: number): THREE.Group {
+  const rand = rng(seed * 13 + 5);
+  const root = new THREE.Group();
+  const list: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 8; k++) {
+    const a = seed + k * 1.9;
+    const l = 14 + rand() * 12;
+    const m = place(Math.sin(a) * 7, 1.8 + (k % 4) * 1.3, Math.cos(a * 1.3) * 7, 0, k * 1.3 + seed, (rand() - 0.5) * 0.7);
+    const w = 1.6 + rand() * 1.4;
+    // Beams burnt through at one end, glowing where they broke.
+    list.push(T(tube([[-l / 2, 0, 0], [-l / 6, 0.2, 0.3], [l / 4, 0, -0.2], [l / 2, 0.4, 0]], (t) => w * (1 - 0.5 * t * t), 7, 5).applyMatrix4(m), k % 3 ? 0x2b2321 : 0x3b302b));
+    list.push(T(ball(w * 0.55, 7, 5).translate(l / 2, 0.4, 0).applyMatrix4(m), 0xff7a22, { glow: 1 }));
+  }
+  for (let k = 0; k < 5; k++) {
+    const a = rand() * Math.PI * 2;
+    const r = 6 + rand() * 13;
+    list.push(T(blob(2 + rand() * 2.4, 1, 0.22, k + seed, [1.2, 0.7, 1]).translate(Math.cos(a) * r, 0.8, Math.sin(a) * r), k % 2 ? 0x3a3331 : 0x5a5250));
+  }
+  root.add(part(join(list), 0xffffff));
   finish(root, { shade: 0.5, cell: 1.6, floor: -1 });
   root.add(scorchMark(26));
   return root;
