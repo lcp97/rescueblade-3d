@@ -73,7 +73,11 @@ const PLANT_KINDS = new Set(['cooling', 'reactor', 'rodLab', 'rodPod', 'valve', 
 const TERRAIN_STEP = 6;
 /** Quads along the side of a terrain tile (see buildTerrain). */
 const TERRAIN_TILE = 56;
-/** Coarser grids for tiles further off: every `step`-th line, from a distance (at high quality) where it does not show. */
+/**
+ * Coarser grids for tiles further off: every `step`-th line, from a distance
+ * where it does not show. The same at every quality: scorch marks and paths are
+ * painted on the grid, and would come and go in plain sight.
+ */
 const TERRAIN_LODS = [
   { step: 1, from: 0 },
   { step: 2, from: 750 },
@@ -324,6 +328,7 @@ export function buildTerrain(island: Island): THREE.LOD[] {
         m.position.copy(lod.position).negate();
         lod.addLevel(m, from, 0.06);
       }
+      lod.userData.steady = true;
       out.push(lod);
     }
   }
@@ -645,7 +650,7 @@ export const SWAY = {
 /** Sets how far detail reaches, for a graphics quality. */
 export function setReach(world: WorldView, q: keyof typeof LOD_REACH): void {
   const k = LOD_REACH[q];
-  for (const lod of world.lods) lod.levels.forEach((l, i) => (l.distance = lod.userData.from[i] * k));
+  for (const lod of world.lods) lod.levels.forEach((l, i) => (l.distance = lod.userData.from[i] * (lod.userData.steady ? 1 : k)));
   // A cell goes by the distance of its middle: its near edge must have faded by then.
   const gone = TINY_DISTANCE * k - SCENERY_CELL * 0.75;
   SWAY.uTiny.value.set(gone - TINY_FADE * k, gone);
@@ -934,7 +939,7 @@ const BEACH_DISTANCE = 1500;
 /** Clouds are merged in cells this wide, and rounder up to this distance. */
 const CLOUD_CELL = 900;
 const CLOUD_NEAR = 1100;
-/** Share of all those distances by graphics quality. */
+/** Share of all those distances by graphics quality (not of the terrain's). */
 export const LOD_REACH = { low: 0.35, medium: 0.65, high: 1 };
 
 const swayCache = { plants: new Map<THREE.Material, THREE.Material>(), tiny: new Map<THREE.Material, THREE.Material>() };
