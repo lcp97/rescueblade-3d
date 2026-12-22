@@ -1,5 +1,5 @@
 import { copterPoint, rotorProbes, sphereContact } from './collide';
-import { AUTOROTATION, COLLISION, COPTER, ETL, GROUND_EFFECT, REMAKE, SLOPE } from './constants';
+import { AUTOROTATION, COLLISION, COPTER, ETL, GROUND_EFFECT, PRO, REMAKE, SLOPE } from './constants';
 import { galePush } from './gale';
 import { Island } from './island';
 import { TileType } from './level';
@@ -64,6 +64,9 @@ export interface CopterState {
   rolledOver: boolean;
   /** Remake: sliding down a slope that is too steep to sit on. */
   sliding: boolean;
+  /** Pro controls (see PRO): the throttle is set by hand and the tilt stays. */
+  pro: boolean;
+  throttle: number;
 }
 
 export interface CopterEvents {
@@ -106,15 +109,17 @@ export function createCopter(island: Island): CopterState {
     leafCooldown: 0,
     rolledOver: false,
     sliding: false,
+    pro: false,
+    throttle: PRO.start,
   };
 }
 
-function tiltTowards(angle: number, input: number): number {
+function tiltTowards(angle: number, input: number, hold: boolean, max: number): number {
   if (Math.abs(input) > 0.05) {
     const next = angle + COPTER.tiltStep * input;
-    return Math.max(-COPTER.maxTilt, Math.min(COPTER.maxTilt, next));
+    return Math.max(-max, Math.min(max, next));
   }
-  return angle * REMAKE.autoLevel;
+  return hold ? angle : angle * REMAKE.autoLevel;
 }
 
 /**
@@ -123,15 +128,16 @@ function tiltTowards(angle: number, input: number): number {
  */
 export function stepCopter(c: CopterState, input: Controls, island: Island): CopterEvents {
   const ev: CopterEvents = { splash: false, hit: false, refuel: false };
-  const throttle = COPTER.throttle;
 
   // doKeys. Remake: a destroyed copter no longer answers the controls (the
   // original stopped reading the keys once the mission had failed).
   const wrecked = c.damage >= 100;
   if (wrecked) input = NO_CONTROLS;
   c.heading += input.yaw * REMAKE.yawStep * RAD;
-  c.pitch = tiltTowards(c.pitch, input.pitch);
-  c.roll = tiltTowards(c.roll, input.roll);
+  // Submarine.ls: 20 degrees at most, against the copter's 30.
+  const maxTilt = island.level.underwater ? COPTER.maxTiltSub : COPTER.maxTilt;
+  c.pitch = tiltTowards(c.pitch, input.pitch, c.pro, maxTilt);
+  c.roll = tiltTowards(c.roll, input.roll, c.pro, maxTilt);
   if (input.brake) {
     c.vx *= COPTER.brake;
     c.vz *= COPTER.brake;
@@ -140,16 +146,25 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   }
 
   const alive = c.fuel > 0 && c.damage < 100;
+  if (c.pro) {
+    const max = c.y > COPTER.ceiling ? PRO.ceilingMax : PRO.max;
+    c.throttle = alive ? Math.max(PRO.min, Math.min(max, c.throttle + PRO.step * input.lift)) : PRO.min;
+  }
+  const throttle = c.pro ? c.throttle : COPTER.throttle;
   const hs0 = Math.hypot(c.vx, c.vz);
   c.etl = smooth(ETL.start, ETL.full, hs0);
   const agl0 = c.y - COPTER.skidOffset - c.groundY;
   // Holding a hover well above the ground (not climbing): no ground cushion, no clean air.
-  const highHover = c.contact === 'none' && agl0 > GROUND_EFFECT.height && input.lift <= 0 ? 1 - c.etl : 0;
+  const highHover = c.contact === 'none' && agl0 > GROUND_EFFECT.height && (c.pro || input.lift <= 0) ? 1 - c.etl : 0;
   c.autorotating = !alive && c.damage < 100;
   if (alive) {
     c.rotor += (1 - c.rotor) * 0.1;
-    c.vy += COPTER.liftStep * input.lift * (1 + (input.lift > 0 ? ETL.climbBonus * c.etl : 0));
-    c.vy -= COPTER.idleSink;
+    if (c.pro) {
+      c.vy += throttle * Math.cos(c.pitch * RAD) * Math.cos(c.roll * RAD) - PRO.gravity;
+    } else {
+      c.vy += COPTER.liftStep * input.lift * (1 + (input.lift > 0 ? ETL.climbBonus * c.etl : 0));
+      c.vy -= COPTER.idleSink;
+    }
     // Remake: translational lift, and the cost of hovering high.
     c.vy += ETL.lift * c.etl - ETL.hoverSink * highHover;
   } else if (c.autorotating) {
