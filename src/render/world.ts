@@ -466,6 +466,7 @@ export class Sea {
 
     const seabed = openSea ? null : bakeSeabed(island, half);
     const mat = (this.mat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x2e5562, shininess: 60, transparent: true, opacity: 1, flatShading: true }));
+    if (seabed) mat.addEventListener('dispose', () => seabed.dispose());
     mat.blending = THREE.CustomBlending;
     mat.blendSrc = THREE.SrcAlphaFactor;
     mat.blendDst = THREE.OneMinusSrcAlphaFactor;
