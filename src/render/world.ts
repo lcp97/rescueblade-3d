@@ -646,8 +646,8 @@ export interface WorldView {
   pads: PadModel[];
   clouds: THREE.Group;
   beams: THREE.Object3D[];
-  /** Gas flares on oil rigs, flickering. */
-  flares: THREE.Mesh[];
+  /** Where the gas flares of oil rigs burn. */
+  flares: THREE.Object3D[];
   floaters: Floater[];
   gulls: Gull[];
   sailboats: Sailboat[];
@@ -726,7 +726,7 @@ export function buildWorld(island: Island): WorldView {
   });
 
   const beams: THREE.Object3D[] = [];
-  const flares: THREE.Mesh[] = [];
+  const flares: THREE.Object3D[] = [];
   const twins = new Map<string, THREE.Object3D>();
   for (const o of island.obstacles) {
     if (o.kind === 'hq') {

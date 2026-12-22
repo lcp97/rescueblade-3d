@@ -41,7 +41,7 @@ function weather(geo: THREE.BufferGeometry, seed: number, amount: number, streak
  * 124 px square: drilling derrick, crane, living quarters, a helideck and a
  * flare boom. Origin at sea level; local x is the obstacle's angle.
  */
-export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Mesh } {
+export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Object3D } {
   const root = new THREE.Group();
   const list: Geos = [];
   const add = (g: THREE.BufferGeometry, color: THREE.ColorRepresentation, look = SATIN as object) => list.push(T(g, color, look));
@@ -231,12 +231,9 @@ export function buildOilRig(deckY: number): { root: THREE.Group; flare: THREE.Me
   }
   root.add(part(join(list), 0xffffff));
   finish(root, { receive: true, shade: 0.6, cell: 3 });
-  const flare = new THREE.Mesh(
-    new THREE.ConeGeometry(5, 18, 14).translate(0, 9, 0),
-    new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
-  );
+  // The flame itself is made of particles (scene.ts).
+  const flare = new THREE.Object3D();
   flare.position.set(105, deckY + 40, -105);
-  flare.userData.noOutline = true;
   root.add(flare);
   return { root, flare };
 }

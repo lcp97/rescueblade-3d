@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Island } from '../sim/island';
 import { TileType } from '../sim/level';
 import type { CopterModel } from './copter';
+import type { Effects, Surface } from './effects';
 import { toon } from './toon';
 
 /**
@@ -43,50 +44,11 @@ interface Piece {
   burn: number;
   /** Seconds of smoke trail while it flies. */
   trail: number;
-  emitT: number;
   plane?: { local: THREE.Plane; world: THREE.Plane };
   age: number;
   /** Ditch: how far it has rolled over. */
   rolled: number;
   scorch: boolean;
-}
-
-type PuffKind = 'fire' | 'smoke' | 'trail' | 'steam' | 'dust' | 'spray' | 'bubble' | 'flash';
-
-interface Puff {
-  mesh: THREE.Mesh;
-  kind: PuffKind;
-  vel: THREE.Vector3;
-  age: number;
-  life: number;
-  size0: number;
-  size1: number;
-  rise: number;
-  drag: number;
-  gravity: number;
-}
-
-const FIRE_RAMP: [number, THREE.Color][] = [
-  [0, new THREE.Color(0xfff6c8)],
-  [0.12, new THREE.Color(0xffd23f)],
-  [0.32, new THREE.Color(0xff8a2a)],
-  [0.55, new THREE.Color(0xd8431c)],
-  [0.78, new THREE.Color(0x5a3a32)],
-  [1, new THREE.Color(0x2e2b2e)],
-];
-
-const SMOKE_LIGHT = new THREE.Color(0xa09da3);
-const TRAIL_LIGHT = new THREE.Color(0xc4c2c7);
-
-function ramp(t: number, out: THREE.Color): THREE.Color {
-  for (let i = 1; i < FIRE_RAMP.length; i++) {
-    const [t1, c1] = FIRE_RAMP[i];
-    if (t <= t1) {
-      const [t0, c0] = FIRE_RAMP[i - 1];
-      return out.copy(c0).lerp(c1, (t - t0) / (t1 - t0));
-    }
-  }
-  return out.copy(FIRE_RAMP[FIRE_RAMP.length - 1][1]);
 }
 
 /** Copies `visible` from the live model to its clone, child by child. */
@@ -143,18 +105,11 @@ export class Wreck {
   private shards: Piece[] = [];
   private pieces: Piece[] = [];
   private sources: { cabin: THREE.Object3D[]; tail: THREE.Object3D[]; whole: THREE.Object3D[] } = { cabin: [], tail: [], whole: [] };
-  private basic: Puff[] = [];
-  private lambert: Puff[] = [];
-  private basicIndex = 0;
-  private lambertIndex = 0;
-  private rings: { mesh: THREE.Mesh; age: number; life: number; size: number }[] = [];
   private scorch: THREE.Mesh;
   private light = new THREE.PointLight(0xffa040, 0, 700, 0);
   private center = new THREE.Vector3();
   private bursts: { at: number; done: boolean }[] = [];
   private bladesBroken = false;
-  private tmp = new THREE.Vector3();
-  private col = new THREE.Color();
   private m4 = new THREE.Matrix4();
   private m4b = new THREE.Matrix4();
 
@@ -162,13 +117,16 @@ export class Wreck {
     scene: THREE.Scene,
     private model: CopterModel,
     private island: () => Island,
+    private readonly fx: Effects,
+    /** What the ground of the level is made of, there. */
+    private readonly surface: (x: number, z: number) => Surface,
   ) {
     scene.add(this.root);
     // Always in the scene (at zero) so the flash never changes the light count and recompiles shaders.
     scene.add(this.light);
 
     const m = model;
-    const loose = [m.rotor, m.rotorDisc, m.tailRotor, m.skids, m.crew, ...m.exhaustFire];
+    const loose = [m.rotor, m.rotorDisc, m.tailRotor, m.skids, m.crew, ...m.exhausts];
     const hub = m.rotor.clone(false);
     for (const child of m.rotor.children) if (child.children.length === 0) hub.add(child.clone(true));
 
@@ -191,7 +149,7 @@ export class Wreck {
     tail.clone.add(capB);
 
     // Ditching keeps the hull, the tail rotor and the skids in one piece.
-    const whole = stripClone(m.body, [m.rotor, m.rotorDisc, m.crew, ...m.exhaustFire]);
+    const whole = stripClone(m.body, [m.rotor, m.rotorDisc, m.crew, ...m.exhausts]);
     this.sources.whole = whole.kept;
     whole.clone.add(hub.clone(true));
     this.whole = this.piece(whole.clone, 10);
@@ -216,32 +174,6 @@ export class Wreck {
       this.shards.push(this.piece(mesh, 1.2));
     }
 
-    const puffGeo = new THREE.IcosahedronGeometry(1, 3);
-    for (let i = 0; i < 170; i++) {
-      const mesh = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
-      mesh.visible = false;
-      this.root.add(mesh);
-      this.basic.push({ mesh, kind: 'fire', vel: new THREE.Vector3(), age: 0, life: 1, size0: 1, size1: 1, rise: 0, drag: 0, gravity: 0 });
-    }
-    for (let i = 0; i < 150; i++) {
-      const mesh = new THREE.Mesh(
-        puffGeo,
-        new THREE.MeshLambertMaterial({ color: 0x2e2b2e, transparent: true, depthWrite: false, flatShading: true }),
-      );
-      mesh.visible = false;
-      this.root.add(mesh);
-      this.lambert.push({ mesh, kind: 'smoke', vel: new THREE.Vector3(), age: 0, life: 1, size0: 1, size1: 1, rise: 0, drag: 0, gravity: 0 });
-    }
-    const ringGeo = new THREE.RingGeometry(0.88, 1, 48).rotateX(-Math.PI / 2);
-    for (let i = 0; i < 6; i++) {
-      const mesh = new THREE.Mesh(
-        ringGeo,
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
-      );
-      mesh.visible = false;
-      this.root.add(mesh);
-      this.rings.push({ mesh, age: 0, life: 1, size: 1 });
-    }
     this.scorch = new THREE.Mesh(
       new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({
@@ -281,7 +213,6 @@ export class Wreck {
       bounces: 0,
       burn: 0,
       trail: 0,
-      emitT: 0,
       age: 0,
       rolled: 0,
       scorch: false,
@@ -311,7 +242,6 @@ export class Wreck {
   /** Compiles the wreck's materials ahead of time, so the explosion does not stutter. */
   warmUp(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene): void {
     for (const p of this.pieces) p.obj.visible = true;
-    for (const p of [...this.basic.slice(0, 1), ...this.lambert.slice(0, 1)]) p.mesh.visible = true;
     try {
       renderer.compile(this.root, camera, scene);
     } catch {
@@ -327,11 +257,6 @@ export class Wreck {
       p.obj.visible = false;
       p.state = 'gone';
     }
-    for (const p of [...this.basic, ...this.lambert]) {
-      p.mesh.visible = false;
-      p.age = 0;
-    }
-    for (const r of this.rings) r.mesh.visible = false;
     this.scorch.visible = false;
     this.light.intensity = 0;
     this.bursts = [];
@@ -364,7 +289,6 @@ export class Wreck {
       p.obj.visible = true;
       p.state = 'flying';
       p.age = 0;
-      p.emitT = 0;
       p.burn = 0;
       p.trail = 0;
       p.rolled = 0;
@@ -414,7 +338,6 @@ export class Wreck {
         s.obj.visible = true;
         s.state = 'flying';
         s.age = 0;
-        s.emitT = 0;
         s.bounces = 1;
         s.scorch = false;
         s.obj.position.copy(this.center).add(new THREE.Vector3(rnd() * 10, rnd() * 6 + 4, rnd() * 10));
@@ -427,16 +350,14 @@ export class Wreck {
       }
 
       // Flash, fireball and shock wave.
-      this.flash(this.center);
-      this.fireball(this.center, 16, 1);
+      const c = this.center;
+      const ground = this.island().surfaceAt(c.x, c.z).height;
+      this.light.position.copy(c).y += 20;
+      this.fx.explosion(c.x, c.y, c.z, 1.15, c.y - ground < 60 ? { y: ground, kind: this.surface(c.x, c.z) } : null);
       this.bursts = [
         { at: 0.16, done: false },
         { at: 0.38, done: false },
       ];
-      const ground = this.island().surfaceAt(this.center.x, this.center.z).height;
-      const nearGround = this.center.y - ground < 60;
-      this.ring(nearGround ? new THREE.Vector3(this.center.x, ground + 1.5, this.center.z) : this.center, 0xffc46a, 260, 0.7);
-      if (nearGround) this.ring(new THREE.Vector3(this.center.x, ground + 1, this.center.z), 0xd9c7a8, 170, 1.1);
     } else {
       place(this.whole, m.body, this.sources.whole);
       this.whole.state = 'capsizing';
@@ -452,9 +373,9 @@ export class Wreck {
           // Held where they are until they snap.
           p.state = 'gone';
         });
-      this.splash(this.center, 64, 1.4);
-      this.ring(new THREE.Vector3(this.center.x, 0.8, this.center.z), 0xffffff, 150, 1.2);
-      for (let i = 0; i < 6; i++) this.steam(this.tmp.copy(this.center).add(new THREE.Vector3(rnd() * 8, 12, rnd() * 8)));
+      const c = this.center;
+      this.fx.splash(c.x, 0, c.z, 4.5);
+      this.fx.steam(c.x, 12, c.z, 9, 1.3);
     }
   }
 
@@ -467,6 +388,7 @@ export class Wreck {
       left -= step;
       this.advance(step);
     }
+    for (const p of this.pieces) this.burn(p, dt);
   }
 
   private advance(dt: number): void {
@@ -479,8 +401,8 @@ export class Wreck {
     for (const b of this.bursts) {
       if (!b.done && this.t >= b.at) {
         b.done = true;
-        const at = this.tmp.copy(this.center).add(new THREE.Vector3((Math.random() - 0.5) * 30, Math.random() * 14, (Math.random() - 0.5) * 30));
-        this.fireball(at, 7, 0.65);
+        const c = this.center;
+        this.fx.fireball(c.x + (Math.random() - 0.5) * 30, c.y + Math.random() * 14, c.z + (Math.random() - 0.5) * 30, 0.75);
       }
     }
 
@@ -504,7 +426,7 @@ export class Wreck {
           p.vel.addScaledVector(radial, 90 + Math.random() * 60).addScaledVector(tangent, 150).add(new THREE.Vector3(0, 80 + Math.random() * 70, 0));
           p.spinAxis.set((Math.random() - 0.5) * 0.5, 1, (Math.random() - 0.5) * 0.5).normalize();
           p.spin = 16;
-          this.splash(p.obj.position.clone().setY(0), 8, 0.6);
+          this.fx.splash(p.obj.position.x, 0, p.obj.position.z, 1.3);
         });
     }
 
@@ -514,16 +436,6 @@ export class Wreck {
     const lead = this.kind === 'explode' ? this.cabin : this.whole;
     this.focus.lerp(lead.obj.position, 1 - Math.exp(-dt * 6));
 
-    this.stepPuffs(dt);
-    for (const r of this.rings) {
-      if (!r.mesh.visible) continue;
-      r.age += dt;
-      const k = r.age / r.life;
-      const e = 1 - (1 - Math.min(1, k)) ** 3;
-      r.mesh.scale.setScalar(10 + r.size * e);
-      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.6 * (1 - k);
-      if (k >= 1) r.mesh.visible = false;
-    }
     if (this.scorch.visible) this.scorch.scale.setScalar(Math.min(34, this.scorch.scale.x + dt * 120));
   }
 
@@ -546,7 +458,7 @@ export class Wreck {
       o.position.addScaledVector(p.vel, dt);
       p.vel.multiplyScalar(Math.exp(-dt * 1.5));
       o.position.y += (-3 - o.position.y) * (1 - Math.exp(-dt * 2));
-      if (Math.random() < dt * 14) this.bubble(o.position);
+      if (Math.random() < dt * 24) this.fx.bubble(o.position.x, o.position.z, 14);
       if (p.rolled >= 1.95 && p.age > 1.6) {
         p.state = 'sinking';
         p.vel.set(p.vel.x, -4, p.vel.z);
@@ -560,21 +472,17 @@ export class Wreck {
       o.position.addScaledVector(p.vel, dt);
       o.rotateOnWorldAxis(p.spinAxis, p.spin * dt);
       if (p.trail > 0 && p.age < p.trail) {
-        p.emitT -= dt;
-        if (p.emitT <= 0) {
-          p.emitT = p.radius > 4 ? 0.06 : 0.09;
-          this.smokeTrail(o.position, p.radius > 4);
-        }
+        const big = p.radius > 4;
+        this.fx.trail(o.position.x, o.position.y, o.position.z, big ? 0.42 : 0.2, true, big ? 26 : 16, dt);
       }
       if (water) {
         if (o.position.y <= p.radius * 0.3) {
-          this.splash(new THREE.Vector3(o.position.x, 0, o.position.z), p.radius > 4 ? 22 : 5, p.radius > 4 ? 1 : 0.45);
-          if (p.radius > 4) this.ring(new THREE.Vector3(o.position.x, 0.8, o.position.z), 0xffffff, 60 + p.radius * 6, 0.9);
+          this.fx.splash(o.position.x, 0, o.position.z, p.radius > 4 ? 2.4 : 0.6);
           p.state = 'sinking';
           p.vel.multiplyScalar(0.2);
           p.vel.y = Math.min(p.vel.y, -6);
           p.burn = 0;
-          if (p.radius > 4) for (let i = 0; i < 4; i++) this.steam(o.position);
+          if (p.radius > 4) this.fx.steam(o.position.x, 4, o.position.z, 6, 1.1);
         }
       } else if (o.position.y - p.radius <= surf.height) {
         o.position.y = surf.height + p.radius;
@@ -584,11 +492,11 @@ export class Wreck {
           p.vel.x *= 0.5;
           p.vel.z *= 0.5;
           p.spin *= 0.5;
-          this.dust(o.position, p.radius > 4 ? 6 : 2);
+          this.dust(o.position, surf.height, p.radius > 4 ? 1.1 : 0.4);
         } else {
           p.state = 'resting';
           p.vel.set(0, 0, 0);
-          this.dust(o.position, p.radius > 4 ? 8 : 2);
+          this.dust(o.position, surf.height, p.radius > 4 ? 1.4 : 0.4);
           if (p === this.cabin && !this.scorch.visible) {
             this.scorch.visible = true;
             this.scorch.position.set(o.position.x, surf.height + 0.6, o.position.z);
@@ -606,7 +514,7 @@ export class Wreck {
       o.position.addScaledVector(p.vel, dt);
       o.rotateOnWorldAxis(p.spinAxis, p.spin * 0.08 * dt);
       const bed = Math.max(island.terrainHeight(o.position.x, o.position.z), -90);
-      if (o.position.y > -45 && Math.random() < dt * (p.radius > 4 ? 16 : 4)) this.bubble(o.position);
+      if (o.position.y > -45 && Math.random() < dt * (p.radius > 4 ? 26 : 5)) this.fx.bubble(o.position.x, o.position.z, p.radius > 4 ? 12 : 3);
       if (o.position.y < bed + p.radius * 0.5) {
         o.position.y = bed + p.radius * 0.5;
         p.state = 'resting';
@@ -615,260 +523,23 @@ export class Wreck {
     }
 
     // Resting on land: burns.
-    if (p.state === 'resting' && p.burn > 0 && !water) {
-      p.burn -= dt;
-      p.emitT -= dt;
-      if (p.emitT <= 0) {
-        p.emitT = p.radius > 8 ? 0.04 : 0.08;
-        const r = p.radius * 0.8;
-        const at = this.tmp.copy(o.position).add(new THREE.Vector3((Math.random() - 0.5) * r * 2, Math.random() * r * 0.6, (Math.random() - 0.5) * r * 2));
-        this.flame(at, p.radius > 8 ? 1 : 0.6);
-        if (Math.random() < (p.radius > 8 ? 0.45 : 0.3)) this.smokeColumn(at, p.radius > 8 ? 1 : 0.6);
-      }
-    }
+    if (p.state === 'resting' && p.burn > 0 && !water) p.burn -= dt;
   }
 
-  // ---- particles -------------------------------------------------------
-
-  private takeBasic(): Puff {
-    const p = this.basic[this.basicIndex++ % this.basic.length];
-    p.mesh.visible = true;
-    p.age = 0;
-    return p;
+  /** The flames of one piece. They last a frame, so this runs once a frame, however many steps it took. */
+  private burn(p: Piece, dt: number): void {
+    const at = p.obj.position;
+    if (p.state === 'flying' && p.radius > 4 && p.trail > 0 && p.age < p.trail) this.fx.engineFire(at.x, at.y, at.z, 0, 0, 0, dt);
+    if (p.state !== 'resting' || p.burn <= 0) return;
+    const surf = this.island().surfaceAt(at.x, at.z);
+    if (surf.type === TileType.Sea || surf.type === TileType.Shallows) return;
+    // The cabin burns on; the tail burns out.
+    const big = p.radius > 8;
+    const h = (big ? 46 : 24) * Math.min(1, p.age * 0.8, 0.3 + p.burn * 0.5);
+    this.fx.fire(at.x, surf.height + p.radius * 0.5, at.z, h, big ? 15 : 8, dt, big ? 1.1 : 0.7);
   }
 
-  private takeLambert(): Puff {
-    const p = this.lambert[this.lambertIndex++ % this.lambert.length];
-    p.mesh.visible = true;
-    p.age = 0;
-    return p;
-  }
-
-  private flash(at: THREE.Vector3): void {
-    const f = this.takeBasic();
-    f.kind = 'flash';
-    f.mesh.position.copy(at);
-    f.vel.set(0, 0, 0);
-    f.life = 0.32;
-    f.size0 = 6;
-    f.size1 = 46;
-    f.rise = 0;
-    f.drag = 0;
-    f.gravity = 0;
-    this.light.position.copy(at).add(new THREE.Vector3(0, 20, 0));
-  }
-
-  private fireball(at: THREE.Vector3, n: number, scale: number): void {
-    for (let i = 0; i < n; i++) {
-      const f = this.takeBasic();
-      f.kind = 'fire';
-      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 - 0.15, Math.random() - 0.5).normalize();
-      f.mesh.position.copy(at).addScaledVector(dir, 4 * Math.random());
-      f.vel.copy(dir).multiplyScalar((60 + Math.random() * 110) * scale);
-      f.life = (1.1 + Math.random() * 0.6) * (0.7 + 0.3 * scale);
-      f.size0 = 6 * scale;
-      f.size1 = (20 + Math.random() * 12) * scale;
-      f.rise = 28;
-      f.drag = 3.2;
-      f.gravity = 0;
-      f.mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-    }
-    // Smoke left behind by the fireball.
-    for (let i = 0; i < Math.round(n * 0.6); i++) {
-      const s = this.takeLambert();
-      s.kind = 'smoke';
-      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).normalize();
-      s.mesh.position.copy(at).addScaledVector(dir, 8);
-      s.vel.copy(dir).multiplyScalar(40 * scale);
-      s.age = -0.35 - Math.random() * 0.3;
-      s.life = 3 + Math.random() * 1.5;
-      s.size0 = 12 * scale;
-      s.size1 = 38 * scale;
-      s.rise = 22;
-      s.drag = 1.5;
-      s.gravity = 0;
-      s.mesh.visible = false;
-    }
-  }
-
-  private flame(at: THREE.Vector3, scale: number): void {
-    const f = this.takeBasic();
-    f.kind = 'fire';
-    f.mesh.position.copy(at);
-    f.vel.set((Math.random() - 0.5) * 10, 30 + Math.random() * 25, (Math.random() - 0.5) * 10);
-    f.life = 0.5 + Math.random() * 0.35;
-    f.size0 = 3.5 * scale;
-    f.size1 = 8 * scale;
-    f.rise = 20;
-    f.drag = 0.5;
-    f.gravity = 0;
-  }
-
-  private smokeColumn(at: THREE.Vector3, scale: number): void {
-    const s = this.takeLambert();
-    s.kind = 'smoke';
-    s.mesh.position.copy(at).y += 10 * scale;
-    s.mesh.position.x += (Math.random() - 0.5) * 8;
-    s.mesh.position.z += (Math.random() - 0.5) * 8;
-    s.vel.set(10 + (Math.random() - 0.5) * 16, 32 + Math.random() * 18, 5 + (Math.random() - 0.5) * 16);
-    s.life = 2.6 + Math.random() * 1.2;
-    s.size0 = (4 + Math.random() * 3) * scale;
-    s.size1 = (22 + Math.random() * 14) * scale;
-    s.rise = 0;
-    s.drag = 0.1;
-    s.gravity = 0;
-  }
-
-  private smokeTrail(at: THREE.Vector3, big: boolean): void {
-    const s = this.takeLambert();
-    s.kind = 'trail';
-    s.mesh.position.copy(at);
-    s.vel.set(0, 10, 0);
-    s.life = big ? 1.4 : 0.7;
-    s.size0 = big ? 4 : 2;
-    s.size1 = big ? 12 : 6;
-    s.rise = 6;
-    s.drag = 1;
-    s.gravity = 0;
-  }
-
-  private steam(at: THREE.Vector3): void {
-    const s = this.takeLambert();
-    s.kind = 'steam';
-    s.mesh.position.copy(at);
-    s.vel.set((Math.random() - 0.5) * 20, 26 + Math.random() * 16, (Math.random() - 0.5) * 20);
-    s.life = 1.3 + Math.random() * 0.6;
-    s.size0 = 4;
-    s.size1 = 13;
-    s.rise = 0;
-    s.drag = 1.2;
-    s.gravity = 0;
-  }
-
-  private dust(at: THREE.Vector3, n: number): void {
-    for (let i = 0; i < n; i++) {
-      const s = this.takeLambert();
-      s.kind = 'dust';
-      s.mesh.position.copy(at);
-      const a = Math.random() * Math.PI * 2;
-      s.vel.set(Math.cos(a) * 45, 12 + Math.random() * 12, Math.sin(a) * 45);
-      s.life = 0.9 + Math.random() * 0.5;
-      s.size0 = 3;
-      s.size1 = n > 4 ? 14 : 7;
-      s.rise = 0;
-      s.drag = 2.5;
-      s.gravity = 0;
-    }
-  }
-
-  private splash(at: THREE.Vector3, n: number, scale: number): void {
-    for (let i = 0; i < n; i++) {
-      const s = this.takeBasic();
-      s.kind = 'spray';
-      const a = Math.random() * Math.PI * 2;
-      const out = (20 + Math.random() * 45) * scale;
-      s.mesh.position.set(at.x + Math.cos(a) * 8 * scale, 1, at.z + Math.sin(a) * 8 * scale);
-      s.vel.set(Math.cos(a) * out, (60 + Math.random() * 90) * scale, Math.sin(a) * out);
-      s.life = 0.8 + Math.random() * 0.5;
-      s.size0 = 4 * scale + 1;
-      s.size1 = 2 * scale + 0.8;
-      s.rise = 0;
-      s.drag = 0.4;
-      s.gravity = GRAVITY;
-    }
-  }
-
-  private bubble(at: THREE.Vector3): void {
-    const b = this.takeBasic();
-    b.kind = 'bubble';
-    b.mesh.position.set(at.x + (Math.random() - 0.5) * 16, 0.6, at.z + (Math.random() - 0.5) * 16);
-    b.vel.set(0, 0, 0);
-    b.life = 0.6 + Math.random() * 0.4;
-    b.size0 = 1.2 + Math.random() * 1.6;
-    b.size1 = b.size0 * 1.6;
-    b.rise = 0;
-    b.drag = 0;
-    b.gravity = 0;
-  }
-
-  private ring(at: THREE.Vector3, color: number, size: number, life: number): void {
-    const r = this.rings.find((x) => !x.mesh.visible) ?? this.rings[0];
-    r.mesh.visible = true;
-    r.mesh.position.copy(at);
-    r.age = 0;
-    r.life = life;
-    r.size = size;
-    r.mesh.scale.setScalar(10);
-    (r.mesh.material as THREE.MeshBasicMaterial).color.set(color);
-  }
-
-  private stepPuffs(dt: number): void {
-    for (const p of this.basic) {
-      if (!p.mesh.visible) continue;
-      p.age += dt;
-      const k = p.age / p.life;
-      if (k >= 1) {
-        p.mesh.visible = false;
-        continue;
-      }
-      p.vel.multiplyScalar(Math.exp(-dt * p.drag));
-      p.vel.y += (p.rise - p.gravity) * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      const mat = p.mesh.material as THREE.MeshBasicMaterial;
-      const grow = 1 - (1 - k) ** 2;
-      p.mesh.scale.setScalar(p.size0 + (p.size1 - p.size0) * grow);
-      switch (p.kind) {
-        case 'flash':
-          mat.color.set(0xfff6d0);
-          mat.opacity = k < 0.3 ? 1 : 1 - (k - 0.3) / 0.7;
-          break;
-        case 'fire':
-          ramp(k, mat.color);
-          mat.opacity = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
-          p.mesh.rotation.y += dt * 2;
-          break;
-        case 'spray':
-          mat.color.set(0xf4fbff);
-          mat.opacity = 0.95 * (1 - k * k);
-          if (p.mesh.position.y < 0) p.mesh.visible = false;
-          break;
-        case 'bubble':
-          mat.color.set(0xe8f8ff);
-          mat.opacity = 0.75 * (1 - k);
-          break;
-        default:
-          break;
-      }
-    }
-    for (const p of this.lambert) {
-      if (!p.mesh.visible && p.age >= 0) continue;
-      p.age += dt;
-      if (p.age < 0) continue;
-      p.mesh.visible = true;
-      const k = p.age / p.life;
-      if (k >= 1) {
-        p.mesh.visible = false;
-        continue;
-      }
-      p.vel.multiplyScalar(Math.exp(-dt * p.drag));
-      p.vel.y += p.rise * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.scale.setScalar(p.size0 + (p.size1 - p.size0) * Math.sqrt(k));
-      p.mesh.rotation.x += dt * 0.4;
-      const mat = p.mesh.material as THREE.MeshLambertMaterial;
-      if (p.kind === 'smoke') {
-        mat.color.copy(this.col.set(0x433f43)).lerp(SMOKE_LIGHT, Math.sqrt(k));
-        mat.opacity = 0.8 * (1 - k) ** 1.3;
-      } else if (p.kind === 'trail') {
-        mat.color.copy(this.col.set(0x6e6a70)).lerp(TRAIL_LIGHT, k);
-        mat.opacity = 0.55 * (1 - k);
-      } else if (p.kind === 'steam') {
-        mat.color.set(0xf2f4f6);
-        mat.opacity = 0.5 * (1 - k);
-      } else if (p.kind === 'dust') {
-        mat.color.set(0xc9b48f);
-        mat.opacity = 0.6 * (1 - k);
-      }
-    }
+  private dust(at: THREE.Vector3, ground: number, size: number): void {
+    this.fx.thud(this.surface(at.x, at.z), at.x, ground, at.z, size);
   }
 }
