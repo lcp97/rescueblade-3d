@@ -3,7 +3,8 @@ import { Game } from '../sim/game';
 import { solidsOf, sphereVsBox, sphereVsSolid } from '../sim/collide';
 import { buildBuoy, buildChest, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan } from './models';
 import { buildCopter, CopterModel, YELLOW } from './copter';
-import { layerIndex, setSurfaceQuality, TEX } from './surfaces';
+import { Sky } from './sky';
+import { setSurfaceQuality } from './surfaces';
 import { ENV } from './toon';
 import { TileType } from '../sim/level';
 import type { Person } from './people';
@@ -60,9 +61,6 @@ function buildBeacon(color: number): Beacon {
 export type CameraMode = 'chase' | 'high' | 'side';
 const CAMERA_MODES: CameraMode[] = ['chase', 'high', 'side'];
 
-const SKY_TOP = new THREE.Color(0x58b6f0);
-const SKY_HORIZON = new THREE.Color(0xcdeefa);
-
 export interface Snapshot {
   x: number;
   y: number;
@@ -77,43 +75,6 @@ export interface Snapshot {
 export function snapshot(g: Game): Snapshot {
   const c = g.copter;
   return { x: c.x, y: c.y, z: c.z, heading: c.heading, pitch: c.pitch, roll: c.roll, moving: copyMoving(g) };
-}
-
-function skyDome(): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(9000, 24, 12);
-  const col: number[] = [];
-  const pos = geo.attributes.position;
-  const c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const t = Math.max(0, pos.getY(i) / 9000);
-    c.copy(SKY_HORIZON).lerp(SKY_TOP, Math.pow(t, 0.6));
-    col.push(c.r, c.g, c.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false });
-  // Painted high clouds, a shade lighter than the sky behind them whatever its colour.
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTex = TEX.uTex;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkyDir = position;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;\nuniform sampler2DArray uTex;')
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        vec3 dir = normalize(vSkyDir);
-        vec2 high = dir.xz / (max(dir.y, 0.0) + 0.22);
-        float wisp = max(texture(uTex, vec3(high * 0.31, ${layerIndex('cirrus')}.0)).x - 0.19, 0.0) * 1.6;
-        float bank = texture(uTex, vec3(high.yx * 0.23 + 0.37, ${layerIndex('cirrus')}.0)).w;
-        float veil = min(wisp * 0.8 + bank * 0.45, 1.0) * smoothstep(0.02, 0.22, dir.y);
-        float bright = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, vec3(bright), 0.75) * 1.08, veil);`,
-      );
-  };
-  const m = new THREE.Mesh(geo, mat);
-  m.renderOrder = -1;
-  return m;
 }
 
 /** Three.js view of a Game. Reads the simulation, never writes to it. */
@@ -139,7 +100,7 @@ export class SceneView {
   private cut = false;
   private rotorAngle = 0;
   private time = 0;
-  private sky: THREE.Mesh;
+  private readonly sky = new Sky();
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
@@ -196,10 +157,9 @@ export class SceneView {
     this.renderer.localClippingEnabled = true;
 
     this.camera = new THREE.PerspectiveCamera(60, 1, 2, 12000);
-    this.scene.fog = new THREE.Fog(SKY_HORIZON, 1400, 4200);
-    this.scene.background = SKY_HORIZON;
-    this.sky = skyDome();
-    this.scene.add(this.sky);
+    // The sky sets its colour and reach for each level.
+    this.scene.fog = new THREE.Fog(0xffffff);
+    this.scene.add(this.sky.mesh);
 
     const hemi = new THREE.HemisphereLight(0xdff4ff, 0x5c8a4a, 1.3);
     this.scene.add(hemi);
@@ -380,21 +340,6 @@ export class SceneView {
 
     const world = buildWorld(game.island);
     this.scene.add(world.group);
-    if (game.level.storm || game.level.night || game.level.volcano) {
-      // Storm clouds (grey, heavy and lower), or clouds at night.
-      world.sea.setStorm(true);
-      world.clouds.traverse((n) => {
-        const mesh = n as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        // The cloud material is shared with calm levels: tint a copy.
-        const m = (mesh.material as THREE.MeshLambertMaterial).clone();
-        const dim = game.level.night ? 0.2 : 0.45;
-        m.color.multiplyScalar(dim);
-        m.emissive.multiplyScalar(dim);
-        mesh.material = m;
-      });
-      world.clouds.position.y = -60;
-    }
     for (let i = 0; i < game.buoys.length; i++) {
       const b = buildBuoy();
       this.scene.add(b.root);
@@ -413,16 +358,29 @@ export class SceneView {
     }
     this.levelId = game.level.id;
     this.storm.setLevel(game);
+    if (game.level.storm || game.level.night || game.level.volcano) {
+      // A darker sea, and lower clouds in the colours of those on the horizon.
+      world.sea.setStorm(true);
+      world.clouds.traverse((n) => {
+        const mesh = n as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        // The cloud material is shared with calm levels: tint a copy.
+        const m = (mesh.material as THREE.MeshLambertMaterial).clone();
+        m.color.copy(this.sky.cloudLight).multiplyScalar(0.7);
+        m.emissive.copy(this.sky.cloudShade);
+        mesh.material = m;
+      });
+      world.clouds.position.y = -60;
+    }
     this.setReflections();
     return world;
   }
 
   /** Glossy models mirror the sky, the light and the ground of the level. */
   private setReflections(): void {
-    const fog = this.scene.fog as THREE.Fog;
     const hemi = this.storm.l.hemi;
-    ENV.uEnvHorizon.value.copy(fog.color);
-    ENV.uEnvTop.value.copy(SKY_TOP).multiply((this.sky.material as THREE.MeshBasicMaterial).color);
+    ENV.uEnvHorizon.value.copy(this.sky.haze);
+    ENV.uEnvTop.value.copy(this.sky.top);
     ENV.uEnvGround.value.copy(hemi.groundColor).multiplyScalar(0.8);
     const { storm, night, volcano } = this.game.level;
     ENV.uEnvSun.value.copy(this.sun.color).multiplyScalar(storm ? 0.15 : night ? 0.35 : volcano ? 0.6 : 1);
@@ -720,7 +678,7 @@ export class SceneView {
     // Keep the shadow camera centred on the copter.
     this.sun.position.set(x + 500, y + 900, z + 300);
     this.sun.target.position.set(x, 0, z);
-    this.sky.position.copy(this.camera.position);
+    this.sky.update(this.time);
     SWAY.uCam.value.copy(this.camera.position);
     SWAY.uTarget.value.set(x, y, z);
     this.storm.update(g, this.camera, motion, this.time, dt);

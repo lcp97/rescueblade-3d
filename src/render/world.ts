@@ -7,6 +7,7 @@ const SEA_DEEP = 0x1f93c0;
 const SEA_SHALLOW_STORM = 0x5f9a96;
 const SEA_DEEP_STORM = 0x2a6274;
 import { GROUND, GroundMix, groundMaterial } from './ground';
+import { HAZE, SEA_HAZE } from './sky';
 import { layerIndex, TEX } from './surfaces';
 import { CellPart, mergeInLods, toPart } from './merge';
 import {
@@ -395,24 +396,31 @@ function bakeSeabed(island: Island, half: number): THREE.DataTexture {
 
 /**
  * Grid lines for the sea: every `fine` units across the coast (|v| < half),
- * then further and further apart out to the horizon. Both axes share them,
- * so the mesh has no cracks where the spacing changes.
+ * then further and further apart up to `edge`; past `outer` it is all haze and
+ * they thin out for good. Both axes share them, so the mesh has no cracks
+ * where the spacing changes.
  */
-function seaLines(half: number, fine: number, outer: number): number[] {
+function seaLines(half: number, fine: number, outer: number, edge: number): number[] {
   const lines: number[] = [];
   const steps = Math.ceil((2 * half) / fine);
   for (let k = 0; k <= steps; k++) lines.push(-half + (k * 2 * half) / steps);
   let v = half;
   let step = fine;
-  while (v < outer) {
-    step = Math.min(step * 1.25, 90);
-    v = Math.min(outer, v + step);
+  while (v < edge) {
+    step = v < outer ? Math.min(step * 1.25, 90) : step * 1.5;
+    v = Math.min(edge, v + step);
     lines.push(v);
     lines.unshift(-v);
   }
   return lines;
 }
 
+/**
+ * The haze is complete at this distance at most (see the fog in sky.ts). The wind
+ * at the end of the map stops the copter some 160 px out, the camera behind it.
+ */
+const SEA_REACH = 4200;
+const CAMERA_ROOM = 600;
 /** Grid cells along the side of a tile of the sea. */
 const SEA_TILE = 40;
 
@@ -438,7 +446,9 @@ export class Sea {
     // The baked area: the whole terrain, plus a margin of open water.
     const half = openSea ? 1 : island.radius * 1.4;
     const outer = island.playRadius * 2.5;
-    const xs = openSea ? seaLines(outer / 70, outer / 70, outer) : seaLines(half, 11, outer);
+    // Wherever the camera can get to, the haze hides the sea before its edge.
+    const edge = island.playRadius + CAMERA_ROOM + SEA_REACH;
+    const xs = openSea ? seaLines(outer / 70, outer / 70, outer, edge) : seaLines(half, 11, outer, edge);
     const n = xs.length;
     const pos = new Float32Array(n * n * 3);
     for (let j = 0; j < n; j++) {
@@ -486,6 +496,7 @@ export class Sea {
       shader.uniforms.uSeabed = { value: seabed };
       shader.uniforms.uTex = TEX.uTex;
       shader.uniforms.uTexMode = TEX.uTexMode;
+      Object.assign(shader.uniforms, HAZE);
       const common = `
         uniform float uTime;
         uniform sampler2D uSeabed;
@@ -497,7 +508,7 @@ export class Sea {
           return texture2D(uSeabed, uv).r * ${(SEABED_LOW + SEABED_HIGH).toFixed(1)} - ${SEABED_LOW.toFixed(1)};` : `return -${SEABED_LOW.toFixed(1)};`}
         }`;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nuniform float uSwell;\nuniform float uTick;\n${common}`)
+        .replace('#include <common>', `#include <common>\nuniform float uSwell;\nuniform float uTick;\nvarying vec3 vSeaAt;\n${common}`)
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
@@ -511,10 +522,12 @@ export class Sea {
           // The water laps slowly up and down the beach.
           transformed.y += (1.0 - smoothstep(0.0, 14.0, seaDepth)) * 0.55 * sin(uTime * 0.75 + dot(position.xz, vec2(0.004, 0.003)) * 6.2831);
           vSeaXZ = position.xz;
-          vSeaY = transformed.y;`,
+          vSeaY = transformed.y;
+          vSeaAt = transformed;`,
         );
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec3 uShallow;\nuniform vec3 uDeep;\nuniform sampler2DArray uTex;\nuniform vec2 uTexMode;\n${common}
+        .replace('#include <common>', `#include <common>\nuniform vec3 uShallow;\nuniform vec3 uDeep;\nuniform sampler2DArray uTex;\nuniform vec2 uTexMode;\n${common}\n${SEA_HAZE}
+        varying vec3 vSeaAt;
         vec2 seaSlope = vec2(0.0);
         /** The painted water: x lace of foam, yz slope of the ripples, w light dancing on the bottom. */
         vec4 water(vec2 uv) { return texture(uTex, vec3(uv, ${layerIndex('water')}.0)); }
@@ -558,7 +571,27 @@ export class Sea {
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
           normal = normalize(normal + (viewMatrix * vec4(seaSlope.x, 0.0, seaSlope.y, 0.0)).xyz * uTexMode.x * 0.9);`,
-        );
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `// With the distance it turns into the sea painted on the sky (sky.ts), and ends there unseen.
+          vec3 seaRay = vSeaAt - cameraPosition;
+          float seaFar = length(seaRay);
+          seaRay /= seaFar;
+          vec3 moonlight = vec3(0.0);
+          if (uGlint.r > 0.0) {
+            // A path of moonlight, broken up by the ripples.
+            vec3 up = inverseTransformDirection(normal, viewMatrix);
+            float glint = max(0.0, dot(reflect(seaRay, normalize(up * vec3(0.6, 1.0, 0.6))), uGlowDir));
+            moonlight = uGlint * (pow(glint, 420.0) * 1.6 + pow(glint, 24.0) * 0.12);
+          }
+          float seaHaze = smoothstep(fogNear * 0.55, fogFar, seaFar);
+          // The moonlight carries on through the haze, up to where the sea ends.
+          outgoingLight = mix(outgoingLight, farSea(seaRay), seaHaze) + moonlight * (1.0 - seaHaze * seaHaze);
+          diffuseColor.a = mix(diffuseColor.a, 1.0, seaHaze);
+          #include <opaque_fragment>`,
+        )
+        .replace('#include <fog_fragment>', '');
     };
     tiles.forEach((idx, k) => {
       if (idx.length === 0) return;
@@ -578,7 +611,7 @@ export class Sea {
     });
     if (!openSea) {
       // The seabed goes on past the end of the terrain, or the sky would show through the water there.
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * outer, 2 * outer).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: SEABED }));
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * edge, 2 * edge).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: SEABED }));
       floor.position.y = -SEABED_LOW;
       this.root.add(floor);
     }

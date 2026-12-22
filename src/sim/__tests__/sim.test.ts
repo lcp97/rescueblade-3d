@@ -133,6 +133,21 @@ describe('flight (Copter.ls coefficients)', () => {
     expect(Math.hypot(g.copter.vx, g.copter.vz)).toBeCloseTo(9.03, 1);
   });
 
+  test('the wind at the end of the map turns the copter back', () => {
+    const g = new Game(LEVEL1);
+    g.start();
+    let far = 0;
+    for (let i = 0; i < 1200; i++) {
+      g.copter.y = 200;
+      g.copter.fuel = 100;
+      run(g, 1, { ...NO_CONTROLS, pitch: 1 });
+      far = Math.max(far, Math.hypot(g.copter.x, g.copter.z) - g.island.playRadius);
+    }
+    // The drawn sea reaches further than anyone can see from there (CAMERA_ROOM in world.ts).
+    expect(far).toBeGreaterThan(100);
+    expect(far).toBeLessThan(300);
+  });
+
   test('fuel burns at throttle * 0.05 per tick in the air', () => {
     const g = new Game(LEVEL1);
     g.start();
