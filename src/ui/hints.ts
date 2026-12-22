@@ -93,7 +93,7 @@ export class Hints {
     if (h === this.current) return;
     this.current = h;
     this.shownFor = 0;
-    if (h) this.el.innerHTML = `${h.text}<small>tip</small>`;
+    if (h) this.el.innerHTML = `<b>Tip</b><span>${h.text}</span>`;
     this.el.classList.toggle('show', !!h);
   }
 }
