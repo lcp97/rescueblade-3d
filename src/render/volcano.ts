@@ -16,7 +16,7 @@ export class VolcanoLayer {
   private smoke: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
   private embers: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number }[] = [];
   private next = 0;
-  private puffGeo = new THREE.IcosahedronGeometry(1, 1);
+  private puffGeo = new THREE.IcosahedronGeometry(1, 3);
   private emberGeo = new THREE.SphereGeometry(1.2, 6, 4);
 
   constructor(private readonly scene: THREE.Scene) {

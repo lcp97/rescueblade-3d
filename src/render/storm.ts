@@ -33,7 +33,7 @@ export class StormLayer {
   /** The red moon of level 6's night sky (REDMOON backdrop). */
   private moon: THREE.Group;
 
-  constructor(private readonly l: Lights) {
+  constructor(readonly l: Lights) {
     const fog = l.scene.fog as THREE.Fog;
     this.base = {
       hemi: l.hemi.intensity,

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bakedToon } from './toon';
+import { bakedToon, ModelMaterial } from './toon';
 
 /**
  * Draw-call and culling helpers.
@@ -8,21 +8,16 @@ import { bakedToon } from './toon';
  * The models are built from many small meshes, one per part and colour, which
  * is easy to write but slow to draw: every mesh is a draw call, twice with
  * shadows. The helpers here merge parts that never move against each other
- * into a few meshes. Plain toon colours are baked into vertex colours, so
- * parts of different colours still share one mesh and one material.
+ * into a few meshes. Plain toon colours are baked into vertex colours, and
+ * gloss and glow into a second attribute, so parts of different colours and
+ * surfaces still share one mesh and one material.
  */
 
 const HIDDEN = new THREE.MeshBasicMaterial({ visible: false });
 
 /** True when the material is a plain toon colour that vertex colours can stand in for. */
-function bakeable(mat: THREE.Material): mat is THREE.MeshToonMaterial {
-  return (
-    mat instanceof THREE.MeshToonMaterial &&
-    !mat.map &&
-    !mat.transparent &&
-    !mat.userData.dynamic &&
-    (mat.emissiveIntensity === 0 || mat.emissive.getHex() === 0)
-  );
+function bakeable(mat: THREE.Material): mat is ModelMaterial {
+  return mat instanceof ModelMaterial && !mat.map && !mat.transparent && !mat.userData.dynamic;
 }
 
 /** Meshes that can be merged at all: one opaque, untextured, static material. */
@@ -36,16 +31,21 @@ function mergeable(o: THREE.Object3D): o is THREE.Mesh<THREE.BufferGeometry, THR
 }
 
 /**
- * Copy of a mesh's geometry moved by `matrix`, with position, normal and
- * (when `keepColor`) colour only, not indexed.
+ * Copy of a mesh's geometry moved by `matrix`, always indexed (shared corners
+ * are stored and shaded once), with position, normal and, when `keep` lists
+ * them, other attributes.
  */
-export function extractGeometry(mesh: THREE.Mesh, matrix: THREE.Matrix4, keepColor = false): THREE.BufferGeometry {
-  const src = mesh.geometry;
-  const g = src.index ? src.toNonIndexed() : src.clone();
+export function extractGeometry(mesh: THREE.Mesh, matrix: THREE.Matrix4, keep: string[] = []): THREE.BufferGeometry {
+  const g = mesh.geometry.clone();
   for (const name of Object.keys(g.attributes)) {
-    if (name !== 'position' && name !== 'normal' && !(keepColor && name === 'color')) g.deleteAttribute(name);
+    if (name !== 'position' && name !== 'normal' && !keep.includes(name)) g.deleteAttribute(name);
   }
   g.morphAttributes = {};
+  g.clearGroups();
+  if (!g.index) {
+    const n = g.attributes.position.count;
+    g.setIndex(Array.from({ length: n }, (_, i) => i));
+  }
   if (!g.attributes.normal) g.computeVertexNormals();
   g.applyMatrix4(matrix);
   if (matrix.determinant() < 0) flipWinding(g);
@@ -54,32 +54,32 @@ export function extractGeometry(mesh: THREE.Mesh, matrix: THREE.Matrix4, keepCol
 
 /** A mirrored transform turns triangles inside out: swap two corners of each. */
 function flipWinding(g: THREE.BufferGeometry): void {
-  for (const attr of Object.values(g.attributes) as THREE.BufferAttribute[]) {
-    const a = attr.array;
-    const n = attr.itemSize;
-    for (let i = 0; i + 3 * n <= a.length; i += 3 * n) {
-      for (let k = 0; k < n; k++) {
-        const t = a[i + n + k];
-        a[i + n + k] = a[i + 2 * n + k];
-        a[i + 2 * n + k] = t;
-      }
-    }
+  const a = g.index!.array;
+  for (let i = 0; i + 3 <= a.length; i += 3) {
+    const t = a[i + 1];
+    a[i + 1] = a[i + 2];
+    a[i + 2] = t;
   }
 }
 
-/** Writes a toon material's colour into the geometry's vertex colours (8 bits per channel). */
-export function paint(g: THREE.BufferGeometry, mat: THREE.MeshToonMaterial): void {
+/** Writes a toon material's colour (16 bits per channel, so dark shades do not band) and surface into the vertices. */
+export function paint(g: THREE.BufferGeometry, mat: ModelMaterial): void {
   const n = g.attributes.position.count;
   const old = mat.vertexColors ? (g.attributes.color as THREE.BufferAttribute | undefined) : undefined;
-  const out = new Uint8Array(n * 3);
+  const oldSurf = g.attributes.surf as THREE.BufferAttribute | undefined;
+  const out = new Uint16Array(n * 3);
+  const surf = new Uint8Array(n * 2);
   const { r, g: gr, b } = mat.color;
-  const q = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
+  const q = (v: number, max = 65535) => Math.round(Math.min(1, Math.max(0, v)) * max);
   for (let i = 0; i < n; i++) {
     out[i * 3] = q(r * (old ? old.getX(i) : 1));
     out[i * 3 + 1] = q(gr * (old ? old.getY(i) : 1));
     out[i * 3 + 2] = q(b * (old ? old.getZ(i) : 1));
+    surf[i * 2] = q(mat.surf.x + (oldSurf ? oldSurf.getX(i) : 0), 255);
+    surf[i * 2 + 1] = q(mat.surf.y + (oldSurf ? oldSurf.getY(i) : 0), 255);
   }
   g.setAttribute('color', new THREE.BufferAttribute(out, 3, true));
+  g.setAttribute('surf', new THREE.BufferAttribute(surf, 2, true));
 }
 
 /** A piece waiting to be merged with others of the same `key`. */
@@ -100,11 +100,12 @@ export function toPart(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>, m
   const flags = `${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}${mesh.userData.noOutline ? 1 : 0}`;
   const base = { cast: mesh.castShadow, receive: mesh.receiveShadow, outline: !!mesh.userData.noOutline };
   if (bakeable(mat)) {
-    const geo = extractGeometry(mesh, matrix, mat.vertexColors);
+    const geo = extractGeometry(mesh, matrix, mat.vertexColors ? ['color', 'surf'] : ['surf']);
     paint(geo, mat);
-    return { geo, mat: bakedToon(mat.side), key: `toon${mat.side}|${flags}`, ...base };
+    return { geo, mat: bakedToon(mat.side, mat.leafy), key: `toon${mat.side}${mat.leafy ? 'leaf' : ''}|${flags}`, ...base };
   }
-  const geo = extractGeometry(mesh, matrix, mat.vertexColors);
+  // Textured or special materials keep what their shaders need.
+  const geo = extractGeometry(mesh, matrix, mat.vertexColors ? ['color'] : []);
   return { geo, mat, key: `${mat.uuid}|${flags}`, ...base };
 }
 
@@ -180,7 +181,17 @@ export function mergeRigid(root: THREE.Object3D, joints: Iterable<THREE.Object3D
  * renderer can skip the cells outside the view (and outside the shadow map).
  * `x` and `z` say which cell a part belongs to.
  */
-export function mergeInCells(parts: (Part & { x: number; z: number })[], cell: number, margin = 0): THREE.Group {
+export function mergeInCells(parts: CellPart[], cell: number, margin = 0): THREE.Group {
+  const out = new THREE.Group();
+  for (const list of splitInCells(parts, cell).values()) for (const m of mergeCell(list, margin)) out.add(m);
+  return out;
+}
+
+/** A part and the place on the map that says which cell it belongs to. */
+export type CellPart = Part & { x: number; z: number };
+
+/** Parts by cell of the map; the keys are "column,row". */
+function splitInCells(parts: CellPart[], cell: number): Map<string, Part[]> {
   const cells = new Map<string, Part[]>();
   for (const p of parts) {
     const id = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`;
@@ -188,14 +199,38 @@ export function mergeInCells(parts: (Part & { x: number; z: number })[], cell: n
     if (list) list.push(p);
     else cells.set(id, [p]);
   }
-  const out = new THREE.Group();
-  for (const list of cells.values()) {
-    for (const m of mergeParts(list)) {
-      m.geometry.computeBoundingSphere();
-      // Room for vertices moved in the shader (swaying leaves).
-      if (m.geometry.boundingSphere) m.geometry.boundingSphere.radius += margin;
-      out.add(m);
-    }
+  return cells;
+}
+
+function mergeCell(list: Part[], margin: number): THREE.Mesh[] {
+  const out = mergeParts(list);
+  for (const m of out) {
+    m.geometry.computeBoundingSphere();
+    // Room for vertices moved in the shader (swaying leaves).
+    if (m.geometry.boundingSphere) m.geometry.boundingSphere.radius += margin;
   }
   return out;
+}
+
+/**
+ * As mergeInCells, with two levels of detail: each cell shows its `near`
+ * meshes to a camera within `distance` px of the cell's middle, and the
+ * simpler `far` ones beyond. The distance can be changed later (LOD.levels).
+ */
+export function mergeInLods(near: CellPart[], far: CellPart[], cell: number, distance: number, margin = 0): THREE.LOD[] {
+  const a = splitInCells(near, cell);
+  const b = splitInCells(far, cell);
+  return [...a].map(([id, list]) => {
+    const [i, j] = id.split(',').map(Number);
+    const lod = new THREE.LOD();
+    lod.position.set((i + 0.5) * cell, 0, (j + 0.5) * cell);
+    [list, b.get(id) ?? []].forEach((parts, level) => {
+      const g = new THREE.Group();
+      // The vertices stay in map coordinates: the sway shader needs them.
+      g.position.copy(lod.position).negate();
+      for (const m of mergeCell(parts, margin)) g.add(m);
+      lod.addLevel(g, level * distance, 0.06);
+    });
+    return lod;
+  });
 }

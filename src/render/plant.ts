@@ -29,7 +29,7 @@ export class PlantLayer {
   private rods: { root: THREE.Group; core: THREE.Mesh }[] = [];
   private valves: ValveView[] = [];
   private arcs: THREE.Mesh[][] = [];
-  private puffGeo = new THREE.IcosahedronGeometry(1, 1);
+  private puffGeo = new THREE.IcosahedronGeometry(1, 3);
 
   constructor(private readonly scene: THREE.Scene) {
     scene.add(this.group);

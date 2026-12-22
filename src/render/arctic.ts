@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { BLACK_COPTER, MISSILE } from '../sim/constants';
 import type { Game } from '../sim/game';
-import { buildCopter, CopterModel, repaintCopter } from './copter';
+import { BLACK, buildCopter, CopterModel } from './copter';
 import { buildBazooka, buildClaw, buildWinchMan, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead, buildWhale } from './models';
-import { buildPerson, Person } from './people';
+import { buildSoldier, Person } from './people';
 
 /**
  * Level 8 out at sea: the DECON ship, the submarine and its warheads
@@ -13,6 +13,13 @@ import { buildPerson, Person } from './people';
  */
 
 const SPRAY = 36;
+
+/** Arms of a soldier with a bazooka on his shoulder. */
+function aim(p: Person): void {
+  p.arms[0].rotation.set(-1.55, 0, -0.1);
+  p.arms[1].rotation.set(-1.75, -0.6, 0);
+  for (const e of p.elbows) e.rotation.x = -0.9;
+}
 
 export class ArcticLayer {
   private group = new THREE.Group();
@@ -27,7 +34,7 @@ export class ArcticLayer {
   private black: { model: CopterModel; claw: { root: THREE.Group; prongs: THREE.Group[] }; cable: THREE.Mesh; rotor: number } | null = null;
   private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
   private sprayIndex = 0;
-  private sprayGeo = new THREE.IcosahedronGeometry(1, 1);
+  private sprayGeo = new THREE.IcosahedronGeometry(1, 3);
   private spoutTime = 0;
   private smooth = new THREE.Vector3();
   private missileSmooth = new THREE.Vector3();
@@ -80,12 +87,14 @@ export class ArcticLayer {
       return berg;
     });
     this.soldiers = isl.bergEnemies.map((e) => {
-      const p = buildPerson({ skin: 0xc98b5e, top: 0x23252e, bottom: 0x23252e, shoes: 0x111111, hair: null, helmet: true, suit: true });
+      const p = buildSoldier();
       if (e.gunner) {
         const gun = buildBazooka();
-        gun.position.set(0, 13, 2.2);
-        gun.rotation.z = 0.5;
+        // On his right shoulder, aimed up at the copter, both hands on the grips.
+        gun.position.set(-3.7, 15.2, 2.2);
+        gun.rotation.set(-0.35, -Math.PI / 2, 0);
         p.root.add(gun);
+        aim(p);
       }
       this.group.add(p.root);
       return p;
@@ -93,7 +102,7 @@ export class ArcticLayer {
     this.missile = buildMissile();
     this.missile.root.visible = false;
     this.group.add(this.missile.root);
-    this.boom = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, depthWrite: false }));
+    this.boom = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, depthWrite: false }));
     this.boom.visible = false;
     this.group.add(this.boom);
     if (isl.whale) {
@@ -103,26 +112,8 @@ export class ArcticLayer {
       this.group.add(this.whale.root);
     }
     if (game.blackCopter) {
-      const model = buildCopter();
-      repaintCopter(model, 0x1f2333, 0x2b3550);
-      // ENEMYC_1 is black all over: darken the white and grey parts too (lights stay lit).
-      model.root.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const col = mesh.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
-        if (col) {
-          mesh.geometry = mesh.geometry.clone();
-          const a = mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
-          for (let i = 0; i < a.count; i++) a.setXYZ(i, a.getX(i) * 0.3, a.getY(i) * 0.3, a.getZ(i) * 0.35);
-        }
-        const darken = (m: THREE.Material): THREE.Material => {
-          if (m instanceof THREE.MeshBasicMaterial || !('color' in m)) return m;
-          const c = m.clone() as THREE.MeshToonMaterial;
-          c.color.multiplyScalar(0.35);
-          return c;
-        };
-        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(darken) : darken(mesh.material);
-      });
+      // ENEMYC_1 is black all over.
+      const model = buildCopter(BLACK);
       this.group.add(model.root);
       const claw = buildClaw();
       this.group.add(claw.root);
@@ -189,6 +180,8 @@ export class ArcticLayer {
         p.arms[0].rotation.set(0, 0, -2.6);
         p.arms[1].rotation.set(0, 0, 2.6);
         p.root.rotation.x = 0.6;
+      } else if (game.island.bergEnemies[i]?.gunner) {
+        aim(p);
       } else {
         const sway = Math.sin(time * 3 + i) * 0.15;
         p.arms[0].rotation.set(0, 0, -0.3 - sway);

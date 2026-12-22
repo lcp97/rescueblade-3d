@@ -19,7 +19,7 @@ export class SnowLayer {
   private masts: THREE.Group[] = [];
   private puffs: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
   private puffIndex = 0;
-  private puffGeo = new THREE.IcosahedronGeometry(1, 1);
+  private puffGeo = new THREE.IcosahedronGeometry(1, 3);
   private ballQuat = new THREE.Quaternion();
 
   constructor(private readonly scene: THREE.Scene) {
