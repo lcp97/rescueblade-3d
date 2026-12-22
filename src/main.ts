@@ -385,6 +385,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'enemyPlop':
         sound.play('enemy-plop', 4, { ifFree: true, pan: { x: e.x, y: 0, z: e.z } });
+        view.splash(e.x, e.z);
         break;
       case 'missileLaunch':
         sound.play(e.voice ? 'missile-2' : 'missile-1', 4, { ifFree: true, pan: { x: e.x, y: e.y, z: e.z } });
@@ -438,6 +439,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'splash':
         sound.play('splash', 3, { ifFree: true });
+        view.dip();
         break;
       case 'hit':
         sound.play('hit', 3, { ifFree: true });
@@ -466,6 +468,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'guySplash':
         sound.play('guy-splash', 4, { pan: { x: e.x, y: 0, z: e.z } });
+        view.splash(e.x, e.z, 0.8);
         break;
       case 'guyOof':
         sound.play(`oof-${((oofCount++ % 4) + 1) as 1 | 2 | 3 | 4}`, 4, { ifFree: true, volume: e.heavy ? 1 : 0.7 });

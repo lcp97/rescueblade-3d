@@ -31,8 +31,8 @@ export interface CopterModel {
   crew: THREE.Object3D;
   /** Soot, dents and cracks, each shown above a damage level (percent). */
   damage: { mesh: THREE.Object3D; from: number }[];
-  /** Flames licking out of the exhausts at critical damage. */
-  exhaustFire: THREE.Mesh[];
+  /** Mouths of the exhausts, where smoke and flames come out of a damaged engine. */
+  exhausts: THREE.Object3D[];
 }
 
 /** Paint scheme of an aircraft. */
@@ -381,7 +381,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   body.add(crew);
 
   // -- Engine deck: intakes, exhausts, mast fairing --------------------------
-  const exhaustFire: THREE.Mesh[] = [];
+  const exhausts: THREE.Object3D[] = [];
   for (const side of [-1, 1]) {
     // Intake scoop: a rounded lip round a dark mouth with a mesh of bars.
     const lip = tube([[8.4, 14.6, side * 7], [8.4, 17.6, side * 5.6], [7.4, 18.6, side * 4], [6.6, 17.2, side * 6.9], [6.6, 14.2, side * 8]].map((p) => v3(...(p as V3))), 0.55, 24, 6, { closed: true });
@@ -401,16 +401,10 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
     add(tube([[-20, 16.8, side * 4.7], [-24.1, 17.7, side * 5.05]], 2.45, 2, 14, { caps: false }), 0x8a7a68, CHROME);
     const hole = new THREE.CircleGeometry(2.3, 14).rotateY(-Math.PI / 2).rotateZ(-0.2);
     add(hole, 0x0e0e12, {}, -23.6, 17.6, side * 5);
-    // Flame out of the exhaust, pointing back (cone tip along -x), hidden until critical damage.
-    const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(2.4, 11, 10).translate(0, 5.5, 0).rotateZ(Math.PI / 2 - 0.22),
-      new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
-    );
-    flame.position.set(-23.6, 17.6, side * 5);
-    flame.userData.noOutline = true;
-    flame.visible = false;
-    body.add(flame);
-    exhaustFire.push(flame);
+    const outlet = new THREE.Object3D();
+    outlet.position.set(-24.4, 17.9, side * 5);
+    body.add(outlet);
+    exhausts.push(outlet);
   }
   // Mast fairing and swashplate.
   add(lathe(smooth([[4.6, 19], [3.6, 20.2], [2.4, 21], [1.7, 22.6]], 10), 20), L.trim, PAINT);
@@ -596,7 +590,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   finish(root, { joints: [body, rotor, ...arms, tailRotor, skids, fin, crew], skip: [...strobe, beacon], cell: 1.35, shade: 0.55 });
   rotorDisc.castShadow = false;
   glass.castShadow = false;
-  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, damage, exhaustFire };
+  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, damage, exhausts };
 }
 
 let disc: THREE.CanvasTexture | null = null;

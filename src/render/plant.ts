@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { FUEL_ROD, STEAM_VALVE } from '../sim/constants';
 import type { Game } from '../sim/game';
+import { Bolt, jag } from './bolt';
+import type { Effects } from './effects';
 import { buildFuelRod, buildSteamValve } from './models';
 
 /**
@@ -14,34 +16,29 @@ import { buildFuelRod, buildSteamValve } from './models';
 const HOT = new THREE.Color(0xe8ff3a);
 const WARM = new THREE.Color(0xff9a2a);
 const COLD = new THREE.Color(0x46524a);
-const PUFFS = 14;
-const ARC_POINTS = 12;
+/** Seconds an arc keeps its shape before it jumps to a new one. */
+const ARC_HOLD = 0.045;
 
 interface ValveView {
   root: THREE.Group;
   wheel: THREE.Group;
-  puffs: { mesh: THREE.Mesh; age: number; life: number; vel: THREE.Vector3 }[];
-  next: number;
 }
 
 export class PlantLayer {
   private group = new THREE.Group();
   private rods: { root: THREE.Group; core: THREE.Mesh }[] = [];
   private valves: ValveView[] = [];
-  private arcs: THREE.Mesh[][] = [];
-  private puffGeo = new THREE.IcosahedronGeometry(1, 3);
+  private arcs: { bolt: Bolt; hold: number }[] = [];
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(private readonly scene: THREE.Scene, private readonly fx: Effects) {
     scene.add(this.group);
   }
 
   /** New level or new attempt. */
   build(game: Game): void {
     this.scene.remove(this.group);
-    this.group.traverse((n) => {
-      const m = n as THREE.Mesh;
-      if (m.geometry && m.geometry !== this.puffGeo) m.geometry.dispose();
-    });
+    for (const a of this.arcs) a.bolt.dispose();
+    this.group.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.rods = game.rods.map(() => {
@@ -55,33 +52,13 @@ export class PlantLayer {
       root.position.set(v.x, v.base - 2, v.z);
       root.rotation.y = -v.angle + Math.PI;
       this.group.add(root);
-      const puffs = Array.from({ length: PUFFS }, () => {
-        const m = new THREE.Mesh(this.puffGeo, new THREE.MeshBasicMaterial({ color: 0xdfe4ea, transparent: true, opacity: 0, depthWrite: false }));
-        m.visible = false;
-        m.userData.noOutline = true;
-        this.group.add(m);
-        return { mesh: m, age: 0, life: 1, vel: new THREE.Vector3() };
-      });
-      return { root, wheel, puffs, next: 0 };
+      return { root, wheel };
     });
-    this.arcs = game.island.transformers.map(() =>
-      [
-        [0xffffff, 0.9],
-        [0x8cc8ff, 2.2],
-        [0x4f8fff, 1.2],
-      ].map(([color, r]) => {
-        const bolt = new THREE.Mesh(
-          new THREE.BufferGeometry(),
-          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
-        );
-        bolt.userData.radius = r;
-        bolt.userData.noOutline = true;
-        bolt.frustumCulled = false;
-        bolt.visible = false;
-        this.group.add(bolt);
-        return bolt;
-      }),
-    );
+    this.arcs = game.island.transformers.map(() => {
+      const bolt = new Bolt(0x3f8cff);
+      this.group.add(bolt.mesh);
+      return { bolt, hold: 0 };
+    });
   }
 
   update(game: Game, man: THREE.Vector3, copter: THREE.Vector3, time: number, dt: number): void {
@@ -104,65 +81,45 @@ export class PlantLayer {
       if (!v) return;
       v.wheel.rotation.z = (st.angle * Math.PI) / 180;
       const height = game.steamHeight(i);
-      v.next -= dt;
-      if (st.state === 'steam' && v.next <= 0) {
-        v.next = 0.05;
-        const p = v.puffs.find((pp) => !pp.mesh.visible);
-        if (p) {
-          p.mesh.visible = true;
-          p.age = 0;
-          p.life = 0.55 + Math.random() * 0.25;
-          p.mesh.position.set(spot.x + (Math.random() - 0.5) * 4, spot.top, spot.z + (Math.random() - 0.5) * 4);
-          p.vel.set((Math.random() - 0.5) * 20, height / p.life, (Math.random() - 0.5) * 20);
-        }
-      }
-      for (const p of v.puffs) {
-        if (!p.mesh.visible) continue;
-        p.age += dt;
-        const f = p.age / p.life;
-        if (f >= 1) {
-          p.mesh.visible = false;
-          continue;
-        }
-        p.mesh.position.addScaledVector(p.vel, dt);
-        p.mesh.scale.setScalar(5 + f * 22);
-        (p.mesh.material as THREE.MeshBasicMaterial).opacity = 0.7 * (1 - f) * (st.state === 'steam' ? 1 : 0.5);
-      }
+      if (st.state === 'steam') this.fx.steamJet(spot.x, spot.top, spot.z, height, dt);
+      // Shut: it only leaks a little.
+      else if (Math.random() < dt * 5) this.fx.steam(spot.x, spot.top, spot.z, 1, 0.4, 16);
     });
 
     game.island.transformers.forEach((t, i) => {
       const st = game.transformers[i];
-      const lines = this.arcs[i];
-      if (!lines) return;
-      const on = st.arc !== null;
-      for (const l of lines) l.visible = on;
-      if (!on) return;
-      const target = st.arc === 'man' ? man : copter;
-      const c = Math.cos(t.angle);
-      const s = Math.sin(t.angle);
-      const along = (st.from / 96) * 24;
-      const ax = t.x + along * c;
-      const az = t.z + along * s;
-      const ay = t.top;
-      // A fresh jagged bolt every frame: a white core in a blue glow, and a thinner fork.
-      const pts: THREE.Vector3[] = [];
-      for (let j = 0; j < ARC_POINTS; j++) {
-        const f = j / (ARC_POINTS - 1);
-        const jit = j === 0 || j === ARC_POINTS - 1 ? 0 : 14;
-        pts.push(
-          new THREE.Vector3(
-            ax + (target.x - ax) * f + (Math.random() - 0.5) * jit,
-            ay + (target.y - ay) * f + (Math.random() - 0.5) * jit,
-            az + (target.z - az) * f + (Math.random() - 0.5) * jit,
-          ),
-        );
+      const arc = this.arcs[i];
+      if (!arc) return;
+      if (st.arc === null) {
+        arc.bolt.show(0);
+        arc.hold = 0;
+        return;
       }
-      const fork = pts.map((p, j) => (j === 0 || j === ARC_POINTS - 1 ? p.clone() : p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20))));
-      lines.forEach((l, k) => {
-        l.geometry.dispose();
-        l.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(k === 2 ? fork : pts, false, 'catmullrom', 0.1), ARC_POINTS * 2, l.userData.radius, 5);
-        (l.material as THREE.MeshBasicMaterial).opacity = k === 1 ? 0.35 + 0.2 * Math.random() : 0.6 + 0.4 * Math.random();
-      });
+      const target = st.arc === 'man' ? man : copter;
+      const along = (st.from / 96) * 24;
+      arc.hold -= dt;
+      if (arc.hold <= 0 && dt > 0) {
+        arc.hold = ARC_HOLD * (0.7 + Math.random() * 0.8);
+        const a = new THREE.Vector3(t.x + along * Math.cos(t.angle), t.top, t.z + along * Math.sin(t.angle));
+        const b = new THREE.Vector3(target.x, target.y - (st.arc === 'man' ? 0 : 12), target.z);
+        const { bolt } = arc;
+        bolt.clear();
+        const main = jag(a, b, 0.3, 5);
+        bolt.add(main, [6, 4.5]);
+        bolt.add(jag(a, b, 0.42, 4), [3.2, 2.4], 0.6);
+        // Tongues that lick out and find nothing.
+        for (let k = 0; k < 4; k++) {
+          const p = main[4 + Math.floor(Math.random() * 24)];
+          const reach = 10 + Math.random() * 20;
+          bolt.add(jag(p, p.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.4, Math.random() - 0.5).multiplyScalar(reach * 2)), 0.35, 3), [2.4, 0.8], 0.5);
+        }
+        bolt.commit();
+        this.fx.sparks(a.x, a.y, a.z, 2, 55, t.base, 0x9fd0ff);
+        this.fx.sparks(b.x, b.y, b.z, 3, 60, undefined, 0xbfe0ff);
+        this.fx.glow(a.x, a.y, a.z, 34, 0x3f8cff, 2.2, 0.5);
+        this.fx.glow(b.x, b.y, b.z, 40, 0x5fa4ff, 2.4, 0.5);
+      }
+      arc.bolt.show(0.75 + Math.random() * 0.25);
     });
   }
 }

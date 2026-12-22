@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { BLACK_COPTER, MISSILE } from '../sim/constants';
+import { BLACK_COPTER } from '../sim/constants';
 import type { Game } from '../sim/game';
+import { TileType } from '../sim/level';
 import { BLACK, buildCopter, CopterModel } from './copter';
+import type { Effects } from './effects';
 import { buildBazooka, buildClaw, buildWinchMan, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead, buildWhale } from './models';
 import { buildSoldier, Person } from './people';
 
@@ -11,8 +13,6 @@ import { buildSoldier, Person } from './people';
  * the homing missile (Missile.ls), the whale (Whale.ls) and the black
  * helicopter with its claw (BlackCopter.ls).
  */
-
-const SPRAY = 36;
 
 /** Arms of a soldier with a bazooka on his shoulder. */
 function aim(p: Person): void {
@@ -27,38 +27,31 @@ export class ArcticLayer {
   private bergs: THREE.Group[] = [];
   private soldiers: Person[] = [];
   private missile: { root: THREE.Group; flame: THREE.Mesh } | null = null;
-  private boom: THREE.Mesh | null = null;
+  private boomed = false;
   private whale: { root: THREE.Group; body: THREE.Group } | null = null;
   /** Level 9: the cable guy on the claw, then jumping for joy. */
   private guy: { root: THREE.Group; legs: THREE.Object3D[] } | null = null;
   private black: { model: CopterModel; claw: { root: THREE.Group; prongs: THREE.Group[] }; cable: THREE.Mesh; rotor: number } | null = null;
-  private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
-  private sprayIndex = 0;
-  private sprayGeo = new THREE.IcosahedronGeometry(1, 3);
   private spoutTime = 0;
   private smooth = new THREE.Vector3();
   private missileSmooth = new THREE.Vector3();
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(private readonly scene: THREE.Scene, private readonly fx: Effects) {
     scene.add(this.group);
   }
 
   build(game: Game): void {
     this.scene.remove(this.group);
-    this.group.traverse((n) => {
-      const m = n as THREE.Mesh;
-      if (m.geometry && m.geometry !== this.sprayGeo) m.geometry.dispose();
-    });
+    this.group.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.warheads = [];
     this.bergs = [];
     this.soldiers = [];
     this.missile = null;
-    this.boom = null;
+    this.boomed = false;
     this.whale = null;
     this.black = null;
-    this.spray = [];
     const isl = game.island;
     this.guy = null;
     if (!game.level.sea && !game.level.volcano) return;
@@ -102,9 +95,6 @@ export class ArcticLayer {
     this.missile = buildMissile();
     this.missile.root.visible = false;
     this.group.add(this.missile.root);
-    this.boom = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, depthWrite: false }));
-    this.boom.visible = false;
-    this.group.add(this.boom);
     if (isl.whale) {
       this.whale = buildWhale();
       this.whale.root.position.set(isl.whale.x, -4, isl.whale.z);
@@ -126,23 +116,6 @@ export class ArcticLayer {
       this.guy = buildWinchMan();
       this.group.add(this.guy.root);
     }
-    for (let i = 0; i < SPRAY; i++) {
-      const m = new THREE.Mesh(this.sprayGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
-      m.visible = false;
-      m.userData.noOutline = true;
-      this.group.add(m);
-      this.spray.push({ mesh: m, vel: new THREE.Vector3(), age: 0, life: 1 });
-    }
-  }
-
-  private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
-    const p = this.spray[this.sprayIndex++ % this.spray.length];
-    if (!p) return;
-    p.mesh.visible = true;
-    p.age = 0;
-    p.life = 0.6 + Math.random() * 0.5;
-    p.mesh.position.set(x, y, z);
-    p.vel.set(vx + (Math.random() - 0.5) * 12, vy + Math.random() * 10, vz + (Math.random() - 0.5) * 12);
   }
 
   update(game: Game, time: number, dt: number): void {
@@ -163,10 +136,10 @@ export class ArcticLayer {
       m.position.y = bob;
       if (t > 1e-4) m.quaternion.setFromAxisAngle(new THREE.Vector3(st.tz / t, 0, -st.tx / t), (-t * Math.PI) / 180);
       else m.quaternion.identity();
-      if (st.blown && Math.random() < 0.6) {
+      if (st.blown) {
         const b = isl.bergs[i];
         const a = Math.random() * Math.PI * 2;
-        this.puff(b.x + Math.cos(a) * 30, b.top + 2, b.z + Math.sin(a) * 30, Math.cos(a) * 30, 10, Math.sin(a) * 30);
+        this.fx.blow('snow', b.x + Math.cos(a) * 30, b.top + 2, b.z + Math.sin(a) * 30, Math.cos(a), Math.sin(a), dt, 16);
       }
     });
     const c = game.copter;
@@ -190,7 +163,7 @@ export class ArcticLayer {
     });
 
     const ms = game.missile;
-    if (this.missile && this.boom) {
+    if (this.missile) {
       const mr = this.missile.root;
       mr.visible = ms.state === 'fly';
       if (ms.state === 'fly') {
@@ -199,15 +172,15 @@ export class ArcticLayer {
         mr.position.copy(this.missileSmooth);
         mr.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(ms.dx, ms.dy, ms.dz));
         this.missile.flame.scale.set(0.8 + Math.random() * 0.6, 1, 1);
-        if (Math.random() < 0.5) this.puff(ms.x - ms.dx * 10, ms.y - ms.dy * 10, ms.z - ms.dz * 10, 0, 4, 0);
+        const at = this.missileSmooth;
+        if (dt > 0) this.fx.rocket(at.x - ms.dx * 8, at.y - ms.dy * 8, at.z - ms.dz * 8, ms.dx, ms.dy, ms.dz, dt);
       }
-      this.boom.visible = ms.state === 'boom';
-      if (ms.state === 'boom') {
-        const f = ms.age / MISSILE.boomTicks;
-        this.boom.position.set(ms.x, ms.y, ms.z);
-        this.boom.scale.setScalar(8 + f * 26);
-        (this.boom.material as THREE.MeshBasicMaterial).opacity = 0.95 * (1 - f);
+      if (ms.state === 'boom' && !this.boomed) {
+        const surf = isl.surfaceAt(ms.x, ms.z);
+        const kind = surf.type === TileType.Sea || surf.type === TileType.Shallows ? 'water' : game.level.volcano ? 'ash' : 'snow';
+        this.fx.explosion(ms.x, ms.y, ms.z, 0.75, ms.y - surf.height < 45 ? { y: surf.height, kind } : null);
       }
+      this.boomed = ms.state === 'boom';
     }
 
     const wh = game.whale;
@@ -217,9 +190,9 @@ export class ArcticLayer {
       this.whale.root.position.y = -4 + Math.sin(time * 0.8) * 2;
       // A blow from the spout every few seconds while it waits.
       this.spoutTime += dt;
-      if (wh.state === 'wait' && this.spoutTime % 4 < 0.6 && Math.random() < 0.8) {
+      if (wh.state === 'wait' && this.spoutTime % 4 < 0.6) {
         const [sx, , sz] = game.whaleSpout();
-        this.puff(sx, 8, sz, 0, 50, 0);
+        this.fx.spout(sx, 8, sz, dt);
       }
     }
 
@@ -253,19 +226,6 @@ export class ArcticLayer {
       const kick = hanging ? Math.sin(time * 6) * 0.5 : guy.state === 'falling' ? 0.8 : guy.jump > 0 ? 0.4 : 0;
       m.legs[0].rotation.x = kick;
       m.legs[1].rotation.x = hanging ? -kick : kick;
-    }
-    for (const p of this.spray) {
-      if (!p.mesh.visible) continue;
-      p.age += dt;
-      const f = p.age / p.life;
-      if (f >= 1) {
-        p.mesh.visible = false;
-        continue;
-      }
-      p.vel.y -= 40 * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.scale.setScalar(2 + f * 7);
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - f);
     }
   }
 }

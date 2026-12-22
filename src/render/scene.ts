@@ -8,7 +8,9 @@ import { ENV } from './toon';
 import { TileType } from '../sim/level';
 import type { Person } from './people';
 import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
+import { Effects, Surface } from './effects';
 import { FireLayer } from './fire';
+import { Particles } from './particles';
 import { StormLayer } from './storm';
 import { PlantLayer } from './plant';
 import { SnowLayer } from './snow';
@@ -132,15 +134,14 @@ export class SceneView {
   private buoys: { root: THREE.Group; tilt: THREE.Group; lamp: THREE.Mesh }[] = [];
   private sun: THREE.DirectionalLight;
   private blob: THREE.Mesh;
-  private smoke: THREE.Mesh[] = [];
-  private smokeIndex = 0;
+  private readonly particles: Particles;
+  private readonly fx: Effects;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private camInit = false;
   private rotorAngle = 0;
   private time = 0;
   private sky: THREE.Mesh;
-  private feathers: { mesh: THREE.Mesh; vel: THREE.Vector3; spin: THREE.Vector3; age: number; life: number }[] = [];
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
@@ -149,15 +150,11 @@ export class SceneView {
   /** YellowCopter.ls aircraft, with the rope ladder their rider hangs from. */
   private traffic: { model: CopterModel; ladder: THREE.Mesh; rotor: number }[] = [];
   private man = new THREE.Vector3();
-  private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
-  private sprayIndex = 0;
   /** Suspension: how far the body has sunk onto the skids, and how fast. */
   private susp = 0;
   private suspVel = 0;
   private lastTick = -1;
-  private lastSmokeTime = -1;
-  private sparks: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number }[] = [];
-  private sparkIndex = 0;
+  private lastDip = -1;
   private shakeAmp = 0;
   /** Camera shake on/off (options). */
   shakeEnabled = true;
@@ -212,12 +209,14 @@ export class SceneView {
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.6;
     this.scene.add(this.sun, this.sun.target);
-    this.storm = new StormLayer({ hemi, sun: this.sun, sky: this.sky, scene: this.scene });
+    this.particles = new Particles(this.scene, { sun: this.sun, hemi });
+    this.fx = new Effects(this.particles);
+    this.storm = new StormLayer({ hemi, sun: this.sun, sky: this.sky, scene: this.scene }, this.fx);
 
     this.world = this.buildLevel();
     this.copter = buildCopter();
     this.scene.add(this.copter.root);
-    this.wreck = new Wreck(this.scene, this.copter, () => this.game.island);
+    this.wreck = new Wreck(this.scene, this.copter, () => this.game.island, this.fx, (x, z) => this.surfaceKind(x, z));
 
     // Winch man on his cable, and the props he can hook.
     this.winchMan = buildWinchMan();
@@ -229,21 +228,12 @@ export class SceneView {
     );
     this.cable.visible = false;
     this.scene.add(this.cable);
-    this.fire = new FireLayer(this.scene);
-    this.plant = new PlantLayer(this.scene);
-    this.snow = new SnowLayer(this.scene);
-    this.arctic = new ArcticLayer(this.scene);
-    this.volcano = new VolcanoLayer(this.scene);
+    this.fire = new FireLayer(this.scene, this.fx);
+    this.plant = new PlantLayer(this.scene, this.fx);
+    this.snow = new SnowLayer(this.scene, this.fx);
+    this.arctic = new ArcticLayer(this.scene, this.fx);
+    this.volcano = new VolcanoLayer(this.scene, this.fx);
     this.buildPickups();
-
-    // Rotor wash: spray off the water and sand kicked up under the copter.
-    const sprayGeo = new THREE.SphereGeometry(1.6, 6, 4);
-    for (let i = 0; i < 90; i++) {
-      const m = new THREE.Mesh(sprayGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
-      m.visible = false;
-      this.scene.add(m);
-      this.spray.push({ mesh: m, vel: new THREE.Vector3(), age: 0, life: 1 });
-    }
 
     // Rotor wash on land: a ring of flattened grass, sand or snow that ripples outwards.
     const ringGeo = new THREE.RingGeometry(8, 70, 48, 1);
@@ -266,44 +256,8 @@ export class SceneView {
     this.blob.rotation.x = -Math.PI / 2;
     this.scene.add(this.blob);
 
-    const featherGeo = new THREE.SphereGeometry(1, 8, 4).scale(1.2, 0.15, 3.2);
-    for (let i = 0; i < 60; i++) {
-      const m = new THREE.Mesh(
-        featherGeo,
-        new THREE.MeshBasicMaterial({ color: i % 3 ? 0xffffff : 0xc9ced6, transparent: true, depthWrite: false }),
-      );
-      m.visible = false;
-      this.scene.add(m);
-      this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
-    }
-    // Leaves shredded by the rotor: they flutter down like the feathers.
-    const leafGeo = new THREE.SphereGeometry(1, 6, 3).scale(1.6, 0.2, 2.6);
-    const leafColors = [0x3fa34d, 0x5fae45, 0x2f7f3a, 0x8cc152];
-    for (let i = 0; i < 70; i++) {
-      const m = new THREE.Mesh(leafGeo, new THREE.MeshBasicMaterial({ color: leafColors[i % 4], transparent: true, depthWrite: false }));
-      m.visible = false;
-      m.userData.leaf = true;
-      this.scene.add(m);
-      this.feathers.push({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), age: 0, life: 1 });
-    }
-
-
-    const sparkGeo = new THREE.SphereGeometry(0.7, 5, 3);
-    for (let i = 0; i < 40; i++) {
-      const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffd23f : 0xff8a2a }));
-      m.visible = false;
-      this.scene.add(m);
-      this.sparks.push({ mesh: m, vel: new THREE.Vector3(), age: 0 });
-    }
-
-    const smokeMat = new THREE.MeshLambertMaterial({ color: 0x55535a, transparent: true, opacity: 0.6, flatShading: true });
-    for (let i = 0; i < 28; i++) {
-      const s = new THREE.Mesh(new THREE.IcosahedronGeometry(7, 3), smokeMat.clone());
-      s.visible = false;
-      this.scene.add(s);
-      this.smoke.push(s);
-    }
     this.wreck.warmUp(this.renderer, this.camera, this.scene);
+    this.storm.warmUp(this.renderer, this.camera, this.scene);
   }
 
   private buildPickups(): void {
@@ -476,6 +430,7 @@ export class SceneView {
       for (const sv of this.survivors) sv.homeTime = -1;
     }
     this.camInit = false;
+    this.particles.clear();
     this.resetGulls();
     this.wreck.reset();
     this.copter.root.visible = true;
@@ -503,26 +458,35 @@ export class SceneView {
   impact(strength: number, at?: { x: number; y: number; z: number }): void {
     if (this.shakeEnabled) this.shakeAmp = Math.max(this.shakeAmp, 1.5 + strength * 7);
     const c = this.game.copter;
-    const n = Math.round(4 + strength * 14);
-    for (let i = 0; i < n; i++) {
-      const s = this.sparks[this.sparkIndex++ % this.sparks.length];
-      s.mesh.visible = true;
-      if (at) s.mesh.position.set(at.x + (Math.random() - 0.5) * 6, at.y + (Math.random() - 0.5) * 4, at.z + (Math.random() - 0.5) * 6);
-      else s.mesh.position.set(c.x + (Math.random() - 0.5) * 20, c.y - 8 + Math.random() * 10, c.z + (Math.random() - 0.5) * 20);
-      s.vel.set((Math.random() - 0.5) * 90, 30 + Math.random() * 70, (Math.random() - 0.5) * 90);
-      s.age = 0;
-    }
+    const p = at ?? { x: c.x, y: c.y - 6, z: c.z };
+    this.fx.sparks(p.x, p.y, p.z, 5 + strength * 20, 70 + strength * 60, this.game.island.surfaceAt(p.x, p.z).height);
+    if (strength > 0.4) this.fx.trail(p.x, p.y, p.z, 0.3, false, 40, 0.1);
   }
 
-  private animateSparks(dt: number): void {
-    for (const s of this.sparks) {
-      if (!s.mesh.visible) continue;
-      s.age += dt;
-      s.vel.y -= 220 * dt;
-      s.mesh.position.addScaledVector(s.vel, dt);
-      s.mesh.scale.setScalar(Math.max(0.1, 1 - s.age * 1.6));
-      if (s.age > 0.6) s.mesh.visible = false;
-    }
+  /** Something falls into the sea; `size` 1 is a person. */
+  splash(x: number, z: number, size = 1): void {
+    this.fx.splash(x, this.game.island.swellAt(x, z), z, size);
+  }
+
+  /** The copter's skids are in the water: a splash as they go in, not at every tick. */
+  dip(): void {
+    if (this.time - this.lastDip < 0.7) return;
+    this.lastDip = this.time;
+    this.splash(this.game.copter.x, this.game.copter.z, 1.6);
+  }
+
+  /** What the ground or the sea is made of at a point, for the dust it gives. */
+  private surfaceKind(x: number, z: number): Surface {
+    const g = this.game;
+    const s = g.island.surfaceAt(x, z);
+    if (s.type === TileType.Sea || s.type === TileType.Shallows) return 'water';
+    if (s.pad >= 0) return 'paved';
+    const { theme } = g.level;
+    if (theme === 'snow') return 'snow';
+    if (theme === 'volcanic') return 'ash';
+    if (s.height < 9) return 'sand';
+    // Roofs and the yards of the power plant.
+    return theme === 'industrial' || s.height > g.island.terrainHeight(x, z) + 3 ? 'paved' : 'grass';
   }
 
   /**
@@ -532,6 +496,8 @@ export class SceneView {
   setQuality(q: 'low' | 'medium' | 'high'): void {
     this.quality = q;
     void setSurfaceQuality(q);
+    this.particles.setQuality(q);
+    this.storm.setQuality(q);
     // High: ambient occlusion, glow, colour grade and cascaded shadows.
     const fancy = q === 'high' && this.fancyAllowed;
     if (fancy && !this.post) {
@@ -582,6 +548,7 @@ export class SceneView {
   render(prev: Snapshot, cur: Snapshot, alpha: number, dt: number): void {
     const g = this.game;
     this.time += dt;
+    this.fx.begin(this.camera, g.wind);
     const x = prev.x + (cur.x - prev.x) * alpha;
     const y = prev.y + (cur.y - prev.y) * alpha;
     const z = prev.z + (cur.z - prev.z) * alpha;
@@ -631,46 +598,25 @@ export class SceneView {
 
     // Smoke: thin grey wisps from 40% damage, then the thick black smoke of
     // Smoke.ls above 70%; at 80% (critical) it pours out of both exhausts,
-    // with flames. Timed on the clock rather than on tick multiples, so slow
-    // frames still puff.
-    const critical = c.damage >= 80 && !this.wreck.active && g.mission !== 'briefing';
-    const smokeEvery = critical ? 3 / 30 : c.damage > 70 ? 6 / 30 : 14 / 30;
-    if (c.damage > 40 && !this.wreck.active && this.time - this.lastSmokeTime >= smokeEvery) {
-      this.lastSmokeTime = this.time;
-      const p = this.smoke[this.smokeIndex++ % this.smoke.length];
-      p.visible = true;
-      if (critical) {
-        m.root.updateMatrixWorld(true);
-        m.exhaustFire[this.smokeIndex % 2].getWorldPosition(p.position);
-        p.position.y += 3;
-      } else {
-        p.position.set(x - Math.cos(heading) * 20, y + 8, z - Math.sin(heading) * 20);
-      }
-      p.userData.age = 0;
-      p.scale.setScalar(critical ? 0.75 : c.damage > 70 ? 0.6 : 0.4);
-      (p.material as THREE.MeshLambertMaterial).color.set(critical ? 0x2c2a30 : c.damage > 70 ? 0x3a3840 : 0x9a98a0);
-    }
-    for (const f of m.exhaustFire) {
-      f.visible = critical;
-      if (critical) {
-        f.scale.set(0.8 + Math.random() * 0.4, 0.7 + Math.random() * 0.7, 0.8 + Math.random() * 0.4);
-        (f.material as THREE.MeshBasicMaterial).color.setHSL(0.06 + Math.random() * 0.06, 1, 0.55);
-      }
+    // with flames.
+    if (c.damage > 40 && !this.wreck.active) {
+      const critical = c.damage >= 80 && g.mission !== 'briefing';
+      m.root.updateMatrixWorld(true);
+      const back = new THREE.Vector3(-1, 0.15, 0).transformDirection(m.body.matrixWorld);
+      // Half the copter's own speed: the air drags the smoke behind.
+      const vx = c.vx * TICK_RATE * 0.35;
+      const vz = c.vz * TICK_RATE * 0.35;
+      m.exhausts.forEach((e, i) => {
+        if (!critical && i > 0) return;
+        const at = e.getWorldPosition(new THREE.Vector3());
+        if (critical) this.fx.engineFire(at.x, at.y, at.z, back.x, back.y, back.z, dt);
+        this.fx.trail(at.x + back.x * 5, at.y + 3, at.z + back.z * 5, critical ? 0.55 : c.damage > 70 ? 0.48 : 0.3, c.damage > 70, critical ? 13 : c.damage > 70 ? 12 : 7, dt, vx + back.x * 14, vz + back.z * 14);
+      });
     }
     // Visible damage: marks past their level, a rattling fin when it is bad.
     for (const d of m.damage) d.mesh.visible = c.damage >= d.from;
     m.fin.rotation.x = c.damage > 60 && engineOn ? Math.sin(this.time * 47) * 0.05 * ((c.damage - 60) / 40) : 0;
-    this.animateSparks(dt);
     this.wreck.update(dt);
-    for (const p of this.smoke) {
-      if (!p.visible) continue;
-      p.userData.age += dt;
-      p.position.y += dt * 30;
-      p.scale.setScalar(0.6 + p.userData.age * 1.6);
-      (p.material as THREE.MeshLambertMaterial).opacity = Math.max(0, 0.6 - p.userData.age * 0.4);
-      if (p.userData.age > 1.5) p.visible = false;
-    }
-
     // Buoys: bob with the swell and tip over with their sway.
     g.buoys.forEach((b, i) => {
       const v = this.buoys[i];
@@ -696,7 +642,7 @@ export class SceneView {
     this.renderWinch(alpha);
     this.renderSurvivors(dt);
     this.renderTraffic(dt);
-    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, this.time, dt, g.wind);
+    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, g.island, this.time, dt);
     this.plant.update(g, this.man, new THREE.Vector3(x, y, z), this.time, dt);
     this.snow.update(g, new THREE.Vector3(x, y, z), dt);
     this.arctic.update(g, this.time, dt);
@@ -722,7 +668,8 @@ export class SceneView {
     this.sky.position.copy(this.camera.position);
     SWAY.uCam.value.copy(this.camera.position);
     SWAY.uTarget.value.set(x, y, z);
-    this.storm.update(g, this.camera.position, this.time, dt);
+    this.storm.update(g, this.camera, this.time, dt);
+    this.particles.update(dt, this.camera);
 
     if (this.cascades) this.cascades.update();
     if (this.post) this.post.render();
@@ -973,49 +920,17 @@ export class SceneView {
       mat.opacity = (grassy ? 0.35 : 0.5) * k;
       mat.map!.offset.y = -this.time * 1.6;
     }
-    if (engineOn && agl < 90 && !(surf.pad >= 0)) {
-      {
-        const n = Math.ceil((1 - agl / 90) * (water || sand ? 5 : 3));
-        for (let k = 0; k < n; k++) {
-          const p = this.spray[this.sprayIndex++ % this.spray.length];
-          const a = Math.random() * Math.PI * 2;
-          const r = 8 + Math.random() * 14;
-          p.mesh.visible = true;
-          p.mesh.position.set(x + Math.cos(a) * r, surf.height + 1, z + Math.sin(a) * r);
-          const out = 60 + Math.random() * 60;
-          p.vel.set(Math.cos(a) * out, (water ? 25 : 10) + Math.random() * 25, Math.sin(a) * out);
-          p.age = 0;
-          p.life = 0.5 + Math.random() * 0.4;
-          const mat = p.mesh.material as THREE.MeshBasicMaterial;
-          const grassBit = grassy && Math.random() < 0.6;
-          mat.color.set(
-            water || snowy ? 0xf2fbff : ashy ? 0x4a4442 : grassBit ? (Math.random() < 0.5 ? 0x5fae45 : 0x8cc152) : grassy ? 0xb9a57a : sand ? 0xe8d6a8 : 0xa8a49c,
-          );
-          mat.opacity = water ? 0.85 : grassBit ? 0.9 : 0.6;
-          p.mesh.scale.setScalar(water ? 1 : grassBit ? 0.7 : 1.6);
-        }
-      }
-    }
-    for (const p of this.spray) {
-      if (!p.mesh.visible) continue;
-      p.age += dt;
-      p.vel.y -= 80 * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      const mat = p.mesh.material as THREE.MeshBasicMaterial;
-      mat.opacity = Math.max(0, (1 - p.age / p.life) * 0.8);
-      p.mesh.scale.multiplyScalar(1 + dt * 1.5);
-      if (p.age >= p.life) p.mesh.visible = false;
-    }
+    if (engineOn && !this.wreck.active && agl < 100 && surf.pad < 0) this.fx.wash(this.surfaceKind(x, z), x, surf.height, z, 1 - agl / 100, dt);
   }
 
   /** Lighthouse beams, moored boats, sailing boats and seagulls. */
   private animateAmbient(dt: number, alpha: number, prev: Snapshot, cur: Snapshot): void {
     const t = this.time;
     for (const b of this.world.beams) b.rotation.y = t * 0.8;
-    this.world.flares.forEach((f, k) => {
-      const flick = 0.85 + 0.25 * Math.sin(t * 23 + k) * Math.sin(t * 7.3 + k * 2);
-      f.scale.set(1 + 0.1 * Math.sin(t * 17), flick, 1 + 0.1 * Math.cos(t * 13));
-    });
+    for (const f of this.world.flares) {
+      const p = f.getWorldPosition(new THREE.Vector3());
+      this.fx.fire(p.x, p.y - 4, p.z, 24, 6, dt, 0.35);
+    }
     for (const f of this.world.floaters) {
       f.obj.position.y = f.baseY + this.game.island.swellAt(f.obj.position.x, f.obj.position.z) + Math.sin(t * 1.4 + f.phase) * 1.5;
       f.obj.rotation.z = Math.sin(t * 1.1 + f.phase) * 0.04;
@@ -1027,7 +942,6 @@ export class SceneView {
       s.obj.rotation.x = 0.06 + Math.sin(t * 0.9 + s.phase) * 0.03;
     }
     this.animateGulls(dt, alpha, new THREE.Vector3(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z), this.man.x, this.man.y, this.man.z);
-    this.animateFeathers(dt);
   }
 
   /**
@@ -1078,7 +992,7 @@ export class SceneView {
         v.root.scale.setScalar(1.4 * Math.max(0.35, 1 - v.timer * 0.35));
         const ground = Math.max(0, g.island.terrainHeight(v.root.position.x, v.root.position.z));
         if (v.root.position.y < ground + 2 || v.timer > 6) {
-          if (ground <= 0.5) this.spawnSplash(v.root.position);
+          if (ground <= 0.5) this.splash(v.root.position.x, v.root.position.z, 0.6);
           v.state = 'gone';
           v.timer = 0;
           v.root.visible = false;
@@ -1109,65 +1023,12 @@ export class SceneView {
     v.vel.copy(away).multiplyScalar(90).addScaledVector(copterVel, 30 * 0.8);
     v.vel.y = 40;
     v.spin.set((Math.random() - 0.5) * 18, 0, (Math.random() - 0.5) * 18);
-    for (let i = 0; i < 16; i++) this.spawnFeather(p);
+    this.fx.feathers(p.x, p.y, p.z);
   }
 
   /** A shower of leaves where the rotor cut into a crown. */
   leaves(x: number, y: number, z: number): void {
-    const at = new THREE.Vector3(x, y, z);
-    for (let i = 0; i < 10; i++) {
-      const f = this.feathers.find((v) => !v.mesh.visible && v.mesh.userData.leaf);
-      if (!f) return;
-      f.mesh.visible = true;
-      f.mesh.position.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 12));
-      f.vel.set((Math.random() - 0.5) * 160, 20 + Math.random() * 70, (Math.random() - 0.5) * 160);
-      f.spin.set(Math.random() * 10, Math.random() * 10, Math.random() * 10);
-      f.age = 0;
-      f.life = 1.6 + Math.random() * 1.4;
-      (f.mesh.material as THREE.MeshBasicMaterial).opacity = 1;
-    }
-  }
-
-  private spawnFeather(at: THREE.Vector3): void {
-    const f = this.feathers.find((x) => !x.mesh.visible && !x.mesh.userData.leaf);
-    if (!f) return;
-    f.mesh.visible = true;
-    f.mesh.position.copy(at);
-    f.vel.set((Math.random() - 0.5) * 140, 40 + Math.random() * 90, (Math.random() - 0.5) * 140);
-    f.spin.set(Math.random() * 8, Math.random() * 8, Math.random() * 8);
-    f.age = 0;
-    f.life = 2 + Math.random() * 1.5;
-    (f.mesh.material as THREE.MeshBasicMaterial).opacity = 1;
-  }
-
-  private spawnSplash(at: THREE.Vector3): void {
-    for (let i = 0; i < 6; i++) {
-      const f = this.feathers.find((x) => !x.mesh.visible);
-      if (!f) return;
-      f.mesh.visible = true;
-      f.mesh.position.set(at.x, 1, at.z);
-      f.vel.set((Math.random() - 0.5) * 60, 50 + Math.random() * 40, (Math.random() - 0.5) * 60);
-      f.spin.set(0, Math.random() * 4, 0);
-      f.age = 0;
-      f.life = 1.2;
-    }
-  }
-
-  /** Feathers flutter down: drag, gentle gravity and a side-to-side sway. */
-  private animateFeathers(dt: number): void {
-    for (const f of this.feathers) {
-      if (!f.mesh.visible) continue;
-      f.age += dt;
-      f.vel.multiplyScalar(Math.pow(0.15, dt));
-      f.vel.y -= 40 * dt;
-      f.mesh.position.addScaledVector(f.vel, dt);
-      f.mesh.position.x += Math.sin(f.age * 5 + f.spin.x) * 12 * dt;
-      f.mesh.rotation.x += f.spin.x * dt;
-      f.mesh.rotation.y += f.spin.y * dt;
-      f.mesh.rotation.z += f.spin.z * dt;
-      (f.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - Math.max(0, f.age - f.life * 0.6) / (f.life * 0.4));
-      if (f.age > f.life) f.mesh.visible = false;
-    }
+    this.fx.leaves(x, y, z, this.game.island.terrainHeight(x, z) + 1);
   }
 
   /**
