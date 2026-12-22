@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rng } from '../../sim/island';
-import { ball, banded, block, CHROME, deckGeo, deckLine, ease, finish, GLASS, hoop, HullSpec, ink, join, lathe, LAMP, loft, METAL, PAINT, part, place, plate, railing, repeat, rodGeo, SATIN, shade, shipHull, smooth, tinted, torus, tube, v3, V3 } from '../kit';
+import { ball, banded, block, CHROME, deckGeo, deckLine, ease, finish, GLASS, hoop, HullSpec, ink, join, lathe, LAMP, loft, METAL, PAINT, part, place, plate, railing, repeat, rodGeo, SATIN, shade, shipHull, surfaced, smooth, tinted, torus, tube, v3, V3 } from '../kit';
 import { toonUnique } from '../toon';
 
 /** Everything that lives along the shore: lighthouse, pier, boats, buoys, raft, umbrellas and gulls. */
@@ -45,7 +45,7 @@ export function buildUmbrella(color: number): THREE.Group {
     });
   const rows = [ring(0.02), ring(0.25), ring(0.5), ring(0.76), ring(1), ring(1, -1.5, 0.15)];
   const list: THREE.BufferGeometry[] = [];
-  for (let k = 0; k < panels; k++) list.push(T(loft(rows.map((r) => r.slice(k * per, k * per + per + 1)), { closed: false }), k % 2 ? WHITE : color));
+  for (let k = 0; k < panels; k++) list.push(T(loft(rows.map((r) => r.slice(k * per, k * per + per + 1)), { closed: false }), k % 2 ? WHITE : color, { tex: 'canvas' }));
   root.add(part(join(list), 0xffffff, { side: THREE.DoubleSide } as object));
   const rest: THREE.BufferGeometry[] = [
     T(rodGeo([0, -1, 0], [0, 20.6, 0], 0.5, 8), 0xf0ede4, METAL),
@@ -57,14 +57,14 @@ export function buildUmbrella(color: number): THREE.Group {
     rest.push(T(rodGeo([Math.sin(a) * 0.8, 15.6, Math.cos(a) * 0.8], [Math.sin(a) * 6.6, 18, Math.cos(a) * 6.6], 0.14, 4), 0xdfe3ea));
   }
   // Heap of sand at the foot.
-  rest.push(T(lathe(smooth([[0, 1.3], [1.6, 0.9], [3.4, 0]], 5), 12), 0xf0d68e));
+  rest.push(T(lathe(smooth([[0, 1.3], [1.6, 0.9], [3.4, 0]], 5), 12), 0xf0d68e, { tex: 'pebble' }));
   // Towel: a wavy sheet with stripes and a fringe.
   const sheet = loft(
     Array.from({ length: 13 }, (_, i) => Array.from({ length: 5 }, (_, j) => v3(-4 + 2 * j, 0.32 + 0.16 * Math.sin(i * 1.3 + j), -8 + (16 * i) / 12))),
     { closed: false },
   );
   const towel = banded(sheet, () => 0, [], (p, _f, o) => o.set([color, WHITE, color, 0xffffff][Math.floor(((p.z + 8) / 16) * 12) % 4]));
-  rest.push(towel.applyMatrix4(place(6.4, 0, 1.6, 0, 0.3)));
+  rest.push(surfaced(towel, 'cloth').applyMatrix4(place(6.4, 0, 1.6, 0, 0.3)));
   rest.push(T(tube([[4.2, 0.9, -5], [5.6, 1.1, -5.3], [7, 0.9, -5.7]], (t) => 1.1 * Math.sin(Math.PI * (0.18 + 0.64 * t)), 8, 8), WHITE));
   // Beach ball in six gores, and a bucket with its spade.
   const gores = [color, 0xffffff, 0xffd23f, 0xffffff, 0x3fa0e8, 0xffffff];
@@ -86,7 +86,7 @@ export function buildPier(length: number): THREE.Group {
   const woods = [0xb98a58, 0xa8794a, 0xc69a68, 0x9d7046, 0xb58a5e];
   const list: THREE.BufferGeometry[] = [];
   const grain = (g: THREE.BufferGeometry, c: number) =>
-    shade(g, (p, n, o) => o.set(c).multiplyScalar(1 - 0.12 * Math.max(0, Math.sin(p.z * 1.7 + c)) - (n.y < -0.5 ? 0.4 : 0)));
+    surfaced(shade(g, (p, n, o) => o.set(c).multiplyScalar(1 - 0.12 * Math.max(0, Math.sin(p.z * 1.7 + c)) - (n.y < -0.5 ? 0.4 : 0))), 'wood');
   const n = Math.round(length / 3.4);
   for (let k = 0; k < n; k++) {
     const x = ((k + 0.5) / n) * length;
@@ -98,10 +98,10 @@ export function buildPier(length: number): THREE.Group {
   for (const z of [-6.5, 0, 6.5]) list.push(T(block(length, 1.6, 1.3, 0.2, 12).translate(length / 2, -1.4, z), 0x7a5634));
   // Piles: weathered above, green and wet at the waterline (5 px under the deck).
   const pile = (x: number, z: number, h: number) =>
-    shade(lathe([[1.75, -34], [1.7, -5], [1.6, -1], [1.55, h - 0.9], [1.7, h - 0.8], [1.7, h - 0.2], [1.2, h + 0.4], [0, h + 0.5]], 12).translate(x, 0, z), (p, _n, o) => {
+    surfaced(shade(lathe([[1.75, -34], [1.7, -5], [1.6, -1], [1.55, h - 0.9], [1.7, h - 0.8], [1.7, h - 0.2], [1.2, h + 0.4], [0, h + 0.5]], 12).translate(x, 0, z), (p, _n, o) => {
       o.set(0x8a6440).lerp(new THREE.Color(0x4f6a3c), ease(-1.6, -3.4, p.y)).lerp(new THREE.Color(0x2c3a30), ease(-3.6, -6, p.y));
       if (p.y > h - 0.85) o.set(0xe9e2d0);
-    });
+    }), 'bark');
   const xs: number[] = [];
   for (let x = 4; x < length; x += 24) xs.push(x);
   xs.forEach((x, i) => {
@@ -199,7 +199,7 @@ export function buildBoat(color: number): THREE.Group {
   const line = deckLine(spec, 0.5, -0.5);
   const deck = deckGeo(line, 8);
   shade(deck, (p, _n, o) => o.set(0xd9b27c).multiplyScalar(Math.abs(((p.z * 0.9 + 40) % 2) - 1) < 0.24 ? 0.78 : 1));
-  root.add(part(deck, 0xffffff));
+  root.add(part(deck, 0xffffff, { tex: 'wood' }));
   const edge = deckLine(spec, 0.2, 0.1);
   const bits: THREE.BufferGeometry[] = [];
   for (const s of [edge.port, edge.starboard]) bits.push(T(tube(s.map((p) => v3(...p)), 0.45, 34, 6), 0xf0ede4, PAINT));
@@ -262,10 +262,11 @@ function sail(foot: [V3, V3], head: V3, belly: number, roach: number, bands: [nu
     }),
   );
   const y0 = A.y;
-  return banded(loft(rings, { closed: false }), () => 0, [], (p, _f, o) => {
+  const cloth = banded(loft(rings, { closed: false }), () => 0, [], (p, _f, o) => {
     const v = (p.y - y0) / (H.y - y0);
     o.set((bands.find(([to]) => v < to) ?? bands[bands.length - 1])[1]);
   });
+  return surfaced(cloth, 'canvas');
 }
 
 /** Sailing yacht under full sail: striped main and jib with a belly, coachroof, cockpit with a wheel, rigging. Bow along +x. */
@@ -293,7 +294,7 @@ export function buildSailboat(): THREE.Group {
   root.add(ink(part(shipHull(spec), 0xffffff, PAINT), 0.45));
   const deck = deckGeo(deckLine(spec, 0.35, -0.2), 8);
   shade(deck, (p, _n, o) => o.set(0xdcb884).multiplyScalar(Math.abs(((p.z * 1.1 + 40) % 2) - 1) < 0.24 ? 0.78 : 1));
-  root.add(part(deck, 0xffffff));
+  root.add(part(deck, 0xffffff, { tex: 'wood' }));
   const edge = deckLine(spec, 0.1, 0.1);
   const bits: THREE.BufferGeometry[] = [];
   for (const s of [edge.port, edge.starboard]) bits.push(T(tube(s.map((p) => v3(...p)), 0.36, 34, 5), 0xa8703c));
@@ -352,7 +353,7 @@ export function buildLighthouse(height: number): { root: THREE.Group; beam: THRE
   for (let i = 0; i < bands; i++) {
     const y0 = (gallery * i) / bands;
     const y1 = (gallery * (i + 1)) / bands;
-    list.push(T(lathe(Array.from({ length: 5 }, (_, k) => [rAt(y0 + ((y1 - y0) * k) / 4), y0 + ((y1 - y0) * k) / 4] as [number, number]), 36), i % 2 ? WHITE : RED, SATIN));
+    list.push(T(lathe(Array.from({ length: 5 }, (_, k) => [rAt(y0 + ((y1 - y0) * k) / 4), y0 + ((y1 - y0) * k) / 4] as [number, number]), 36), i % 2 ? WHITE : RED, { ...SATIN, tex: 'paintedBrick' }));
   }
   root.add(ink(part(lathe(Array.from({ length: 12 }, (_, k) => [rAt((gallery * k) / 11) - 0.1, (gallery * k) / 11] as [number, number]), 28), WHITE), 1));
   // Stone plinth in two courses.
@@ -363,7 +364,7 @@ export function buildLighthouse(height: number): { root: THREE.Group; beam: THRE
     for (let j = 0; j < n; j++) {
       const a = ((j + (c % 2) / 2) / n) * Math.PI * 2;
       const r = 16.6 - c * 0.7;
-      stones.push(T(block(((2 * Math.PI * r) / n) * 0.95, 2.6, 2.4, 0.5).applyMatrix4(place(Math.sin(a) * r, 1.2 + c * 2.7, Math.cos(a) * r, 0, a)), [0xb9ad98, 0xa79b88, 0xc8bda8, 0x9c917f][Math.floor(rand() * 4)]));
+      stones.push(T(block(((2 * Math.PI * r) / n) * 0.95, 2.6, 2.4, 0.5).applyMatrix4(place(Math.sin(a) * r, 1.2 + c * 2.7, Math.cos(a) * r, 0, a)), [0xb9ad98, 0xa79b88, 0xc8bda8, 0x9c917f][Math.floor(rand() * 4)], { tex: 'bareRock' }));
     }
   }
   stones.push(T(lathe([[15.4, 0], [15.4, 8], [14.6, 8.6]], 30), 0x8f8575));
@@ -434,18 +435,18 @@ export function buildLighthouse(height: number): { root: THREE.Group; beam: THRE
   const cx = 26;
   const cz = -5;
   const house: THREE.BufferGeometry[] = [];
-  house.push(T(block(17, 11, 14, 0.5, 4).translate(0, 5.5, 0), WHITE), T(block(17.8, 2.4, 14.8, 0.4).translate(0, 0.8, 0), 0xb9ad98));
-  house.push(T(plate([[-7, 0], [7, 0], [0, 7.6]], 17, 0.1).rotateY(Math.PI / 2).translate(0, 11, 0), WHITE));
+  house.push(T(block(17, 11, 14, 0.5, 4).translate(0, 5.5, 0), WHITE, { tex: 'plaster' }), T(block(17.8, 2.4, 14.8, 0.4).translate(0, 0.8, 0), 0xb9ad98, { tex: 'bareRock' }));
+  house.push(T(plate([[-7, 0], [7, 0], [0, 7.6]], 17, 0.1).rotateY(Math.PI / 2).translate(0, 11, 0), WHITE, { tex: 'plaster' }));
   for (const s of [-1, 1]) {
     for (let c = 0; c < 6; c++) {
       const t = c / 6;
       const y = 10.6 + 8.2 * t;
       const z = s * (8.4 - 8.2 * t);
-      for (let j = 0; j < 10; j++) house.push(T(block(1.92, 0.6, 2.4, 0.22).applyMatrix4(place(-9 + 2 * j + (c % 2) * 0.5, y, z, s * 0.8, 0, 0)), [0xd8462b, 0xc93d25, 0xe2553a][(j * 7 + c * 5) % 3]));
+      for (let j = 0; j < 10; j++) house.push(T(block(1.92, 0.6, 2.4, 0.22).applyMatrix4(place(-9 + 2 * j + (c % 2) * 0.5, y, z, s * 0.8, 0, 0)), [0xd8462b, 0xc93d25, 0xe2553a][(j * 7 + c * 5) % 3], { tex: 'metal' }));
     }
   }
   house.push(T(rodGeo([-9.6, 19, 0], [10.4, 19, 0], 0.8, 8), 0xb83420));
-  house.push(T(block(3, 7, 3, 0.3).translate(-5, 19.6, 2.6), 0xb06a4a), T(block(3.6, 1, 3.6, 0.3).translate(-5, 23, 2.6), 0xe9e2d0), T(lathe([[0.7, 0], [0.8, 1.6]], 8).translate(-5, 23.4, 2.6), 0x8a4a32));
+  house.push(T(block(3, 7, 3, 0.3).translate(-5, 19.6, 2.6), 0xb06a4a, { tex: 'brick' }), T(block(3.6, 1, 3.6, 0.3).translate(-5, 23, 2.6), 0xe9e2d0), T(lathe([[0.7, 0], [0.8, 1.6]], 8).translate(-5, 23.4, 2.6), 0x8a4a32));
   house.push(T(block(0.8, 8.4, 4.6, 0.2).translate(8.6, 5.4, 0), 0x2f6b5c, SATIN), T(block(0.7, 9.4, 5.8, 0.2).translate(8.5, 5.6, 0), 0xe9e2d0), T(ball(0.4, 6, 5).translate(9.2, 5.2, 1.4), 0xe8b93a, CHROME), T(block(3, 0.8, 6.4, 0.2).translate(10, 0.6, 0), 0xc8bda8));
   for (const s of [-1, 1]) for (const x of [-4, 3.4]) {
     const z = s * 7.1;
@@ -456,7 +457,7 @@ export function buildLighthouse(height: number): { root: THREE.Group; beam: THRE
   }
   const H = join(house).applyMatrix4(place(cx, 0, cz, 0, 0));
   // A path of stepping stones between the two doors.
-  for (let k = 0; k < 7; k++) fit.push(T(lathe([[1.9, 0], [1.9, 2.9], [1.6, 3.3], [0, 3.35]], 8).applyMatrix4(place(6 + k * 4.4, 0, rz + 9 - k * 2.3 + Math.sin(k * 2), 0, k, 0, [1, 1, 0.8])), 0xc8bda8));
+  for (let k = 0; k < 7; k++) fit.push(T(lathe([[1.9, 0], [1.9, 2.9], [1.6, 3.3], [0, 3.35]], 8).applyMatrix4(place(6 + k * 4.4, 0, rz + 9 - k * 2.3 + Math.sin(k * 2), 0, k, 0, [1, 1, 0.8])), 0xc8bda8, { tex: 'bareRock' }));
   root.add(part(join([...fit, H]), 0xffffff));
   finish(root, { shade: 0.6, cell: 1.7, floor: 2 });
 

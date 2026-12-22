@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rng } from '../../sim/island';
-import { ball, blob, block, CHROME, ease, finish, GLASS, hoop, ink, invert, join, LAMP, lathe, METAL, PAINT, part, place, railing, rodGeo, SATIN, shade, tinted, torus, truss, tube, V3, weld } from '../kit';
+import { ball, blob, block, CHROME, ease, finish, GLASS, hoop, ink, invert, join, LAMP, lathe, METAL, PAINT, part, place, railing, rodGeo, SATIN, shade, surfaced, tinted, torus, truss, tube, V3, weld } from '../kit';
 
 /** Level 7 snow fields: the research hut, the leaning radio mast, the snowball and the drifts over the researchers. */
 
@@ -16,7 +16,7 @@ const STEEL = 0x98a2b1;
 function snowy(geo: THREE.BufferGeometry, y0: number, y1: number): THREE.BufferGeometry {
   const white = new THREE.Color(SNOW);
   const blue = new THREE.Color(SNOW_BLUE);
-  return shade(geo, (p, n, o) => o.copy(blue).lerp(white, Math.min(1, 0.25 + 0.55 * ease(-0.5, 0.7, n.y) + 0.35 * ease(y0, y1, p.y))));
+  return surfaced(shade(geo, (p, n, o) => o.copy(blue).lerp(white, Math.min(1, 0.25 + 0.55 * ease(-0.5, 0.7, n.y) + 0.35 * ease(y0, y1, p.y)))), 'snow');
 }
 
 /** A quilt of snow lying on a roof: rolling on top, bulging over the eaves. */
@@ -46,7 +46,7 @@ export function buildSnowCabin(hw: number, hd: number, height: number): THREE.Gr
     { x: -hw * 0.6, w: hw * 0.8 - 1, h: height * 0.9, d: hd * 2 - 3, c: TEAL, dark: 0x216472 },
   ];
   for (const { x, w, h, d, c, dark } of cabins) {
-    root.add(ink(part(block(w, h - 4, d, 2.4, 9, 3).translate(x, 4 + (h - 4) / 2, 0), c, PAINT), 0.9));
+    root.add(ink(part(block(w, h - 4, d, 2.4, 9, 3).translate(x, 4 + (h - 4) / 2, 0), c, { ...PAINT, tex: 'panel' }), 0.9));
     // Pressed ribs, a white belt, corner posts, and the skids underneath.
     for (const s of [-1, 1]) {
       for (let k = 0; k < Math.floor(w / 4.4) - 1; k++) list.push(T(block(1.1, h - 10, 0.8, 0.3).translate(x - w / 2 + 4.6 + k * 4.4, 4 + (h - 4) / 2, (s * d) / 2), dark, PAINT));
@@ -120,7 +120,7 @@ export function buildSnowCabin(hw: number, hd: number, height: number): THREE.Gr
 export function buildCommTower(height: number): { root: THREE.Group; mast: THREE.Group } {
   const root = new THREE.Group();
   const foot: THREE.BufferGeometry[] = [];
-  foot.push(T(block(18, 6, 18, 1.4).translate(0, 2, 0), 0x8f95a0));
+  foot.push(T(block(18, 6, 18, 1.4).translate(0, 2, 0), 0x8f95a0, { tex: 'concrete' }));
   for (const s of [-1, 1]) foot.push(T(block(13, 6, 1.6, 0.5).translate(0, 6, s * 4.6), 0x5d6672, METAL), T(new THREE.CylinderGeometry(1.7, 1.7, 1.2, 14).rotateX(Math.PI / 2).translate(0, 6.6, s * 5.6), 0xcdd3dc, CHROME));
   for (const [x, z, r, k] of [[-9, 6, 6, 1], [9, 5, 7, 2], [6, -9, 6.4, 3], [-8, -8, 5.4, 4]]) foot.push(snowy(blob(r, 2, 0.1, k, [1.2, 0.55, 1.1]).translate(x, 0.6, z), 0, 5));
   root.add(part(join(foot), 0xffffff));
@@ -187,7 +187,7 @@ export function buildSnowLump(): THREE.Mesh {
   const clod = (a: number, d: number, y: number, r: number, i: number) => blob(r, 3, 0.12, i + 1, [1.15, 0.8, 1]).translate(Math.sin(a) * d, y, Math.cos(a) * d);
   const clods = [0.4, 1.1, 1.5, 2.9, 3.3, 4.1, 5.4].map((a, i) => clod(a, 26 + (i % 2) * 5, 0.8, 2.2 + (i % 3) * 1.1, i));
   for (const [a, d, y, r] of [[0.2, 16.5, 15, 3], [2.1, 13.5, 20.5, 2.4], [3.8, 18.5, 10, 3.4], [5.1, 11, 25, 2.2]]) clods.push(clod(a, d, y, r, Math.round(y)));
-  return part(join([mound, ...clods.map((c) => snowy(c, -2, 24))]), 0xffffff);
+  return part(join([mound, ...clods.map((c) => snowy(c, -2, 24))]), 0xffffff, { tex: 'snow' });
 }
 
 /** The snowball (SNOWBA_2): packed snow of radius 1 with clods, twigs and pebbles rolled into it; scaled to its size. */
@@ -204,7 +204,7 @@ export function buildSnowball(): THREE.Mesh {
   for (let i = 0; i < 16; i++) {
     const p = at(0.9);
     const r = 0.13 + rand() * 0.14;
-    list.push(T(blob(r, 2, 0.12, i).translate(p.x, p.y, p.z), i % 3 ? SNOW : 0xe3eefb));
+    list.push(T(blob(r, 2, 0.12, i).translate(p.x, p.y, p.z), i % 3 ? SNOW : 0xe3eefb, { tex: 'snowball' }));
   }
   for (let i = 0; i < 7; i++) {
     const p = at(0.94);
@@ -215,5 +215,5 @@ export function buildSnowball(): THREE.Mesh {
     const p = at(0.96);
     list.push(T(ball(0.045 + rand() * 0.03, 8, 6).translate(p.x, p.y, p.z), 0x7d8594));
   }
-  return part(join(list), 0xffffff, SATIN);
+  return part(join(list), 0xffffff, { ...SATIN, tex: 'snowball' });
 }

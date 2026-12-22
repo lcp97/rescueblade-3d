@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { SURFACE_COLOR, SURFACE_FRAGMENT_HEAD, SURFACE_NORMAL, SURFACE_VERTEX, SURFACE_VERTEX_HEAD, SurfaceName, TEX, surfaceId } from './surfaces';
 
 /**
  * Soft toon ramp: five bands blended with linear filtering, so smooth models
@@ -37,18 +38,21 @@ export interface Look {
   gloss?: number;
   /** 0 .. 1: shines by itself (lamps, lit windows). */
   glow?: number;
+  /** What it is made of (see surfaces.ts). Left out, the modelling kit guesses from colour and gloss. */
+  tex?: SurfaceName;
 }
 
 /**
- * The material of every model: toon shading plus a thin rim of sky light and,
- * where a surface is glossy, a stylised reflection. Gloss and glow come from
- * the material, or per vertex from the `surf` attribute of merged meshes.
+ * The material of every model: toon shading, the grain of a painted surface, a
+ * thin rim of sky light and, where it is glossy, a stylised reflection. Gloss,
+ * glow and surface come from the material, or per vertex from the `surf`
+ * attribute of merged meshes (`tangent` holds the direction of the grain).
  *
  * A subclass, not an onBeforeCompile hook, so clone() keeps the shading.
  */
 export class ModelMaterial extends THREE.MeshToonMaterial {
-  /** x gloss, y glow. */
-  readonly surf = new THREE.Vector2();
+  /** x gloss, y glow, z number of the surface / 255 (as in the vertices). */
+  readonly surf = new THREE.Vector3();
   /** Thin leaves: both faces are lit by the painted normals, and the sun shines through. */
   leafy = false;
   /** Gloss painted next to a colour map (red channel). */
@@ -60,7 +64,7 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
 
   constructor(params: THREE.MeshToonMaterialParameters = {}, look: Look = {}) {
     super({ gradientMap: gradientMap(), ...params });
-    this.surf.set(look.gloss ?? 0, look.glow ?? 0);
+    this.surf.set(look.gloss ?? 0, look.glow ?? 0, surfaceId(look.tex) / 255);
   }
 
   override copy(source: this): this {
@@ -78,18 +82,19 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
   }
 
   override onBeforeCompile(shader: THREE.WebGLProgramParametersWithUniforms): void {
-    Object.assign(shader.uniforms, ENV);
+    Object.assign(shader.uniforms, ENV, TEX);
     shader.uniforms.uSurf = { value: this.surf };
     if (this.glossMap) shader.uniforms.uGlossMap = { value: this.glossMap };
     if (this.inside) shader.uniforms.uInside = { value: this.inside };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 surf;\nvarying vec2 vSurf;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;');
+      .replace('#include <common>', `#include <common>\n${SURFACE_VERTEX_HEAD}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SURFACE_VERTEX}`);
     let f = shader.fragmentShader.replace(
       '#include <common>',
       `#include <common>
       varying vec2 vSurf;
-      uniform vec2 uSurf;
+      uniform vec3 uSurf;
+      ${SURFACE_FRAGMENT_HEAD}
       uniform vec3 uEnvTop;
       uniform vec3 uEnvHorizon;
       uniform vec3 uEnvGround;
@@ -97,6 +102,7 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
       ${this.glossMap ? 'uniform sampler2D uGlossMap;' : ''}
       ${this.inside ? 'uniform vec3 uInside;' : ''}`,
     );
+    f = f.replace('#include <color_fragment>', `#include <color_fragment>\n${SURFACE_COLOR}`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SURFACE_NORMAL}`);
     if (this.leafy) f = f.replace('#include <normal_fragment_begin>', '#undef DOUBLE_SIDED\n#include <normal_fragment_begin>');
     if (this.inside) f = f.replace('#include <color_fragment>', '#include <color_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = uInside;');
     f = f.replace(
@@ -107,6 +113,7 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
         float gloss = vSurf.x + uSurf.x;
         ${this.glossMap ? 'gloss += texture2D(uGlossMap, vMapUv).r;' : ''}
         ${this.inside ? 'if (!gl_FrontFacing) gloss = 0.0;' : ''}
+        gloss *= 1.0 - texDull;
         float glow = vSurf.y + uSurf.y;
         float fres = pow(1.0 - clamp(dot(wn, wv), 0.0, 1.0), 3.0);
         // Sky light on the edges, stronger where the surface looks up.
@@ -135,7 +142,7 @@ const cache = new Map<string, ModelMaterial>();
 export function toon(color: THREE.ColorRepresentation, look: Look & { painted?: boolean; side?: THREE.Side; leafy?: boolean } = {}): ModelMaterial {
   const c = new THREE.Color(color);
   const side = look.side ?? THREE.FrontSide;
-  const key = `${c.getHexString()}|${look.gloss ?? 0}|${look.glow ?? 0}|${!!look.painted}|${side}|${!!look.leafy}`;
+  const key = `${c.getHexString()}|${look.gloss ?? 0}|${look.glow ?? 0}|${look.tex ?? ''}|${!!look.painted}|${side}|${!!look.leafy}`;
   let m = cache.get(key);
   if (!m) {
     m = new ModelMaterial({ color: c, side, vertexColors: !!look.painted }, look);
@@ -156,7 +163,7 @@ export function toonUnique(color: THREE.ColorRepresentation, look: Look = {}): M
 const baked = new Map<string, ModelMaterial>();
 
 /**
- * Shared toon material that takes colour, gloss and glow from the vertices.
+ * Shared toon material that takes colour, gloss, glow and surface from the vertices.
  * Meshes merged by merge.ts use it, so any number of colours and surfaces
  * draw in one call.
  */

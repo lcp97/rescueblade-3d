@@ -6,6 +6,8 @@ const SEA_SHALLOW = 0x48d3dc;
 const SEA_DEEP = 0x1f93c0;
 const SEA_SHALLOW_STORM = 0x5f9a96;
 const SEA_DEEP_STORM = 0x2a6274;
+import { GROUND, GroundMix, groundMaterial } from './ground';
+import { layerIndex, TEX } from './surfaces';
 import { CellPart, mergeInCells, mergeInLods, mergeRigid, toPart } from './merge';
 import {
   buildBeachBits,
@@ -124,12 +126,13 @@ function footpaths(island: Island): (x: number, z: number) => number {
 }
 
 const tmp = new THREE.Color();
-/** Terrain colour from height, slope, a few noise layers and the footpaths. */
-function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false, volcanic = false): THREE.Color {
+/** Terrain colour from height, slope, a few noise layers and the footpaths; `mix` gets the textures that go with it. */
+function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false, volcanic = false, mix = new GroundMix()): THREE.Color {
   const n1 = valueNoise(x, z, 90, 11);
   const n2 = valueNoise(x, z, 28, 12);
   const n3 = valueNoise(x, z, 9, 13);
   if (volcanic) {
+    mix.only(GROUND.base);
     if (h < -2) {
       out.copy(BLACK_SAND).lerp(SEABED, smooth01(-2, -40, h + n2 * 3));
       return out.multiplyScalar(1 + n3 * 0.04);
@@ -141,11 +144,19 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
     out.lerp(tmp.copy(BASALT).multiplyScalar(0.8), smooth01(0.5, 0.9, slope + n2 * 0.08) * 0.6);
     out.lerp(tmp.copy(BLACK_SAND), 1 - smooth01(3, 9, h + n2 * 2));
     out.lerp(tmp.copy(ASH).multiplyScalar(0.85), path * smooth01(4, 8, h) * 0.8);
+    mix
+      .only(GROUND.cover)
+      .over(GROUND.lava, smooth01(-0.25, 0.25, n1 * 0.8 - n2 * 0.5) * smooth01(14, 40, h))
+      .over(GROUND.rock, smooth01(0.5, 0.9, slope + n2 * 0.08) * 0.9)
+      .over(GROUND.base, 1 - smooth01(3, 9, h + n2 * 2))
+      .over(GROUND.gravel, path * smooth01(4, 8, h));
     const r = Math.hypot(x, z);
+    mix.over(GROUND.lava, smooth01(170, 120, r + n2 * 12) * smooth01(90, 110, h));
     out.lerp(tmp.copy(EMBER), smooth01(110, 60, r + n2 * 12) * smooth01(130, 100, h) * 0.85);
     return out;
   }
   if (snow) {
+    mix.only(GROUND.base);
     if (h < -2) {
       out.copy(ICE).lerp(SEABED, smooth01(-2, -40, h + n2 * 3));
       return out.multiplyScalar(1 + n3 * 0.04);
@@ -158,8 +169,14 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
     out.lerp(rock, smooth01(0.55, 0.95, slope + n2 * 0.08) * 0.8);
     out.lerp(tmp.copy(ICE), 1 - smooth01(-2, 3, h + n3 * 0.4));
     out.lerp(tmp.copy(SNOW_BLUE).multiplyScalar(0.92), path * smooth01(4, 8, h) * 0.5);
+    mix
+      .only(GROUND.cover)
+      .over(GROUND.rock, smooth01(0.55, 0.95, slope + n2 * 0.08))
+      .over(GROUND.base, 1 - smooth01(-1, 4, h + n3 * 0.4))
+      .over(GROUND.path, path * smooth01(4, 8, h));
     return out;
   }
+  mix.only(GROUND.base);
   if (h < -2) {
     out.copy(WET_SAND).lerp(SEABED, smooth01(-2, -40, h + n2 * 3));
     return out.multiplyScalar(1 + n3 * 0.04);
@@ -181,12 +198,18 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
   const rock = tmp.copy(ROCK).lerp(ROCK_DARK, smooth01(-0.3, 0.6, n3 + n2 * 0.5));
   out.lerp(rock, smooth01(0.5, 0.9, slope + n2 * 0.08) * smooth01(6, 12, h));
   out.lerp(tmp.copy(PEAK), smooth01(118, 145, h + n2 * 4));
+  mix.only(GROUND.cover);
+  if (apron > 0) mix.over(GROUND.paved, apron);
+  mix
+    .over(GROUND.path, path * smooth01(4, 8, h))
+    .over(GROUND.base, 1 - smooth01(4, 10, h + n2 * 2))
+    .over(GROUND.rock, Math.max(smooth01(0.5, 0.9, slope + n2 * 0.08) * smooth01(6, 12, h), smooth01(118, 145, h + n2 * 4)));
   return out;
 }
 
 /**
  * Smooth-shaded terrain sampled from the island's height function, coloured
- * per vertex, with a fine grain added in the fragment shader so close-ups
+ * per vertex, with painted textures blended over it (ground.ts) so close-ups
  * read as grass, sand and rock instead of flat paint.
  */
 export function buildTerrain(island: Island): THREE.Group {
@@ -204,6 +227,8 @@ export function buildTerrain(island: Island): THREE.Group {
   geo.computeVertexNormals();
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  const ground = new Uint8Array(pos.count * 4);
+  const mix = new GroundMix();
   const c = new THREE.Color();
   const path = footpaths(island);
   const ind = island.level.theme === 'industrial';
@@ -227,41 +252,13 @@ export function buildTerrain(island: Island): THREE.Group {
     const z = pos.getZ(i);
     const h = pos.getY(i);
     const slope = Math.sqrt(Math.max(0, 1 - nor.getY(i) ** 2)) / Math.max(0.2, nor.getY(i));
-    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow', island.level.theme === 'volcanic');
+    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow', island.level.theme === 'volcanic', mix);
     colors.set([c.r, c.g, c.b], i * 3);
+    for (let k = 0; k < 4; k++) ground[i * 4 + k] = Math.round(mix.w[k + 1] * 255);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        varying vec3 vWorld;
-        float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float vnoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
-        }`,
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        {
-          vec2 p = vWorld.xz;
-          // Fine grain plus small clumps; sand gets ripples along the shore.
-          float g = vnoise(p * 0.55) * 0.55 + vnoise(p * 1.7) * 0.3 + vnoise(p * 0.12) * 0.6;
-          float sandy = smoothstep(0.08, 0.2, diffuseColor.r - diffuseColor.g + 0.12) * (1.0 - smoothstep(6.0, 10.0, vWorld.y));
-          float ripple = sin(dot(p, vec2(0.21, 0.13)) + vnoise(p * 0.08) * 6.0) * 0.5 + 0.5;
-          diffuseColor.rgb *= 0.9 + g * 0.14 + sandy * (ripple - 0.5) * 0.06;
-        }`,
-      );
-  };
+  geo.setAttribute('ground', new THREE.BufferAttribute(ground, 4, true));
+  const mat = groundMaterial(island.level.theme ?? 'green');
   // Cut the grid into square tiles that share the vertex buffers, so the
   // tiles behind the camera are not drawn.
   const out = new THREE.Group();
@@ -288,6 +285,7 @@ export function buildTerrain(island: Island): THREE.Group {
       tile.setAttribute('position', pos);
       tile.setAttribute('normal', nor);
       tile.setAttribute('color', geo.attributes.color);
+      tile.setAttribute('ground', geo.attributes.ground);
       tile.setIndex(index);
       tile.boundingBox = box.clone();
       tile.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
@@ -440,6 +438,8 @@ export class Sea {
       shader.uniforms.uShallow = this.shallow;
       shader.uniforms.uDeep = this.deep;
       shader.uniforms.uSeabed = { value: seabed };
+      shader.uniforms.uTex = TEX.uTex;
+      shader.uniforms.uTexMode = TEX.uTexMode;
       const common = `
         uniform float uTime;
         uniform sampler2D uSeabed;
@@ -468,7 +468,10 @@ export class Sea {
           vSeaY = transformed.y;`,
         );
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec3 uShallow;\nuniform vec3 uDeep;\n${common}
+        .replace('#include <common>', `#include <common>\nuniform vec3 uShallow;\nuniform vec3 uDeep;\nuniform sampler2DArray uTex;\nuniform vec2 uTexMode;\n${common}
+        vec2 seaSlope = vec2(0.0);
+        /** The painted water: x lace of foam, yz slope of the ripples, w light dancing on the bottom. */
+        vec4 water(vec2 uv) { return texture(uTex, vec3(uv, ${layerIndex('water')}.0)); }
         float seaHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float seaNoise(vec2 p) {
           vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -484,18 +487,41 @@ export class Sea {
           float deepness = smoothstep(0.0, 28.0, d);
           diffuseColor.rgb = mix(uShallow, uDeep, deepness);
           diffuseColor.a = mix(0.5, 0.86, smoothstep(0.0, 18.0, d));
+          // Ripples: two sheets of them drifting across each other (one, and still light, on low quality).
+          vec4 w1 = water(vSeaXZ / 96.0 + uTime * vec2(0.011, 0.017));
+          vec4 w2 = uTexMode.y > 0.5 ? w1 : water(vec2(vSeaXZ.y, -vSeaXZ.x) / 41.0 + uTime * vec2(-0.023, 0.014));
+          seaSlope = (w1.yz + w2.yz - 1.004) * mix(0.35, 0.8, deepness);
+          diffuseColor.rgb *= 1.0 + dot(seaSlope, vec2(0.18, 0.42));
+          // Sunlight gathered by the ripples plays over the sand.
+          float shine = uTexMode.y > 0.5 ? w1.w * 0.5 : min(w1.w + 0.15, water(vSeaXZ / 63.0 + seaSlope * 0.08 - uTime * vec2(0.013, 0.009)).w * 1.3);
+          diffuseColor.rgb += uShallow * shine * 0.75 * smoothstep(0.4, 3.0, d) * (1.0 - smoothstep(6.0, 24.0, d));
           // Surf: a broken white edge where the water meets the shore, and
           // lines of foam rolling in over the shallows.
           float edge = 1.0 - smoothstep(0.0, 0.7 + n1 * 1.6, d);
           float roll = fract(d * 0.11 - uTime * 0.16 + n1 * 0.35);
           float lines = smoothstep(0.82, 0.97, roll) * (1.0 - smoothstep(1.0, 9.0 + n2 * 4.0, d)) * smoothstep(0.32, 0.62, n2);
-          float foam = clamp(max(edge, lines * 0.8), 0.0, 1.0);
+          // Foam is a lace that tears as it thins; out at sea a few flecks of it drift by.
+          float lace = max(water(vSeaXZ / 52.0 + seaSlope * 0.05).x, w1.x * 0.7);
+          float cover = max(edge, lines * 0.85);
+          float foam = clamp(smoothstep(0.62, 1.0, edge) + cover * (0.3 + lace * 1.1), 0.0, 1.0);
+          foam = max(foam, lace * lace * deepness * 0.3 * smoothstep(0.62, 0.9, seaNoise(vSeaXZ * 0.013 + uTime * 0.02)));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * 0.92);
           diffuseColor.a = mix(diffuseColor.a, 0.95, foam);`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          normal = normalize(normal + (viewMatrix * vec4(seaSlope.x, 0.0, seaSlope.y, 0.0)).xyz * uTexMode.x * 0.9);`,
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.receiveShadow = true;
+    if (!openSea) {
+      // The seabed goes on past the end of the terrain, or the sky would show through the water there.
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * outer, 2 * outer).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: SEABED }));
+      floor.position.y = -SEABED_LOW;
+      this.mesh.add(floor);
+    }
   }
 
   /** Storm colours: a darker, greyer sea. */

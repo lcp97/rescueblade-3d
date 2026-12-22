@@ -8,9 +8,9 @@ import { bakedToon, ModelMaterial } from './toon';
  * The models are built from many small meshes, one per part and colour, which
  * is easy to write but slow to draw: every mesh is a draw call, twice with
  * shadows. The helpers here merge parts that never move against each other
- * into a few meshes. Plain toon colours are baked into vertex colours, and
- * gloss and glow into a second attribute, so parts of different colours and
- * surfaces still share one mesh and one material.
+ * into a few meshes. Plain toon colours are baked into vertex colours,
+ * and gloss, glow and the painted surface into two more attributes, so parts of
+ * different colours and surfaces still share one mesh and one material.
  */
 
 const HIDDEN = new THREE.MeshBasicMaterial({ visible: false });
@@ -47,9 +47,35 @@ export function extractGeometry(mesh: THREE.Mesh, matrix: THREE.Matrix4, keep: s
     g.setIndex(Array.from({ length: n }, (_, i) => i));
   }
   if (!g.attributes.normal) g.computeVertexNormals();
+  if (keep.includes('tangent') && !g.attributes.tangent) g.setAttribute('tangent', uprightGrain(g.attributes.position.count));
   g.applyMatrix4(matrix);
+  turnGrain(g, matrix);
   if (matrix.determinant() < 0) flipWinding(g);
   return g;
+}
+
+/**
+ * The grain of a surface is a direction, turned by applyMatrix4 like any
+ * tangent. When it stands upright its fourth number says how far the part has
+ * been turned round it (in half turns), so the texture stays square to the walls.
+ */
+function turnGrain(g: THREE.BufferGeometry, matrix: THREE.Matrix4): void {
+  const t = g.attributes.tangent as THREE.BufferAttribute | undefined;
+  if (!t) return;
+  const e = matrix.elements;
+  const yaw = Math.atan2(-e[2], e[0]) / Math.PI;
+  if (Math.abs(yaw) < 1e-4) return;
+  for (let i = 0; i < t.count; i++) {
+    const w = t.getW(i) + yaw;
+    t.setW(i, w > 1 ? w - 2 : w < -1 ? w + 2 : w);
+  }
+}
+
+/** Direction of the grain where a part does not say: upright. */
+export function uprightGrain(n: number): THREE.BufferAttribute {
+  const a = new Int8Array(n * 4);
+  for (let i = 1; i < a.length; i += 4) a[i] = 127;
+  return new THREE.BufferAttribute(a, 4, true);
 }
 
 /** A mirrored transform turns triangles inside out: swap two corners of each. */
@@ -62,24 +88,25 @@ function flipWinding(g: THREE.BufferGeometry): void {
   }
 }
 
-/** Writes a toon material's colour (16 bits per channel, so dark shades do not band) and surface into the vertices. */
+/** Writes a toon material's colour (16 bits per channel, so dark shades do not band) and look into the vertices. */
 export function paint(g: THREE.BufferGeometry, mat: ModelMaterial): void {
   const n = g.attributes.position.count;
   const old = mat.vertexColors ? (g.attributes.color as THREE.BufferAttribute | undefined) : undefined;
   const oldSurf = g.attributes.surf as THREE.BufferAttribute | undefined;
   const out = new Uint16Array(n * 3);
-  const surf = new Uint8Array(n * 2);
+  const surf = new Uint8Array(n * 4);
   const { r, g: gr, b } = mat.color;
   const q = (v: number, max = 65535) => Math.round(Math.min(1, Math.max(0, v)) * max);
   for (let i = 0; i < n; i++) {
     out[i * 3] = q(r * (old ? old.getX(i) : 1));
     out[i * 3 + 1] = q(gr * (old ? old.getY(i) : 1));
     out[i * 3 + 2] = q(b * (old ? old.getZ(i) : 1));
-    surf[i * 2] = q(mat.surf.x + (oldSurf ? oldSurf.getX(i) : 0), 255);
-    surf[i * 2 + 1] = q(mat.surf.y + (oldSurf ? oldSurf.getY(i) : 0), 255);
+    surf[i * 4] = q(mat.surf.x + (oldSurf ? oldSurf.getX(i) : 0), 255);
+    surf[i * 4 + 1] = q(mat.surf.y + (oldSurf ? oldSurf.getY(i) : 0), 255);
+    surf[i * 4 + 2] = q((oldSurf && oldSurf.getZ(i)) || mat.surf.z, 255);
   }
   g.setAttribute('color', new THREE.BufferAttribute(out, 3, true));
-  g.setAttribute('surf', new THREE.BufferAttribute(surf, 2, true));
+  g.setAttribute('surf', new THREE.BufferAttribute(surf, 4, true));
 }
 
 /** A piece waiting to be merged with others of the same `key`. */
@@ -100,7 +127,7 @@ export function toPart(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>, m
   const flags = `${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}${mesh.userData.noOutline ? 1 : 0}`;
   const base = { cast: mesh.castShadow, receive: mesh.receiveShadow, outline: !!mesh.userData.noOutline };
   if (bakeable(mat)) {
-    const geo = extractGeometry(mesh, matrix, mat.vertexColors ? ['color', 'surf'] : ['surf']);
+    const geo = extractGeometry(mesh, matrix, mat.vertexColors ? ['color', 'surf', 'tangent'] : ['surf', 'tangent']);
     paint(geo, mat);
     return { geo, mat: bakedToon(mat.side, mat.leafy), key: `toon${mat.side}${mat.leafy ? 'leaf' : ''}|${flags}`, ...base };
   }

@@ -53,7 +53,10 @@ export interface PersonStyle {
 
 const HIP = 6.4;
 const HALF_LEG = 3;
-const T = tinted;
+/** Skin, eyes and buttons are plain; clothes say what they are made of. */
+const T = (g: THREE.BufferGeometry, color: THREE.ColorRepresentation, look: Look = {}) => tinted(g, color, { tex: 'none', ...look });
+const CLOTH: Look = { tex: 'cloth' };
+const SKIN: Look = { tex: 'none' };
 const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
 
 /** Limb from the joint at the origin straight down: rounded ends, radius per [r, depth]. */
@@ -374,15 +377,15 @@ export function buildPerson(style: PersonStyle): Person {
   for (const s of [-1, 1]) {
     const hip = new THREE.Group();
     hip.position.set(s * 1.22, HIP, 0);
-    if (suit) hip.add(ink(part(limb([[1.24, 0.2], [1.18, 1.4], [1.02, 2.6], [1, HALF_LEG]]), cloth), line));
+    if (suit) hip.add(ink(part(limb([[1.24, 0.2], [1.18, 1.4], [1.02, 2.6], [1, HALF_LEG]]), cloth, CLOTH), line));
     else {
-      hip.add(ink(part(sleeve([[1.28, 0.2], [1.3, 1.3], [1.36, 2.3]]), cloth), line));
-      hip.add(part(limb([[0.9, 0], [0.86, 1.8], [0.8, HALF_LEG]]), style.skin));
+      hip.add(ink(part(sleeve([[1.28, 0.2], [1.3, 1.3], [1.36, 2.3]]), cloth, CLOTH), line));
+      hip.add(part(limb([[0.9, 0], [0.86, 1.8], [0.8, HALF_LEG]]), style.skin, SKIN));
     }
     const knee = new THREE.Group();
     knee.position.y = -HALF_LEG;
     const shin: [number, number][] = suit ? [[1.02, 0], [1.02, 1], [0.94, 2], [0.86, 2.6]] : [[0.8, 0], [0.86, 0.9], [0.68, 2], [0.62, 2.7]];
-    knee.add(ink(part(limb(shin), suit ? cloth : style.skin), line));
+    knee.add(ink(part(limb(shin), suit ? cloth : style.skin, suit ? CLOTH : SKIN), line));
     const extra = [shoe(style)];
     if (suit) {
       extra.push(T(ball(0.7, 10, 8, [1, 1.1, 0.5]).translate(0, 0, 0.82), mix(cloth, 0x1d1a2b, 0.45)));
@@ -396,11 +399,11 @@ export function buildPerson(style: PersonStyle): Person {
   }
 
   // Trunk: seat, waist, chest and shoulders in one shape, the shirt hanging over the shorts.
-  root.add(ink(part(trunk([[HIP - 0.95, 1.3, 1.1], [HIP - 0.5, 2.3, 1.6], [HIP + 0.4, 2.42, 1.68], [HIP + 1.3, 2.25, 1.55]]), style.bottom === style.top || suit ? cloth : style.bottom), line));
+  root.add(ink(part(trunk([[HIP - 0.95, 1.3, 1.1], [HIP - 0.5, 2.3, 1.6], [HIP + 0.4, 2.42, 1.68], [HIP + 1.3, 2.25, 1.55]]), style.bottom === style.top || suit ? cloth : style.bottom, CLOTH), line));
   const y = HIP;
   const shirt = trunk([[y + 0.7, 2.38, 1.66], [y + 0.9, 2.46, 1.74], [y + 1.9, 2.26, 1.62], [y + 3.2, 2.42, 1.7, 0.05], [y + 4.4, 2.62, 1.66, 0.04], [y + 5.2, 2.5, 1.45], [y + 5.8, 1.75, 1.1], [y + 6.15, 0.95, 0.85]], 22);
   if (style.stripe !== undefined) shade(shirt, (_p, _n, out) => out.set(style.top));
-  root.add(ink(part(shirt, style.stripe !== undefined ? 0xffffff : style.top), line));
+  root.add(ink(part(shirt, style.stripe !== undefined ? 0xffffff : style.top, CLOTH), line));
   const kit: THREE.BufferGeometry[] = [];
   kit.push(T(limb([[0.8, 0], [0.86, 1]]).translate(0, y + 6.7, 0), style.skin));
   const hoopAt = (h: number, w: number, d: number, r: number, squash = 0.45) => {
@@ -426,15 +429,15 @@ export function buildPerson(style: PersonStyle): Person {
   if (style.over === 'hivis') {
     // Open waistcoat with silver bands.
     const vest = trunk([[y + 1.1, 2.62, 1.86], [y + 2.6, 2.56, 1.86], [y + 4.4, 2.78, 1.84, 0.04], [y + 5.35, 2.5, 1.6], [y + 5.9, 1.6, 1.15]], 22);
-    root.add(ink(part(vest, 0xc8f03c, { gloss: 0.05 }), 0.2));
+    root.add(ink(part(vest, 0xc8f03c, { gloss: 0.05, tex: 'cloth' }), 0.2));
     for (const h of [1.9, 3.3]) kit.push(T(trunk([[y + h, 2.68, 1.94, 0.02], [y + h + 0.5, 2.7, 1.95, 0.02]], 22), band, { gloss: 0.35 }));
     kit.push(T(block(0.22, 4.4, 0.2, 0.08).translate(0, y + 3.3, 1.96), 0x5a6a20));
     for (const s of [-1, 1]) kit.push(T(tube([[s * 1.3, y + 3.8, 1.92], [s * 1.35, y + 5.2, 1.6], [s * 1.2, y + 5.95, 0]], 0.32, 8, 6, { squash: 0.35 }), band, { gloss: 0.35 }));
   }
   if (suit) {
-    kit.push(T(hoopAt(y + 6, 1.15, 0.98, 0.34, 0.9), mix(style.top, 0x1d1a2b, 0.2)));
+    kit.push(T(hoopAt(y + 6, 1.15, 0.98, 0.34, 0.9), mix(style.top, 0x1d1a2b, 0.2), CLOTH));
     kit.push(T(block(0.2, 4.2, 0.2, 0.08).translate(0, y + 3.4, 1.74), 0x6b7180, METAL));
-    kit.push(T(block(1.3, 1.1, 0.3, 0.12).translate(-1.25, y + 4.3, 1.62), mix(style.top, 0x1d1a2b, 0.25)));
+    kit.push(T(block(1.3, 1.1, 0.3, 0.12).translate(-1.25, y + 4.3, 1.62), mix(style.top, 0x1d1a2b, 0.25), CLOTH));
     kit.push(T(block(1, 0.55, 0.3, 0.1).translate(1.2, y + 4.7, 1.6), style.harness ? 0xf7f3ea : 0x4a5160));
     kit.push(T(hoopAt(y + 1.1, 2.4, 1.7, 0.42, 0.45), style.harness ?? 0x3a3f4c));
   }
@@ -476,14 +479,14 @@ export function buildPerson(style: PersonStyle): Person {
   for (const s of [-1, 1]) {
     const shoulder = new THREE.Group();
     shoulder.position.set(s * 2.72, y + 5.0, 0);
-    if (suit) shoulder.add(ink(part(limb([[1.0, 0.1], [0.92, 1.2], [0.8, 2.6]]), style.top), line));
+    if (suit) shoulder.add(ink(part(limb([[1.0, 0.1], [0.92, 1.2], [0.8, 2.6]]), style.top, CLOTH), line));
     else {
-      shoulder.add(ink(part(sleeve([[1.02, 0.1], [1, 0.9], [1.02, 1.5]]), style.top), line));
-      shoulder.add(ink(part(limb([[0.7, 0], [0.72, 1.4], [0.62, 2.6]]), style.skin), line));
+      shoulder.add(ink(part(sleeve([[1.02, 0.1], [1, 0.9], [1.02, 1.5]]), style.top, CLOTH), line));
+      shoulder.add(ink(part(limb([[0.7, 0], [0.72, 1.4], [0.62, 2.6]]), style.skin, SKIN), line));
     }
     const elbow = new THREE.Group();
     elbow.position.y = -2.6;
-    elbow.add(ink(part(limb(suit ? [[0.8, 0], [0.78, 1], [0.68, 2.1]] : [[0.62, 0], [0.64, 0.7], [0.48, 2.1]]), suit ? style.top : style.skin), line));
+    elbow.add(ink(part(limb(suit ? [[0.8, 0], [0.78, 1], [0.68, 2.1]] : [[0.62, 0], [0.64, 0.7], [0.48, 2.1]]), suit ? style.top : style.skin, suit ? CLOTH : SKIN), line));
     const tip = [hand(s, glove).translate(0, -2.1, 0)];
     if (suit) tip.push(T(lathe([[0.86, -2.35], [0.9, -2.25], [0.84, -1.75], [0.7, -1.7]], 12), glove));
     if (style.harness) tip.push(T(lathe([[0.82, -1.3], [0.86, -1.25], [0.88, -0.85], [0.84, -0.8]], 12), band, { gloss: 0.35 }));
