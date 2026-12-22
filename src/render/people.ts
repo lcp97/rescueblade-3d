@@ -22,8 +22,8 @@ export interface Person {
 }
 
 export type HairStyle = 'short' | 'curly' | 'long' | 'ponytail';
-/** What is on the head: nothing, a winch-man's or soldier's helmet, a hard hat, a sailor's cap. */
-export type Headgear = 'flight' | 'combat' | 'hardhat' | 'sailor';
+/** What is on the head: nothing, a winch-man's or soldier's helmet, a hard hat, a sailor's or a mechanic's cap. */
+export type Headgear = 'flight' | 'combat' | 'hardhat' | 'sailor' | 'cap';
 
 export interface PersonStyle {
   skin: number;
@@ -47,6 +47,9 @@ export interface PersonStyle {
   /** Light stripe across the shirt. */
   stripe?: number;
   beard?: boolean;
+  moustache?: boolean;
+  /** Dungarees of this colour over the shirt: long legs, a bib and braces. */
+  dungarees?: number;
   /** Opens the mouth (shouting for help). */
   shout?: boolean;
 }
@@ -262,6 +265,17 @@ function headgear(style: PersonStyle, head: THREE.Group): void {
     put(lathe(smooth([[2.62, 1.95], [3.3, 2.5], [3.3, 2.95], [2.4, 3.3], [0, 3.35]], 14), 26, 70), 0xf7f3ea, SATIN, 0.26);
     put(ball(0.45, 10, 6, [1, 1, 0.4]).translate(0, 1.55, 2.6), 0xffd23f, PAINT);
     for (const s of [-1, 1]) put(tube([[s * 0.3, 1.4, -2.6], [s * 0.7, 0, -3], [s * 0.6, -1.8, -3.2]], 0.3, 6, 6, { squash: 0.25 }), 0x1f3566);
+  } else if (style.headgear === 'cap') {
+    // Baseball cap: crown with its button, a curved peak and a badge.
+    put(shell(3, 58, 74, 84, { rows: 8 }), 0x24365e, SATIN, 0.26);
+    put(ball(0.32, 8, 6).translate(0, 3.12, 0), 0xfbf6ea);
+    const rim = (out: number, y: number) =>
+      Array.from({ length: 13 }, (_, j) => {
+        const a = (j / 12 - 0.5) * 2;
+        return out ? v3(a * 2.15, 1.05 - a * a * 0.75 + y, 4.75 - a * a * 1.9) : v3(a * 2.3, 1.36 - a * a * 0.5 + y, 2.5 - a * a * 1.3);
+      });
+    put(loft([rim(0, 0.12), rim(1, 0.12), rim(1, -0.12), rim(0, -0.12), rim(0, 0.12)], { closed: false }), 0xf0642d, SATIN, 0.2);
+    put(ball(0.62, 12, 6, [1.1, 0.8, 0.3]).translate(0, 1.95, 2.62), 0xfbf6ea);
   }
 }
 
@@ -325,6 +339,7 @@ function buildHead(style: PersonStyle): THREE.Group {
   } else {
     bits.push(T(tube([[-0.8, -1.12, 2.24], [-0.4, -1.42, 2.38], [0, -1.5, 2.4], [0.4, -1.42, 2.38], [0.8, -1.12, 2.24]], 0.11, 10, 5), mix(skin, 0x7a2020, 0.75)));
   }
+  if (style.moustache) for (const s of [-1, 1]) bits.push(T(tube([[0, -0.86, 2.62], [s * 0.6, -0.92, 2.6], [s * 1.2, -1.12, 2.3], [s * 1.62, -0.86, 1.98]], (t) => 0.38 * (1 - 0.75 * t) + 0.04, 9, 7), brow));
   head.add(part(join(bits), 0xffffff));
   if (style.hair !== null) head.add(ink(part(join(hairOf(style)), 0xffffff, { gloss: 0.1 }), 0.24));
   headgear(style, head);
@@ -371,21 +386,23 @@ export function buildPerson(style: PersonStyle): Person {
   const legs: THREE.Object3D[] = [];
   const knees: THREE.Object3D[] = [];
   const suit = !!style.suit;
-  const cloth = suit ? style.top : style.bottom;
+  const cloth = suit ? style.top : (style.dungarees ?? style.bottom);
+  /** Trousers down to the boots. */
+  const long = suit || style.dungarees !== undefined;
   const band = 0xe4e9ef;
   const line = 0.24;
   for (const s of [-1, 1]) {
     const hip = new THREE.Group();
     hip.position.set(s * 1.22, HIP, 0);
-    if (suit) hip.add(ink(part(limb([[1.24, 0.2], [1.18, 1.4], [1.02, 2.6], [1, HALF_LEG]]), cloth, CLOTH), line));
+    if (long) hip.add(ink(part(limb([[1.24, 0.2], [1.18, 1.4], [1.02, 2.6], [1, HALF_LEG]]), cloth, CLOTH), line));
     else {
       hip.add(ink(part(sleeve([[1.28, 0.2], [1.3, 1.3], [1.36, 2.3]]), cloth, CLOTH), line));
       hip.add(part(limb([[0.9, 0], [0.86, 1.8], [0.8, HALF_LEG]]), style.skin, SKIN));
     }
     const knee = new THREE.Group();
     knee.position.y = -HALF_LEG;
-    const shin: [number, number][] = suit ? [[1.02, 0], [1.02, 1], [0.94, 2], [0.86, 2.6]] : [[0.8, 0], [0.86, 0.9], [0.68, 2], [0.62, 2.7]];
-    knee.add(ink(part(limb(shin), suit ? cloth : style.skin, suit ? CLOTH : SKIN), line));
+    const shin: [number, number][] = long ? [[1.02, 0], [1.02, 1], [0.94, 2], [0.86, 2.6]] : [[0.8, 0], [0.86, 0.9], [0.68, 2], [0.62, 2.7]];
+    knee.add(ink(part(limb(shin), long ? cloth : style.skin, long ? CLOTH : SKIN), line));
     const extra = [shoe(style)];
     if (suit) {
       extra.push(T(ball(0.7, 10, 8, [1, 1.1, 0.5]).translate(0, 0, 0.82), mix(cloth, 0x1d1a2b, 0.45)));
@@ -399,7 +416,7 @@ export function buildPerson(style: PersonStyle): Person {
   }
 
   // Trunk: seat, waist, chest and shoulders in one shape, the shirt hanging over the shorts.
-  root.add(ink(part(trunk([[HIP - 0.95, 1.3, 1.1], [HIP - 0.5, 2.3, 1.6], [HIP + 0.4, 2.42, 1.68], [HIP + 1.3, 2.25, 1.55]]), style.bottom === style.top || suit ? cloth : style.bottom, CLOTH), line));
+  root.add(ink(part(trunk([[HIP - 0.95, 1.3, 1.1], [HIP - 0.5, 2.3, 1.6], [HIP + 0.4, 2.42, 1.68], [HIP + 1.3, 2.25, 1.55]]), style.bottom === style.top || long ? cloth : style.bottom, CLOTH), line));
   const y = HIP;
   const shirt = trunk([[y + 0.7, 2.38, 1.66], [y + 0.9, 2.46, 1.74], [y + 1.9, 2.26, 1.62], [y + 3.2, 2.42, 1.7, 0.05], [y + 4.4, 2.62, 1.66, 0.04], [y + 5.2, 2.5, 1.45], [y + 5.8, 1.75, 1.1], [y + 6.15, 0.95, 0.85]], 22);
   if (style.stripe !== undefined) shade(shirt, (_p, _n, out) => out.set(style.top));
@@ -418,6 +435,18 @@ export function buildPerson(style: PersonStyle): Person {
     kit.push(T(hoopAt(y + 6, 1.18, 0.98, 0.24, 0.8), mix(style.top, 0xffffff, 0.4)));
     // Belt loop line, pockets on the shorts, a print on the shirt.
     kit.push(T(hoopAt(y + 0.72, 2.42, 1.7, 0.16, 0.6), mix(style.top, 0x1d1a2b, 0.35)));
+  }
+  if (style.dungarees !== undefined) {
+    const c = style.dungarees;
+    // Up over the waist, a bib with its pocket and a spanner in it, braces crossed behind.
+    kit.push(T(trunk([[y + 0.2, 2.56, 1.82], [y + 1.2, 2.5, 1.8], [y + 1.9, 2.4, 1.72]], 22), c, CLOTH));
+    kit.push(T(block(3.1, 3, 0.4, 0.2).rotateX(-0.03).translate(0, y + 3.2, 1.72), c, CLOTH));
+    kit.push(T(block(1.7, 1.2, 0.3, 0.14).translate(0, y + 3.3, 1.98), mix(c, 0x14121c, 0.22), CLOTH));
+    kit.push(T(block(0.4, 1.7, 0.2, 0.08).translate(0.35, y + 4.2, 2.02), 0xc3c9d2, METAL), T(torus(0.36, 0.15, 10, 5).translate(0.35, y + 5.15, 2.02), 0xc3c9d2, METAL));
+    for (const s of [-1, 1]) {
+      kit.push(T(tube([[s * 1.3, y + 4.4, 1.9], [s * 1.4, y + 5.4, 1.55], [s * 1.35, y + 5.95, 0.1], [s * 1, y + 4.9, -1.62], [s * -0.7, y + 1.8, -1.78]], 0.36, 18, 6, { squash: 0.4 }), c, CLOTH));
+      kit.push(T(ball(0.3, 8, 6, [1, 1, 0.5]).translate(s * 1.3, y + 4.4, 2.05), 0xffd23f, CHROME));
+    }
   }
   if (style.over === 'collar') {
     const flap = trunk([[y + 4.1, 2.35, 0.35, -1.55], [y + 5, 2.4, 0.4, -1.3], [y + 5.9, 1.5, 0.5, -0.8]], 14);

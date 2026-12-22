@@ -21,6 +21,8 @@ import { SnowLayer } from './snow';
 import { ArcticLayer } from './arctic';
 import { VolcanoLayer } from './volcano';
 import { buildWorld, Gull, setReach, SWAY, WorldView } from './world';
+import { Garage } from './garage';
+import { liveryOf } from './liveries';
 import { Wreck, WreckKind } from './wreck';
 import { Cascades, PostFx } from './post';
 
@@ -152,8 +154,14 @@ export class SceneView {
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
+  /** Copters in earlier skins, freed once a frame was drawn with the new one, so its shaders are found ready. */
+  private retired: CopterModel[] = [];
+  /** The workshop, built the first time it is opened. */
+  private hangar: Garage | null = null;
+  /** The workshop while it is on the screen, instead of the level. */
+  garage: Garage | null = null;
 
-  constructor(canvas: HTMLCanvasElement, private game: Game) {
+  constructor(canvas: HTMLCanvasElement, private game: Game, skin: string) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -186,7 +194,7 @@ export class SceneView {
     this.storm = new StormLayer({ hemi, sun: this.sun, sky: this.sky, scene: this.scene }, this.fx);
 
     this.world = this.buildLevel();
-    this.copter = buildCopter();
+    this.copter = buildCopter(liveryOf(skin));
     this.scene.add(this.copter.root);
     this.wreck = new Wreck(this.scene, this.copter, () => this.game.island, this.fx, (x, z) => this.surfaceKind(x, z));
 
@@ -229,6 +237,37 @@ export class SceneView {
     this.scene.add(this.blob);
 
     this.wreck.reset();
+  }
+
+  /** Paints the copter in another skin (see sim/skins.ts). */
+  setSkin(id: string): void {
+    const livery = liveryOf(id);
+    if (livery.name === this.copter.livery.name) return;
+    const old = this.copter;
+    this.scene.remove(old.root);
+    this.retired.push(old);
+    this.copter = buildCopter(livery);
+    this.scene.add(this.copter.root);
+    this.wreck.setModel(this.copter);
+    this.cascades?.scan();
+  }
+
+  /** Shows the workshop instead of the level, with the helicopter in this skin. */
+  openGarage(skin: string): void {
+    if (!this.hangar) {
+      this.hangar = new Garage(skin);
+      this.hangar.resize(this.width / this.height);
+    }
+    this.hangar.setQuality(this.quality);
+    this.hangar.paint(skin, false);
+    this.hangar.enter();
+    this.garage = this.hangar;
+  }
+
+  closeGarage(): void {
+    this.garage = null;
+    // The level's camera starts in place too.
+    this.camInit = false;
   }
 
   private buildPickups(): void {
@@ -538,6 +577,7 @@ export class SceneView {
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 1 ? 75 : 60;
     this.camera.updateProjectionMatrix();
+    this.hangar?.resize(w / h);
     this.cascades?.resize();
   }
 
@@ -552,6 +592,10 @@ export class SceneView {
    * anyway). Without it each one would be waited for in turn when first seen.
    */
   async ready(): Promise<void> {
+    if (this.garage) {
+      await Promise.race([this.garage.compile(this.renderer), new Promise((r) => setTimeout(r, 8000))]);
+      return;
+    }
     this.cascades?.scan();
     const old = this.renderer.getRenderTarget();
     // Shaders differ between the canvas and the buffer of the effects.
@@ -563,6 +607,11 @@ export class SceneView {
 
   /** Draws one frame, interpolating everything that moves between two ticks. */
   render(prev: Snapshot, cur: Snapshot, alpha: number, dt: number): void {
+    if (this.garage) {
+      this.garage.update(dt);
+      this.garage.render(this.renderer);
+      return;
+    }
     const g = this.game;
     this.time += dt;
     const { motion } = this;
@@ -723,6 +772,8 @@ export class SceneView {
     this.cut = false;
     if (this.post) this.post.render();
     else this.renderer.render(this.scene, this.camera);
+    for (const old of this.retired) old.dispose();
+    this.retired.length = 0;
   }
 
   /** The winch man swinging on his cable, and the pickups (on the ground, floating or hooked). */

@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'skins',
+    date: '2026-12-22',
+    title: 'Skins and a workshop',
+    text: 'Bring treasure chests home and open them after the mission: each one holds a skin for your helicopter, from common to legendary. Try them on in the new Workshop. A few skins are secret, and finding out how to earn them is up to you.',
+  },
+  {
     id: 'whats-new',
     date: '2026-12-22',
     title: "What's new",

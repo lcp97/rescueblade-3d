@@ -58,6 +58,12 @@ export class Body {
     return out.set(x, y, z);
   }
 
+  /** Length in px from the roof's middle line down one side to the belly's. */
+  girth(x: number): number {
+    const [hw, top, bot] = this.at(x);
+    return ((hw + (top - bot) / 2) / 2) * Math.PI;
+  }
+
   /** Outward normal at (x, s), by differences. */
   normal(x: number, s: number): THREE.Vector3 {
     const e = 0.004;
@@ -136,6 +142,8 @@ export interface Fill {
   color?: string;
   /** Gloss of the paint, 0..1. */
   gloss?: number;
+  /** How much the paint shines by itself, 0..1 (paint over it without one and it stays). */
+  glow?: number;
   /** Cuts a hole: glass goes behind it. */
   cut?: boolean;
   /** Draws the outline this wide instead of filling. */
@@ -172,7 +180,7 @@ export class Sheet {
   private style(f: Fill, scale: number, draw: (ctx: CanvasRenderingContext2D) => void): void {
     for (const [ctx, col] of [
       [this.c, f.color],
-      [this.g, f.gloss === undefined ? undefined : `rgb(${Math.round(f.gloss * 255)},0,0)`],
+      [this.g, f.gloss === undefined && f.glow === undefined ? undefined : `rgb(${Math.round((f.gloss ?? 0) * 255)},${Math.round((f.glow ?? 0) * 255)},0)`],
     ] as const) {
       if (!col && !f.cut) continue;
       ctx.save();
@@ -234,11 +242,34 @@ export class Sheet {
     }
   }
 
+  /** Frees the textures. */
+  /** How many aircraft wear it. */
+  users = 0;
+
+  dispose(): void {
+    this.map.dispose();
+    this.gloss.dispose();
+  }
+
   /** A shape drawn unrolled, in (x, way round): for the windscreen and the roof. */
   round(body: Body, r: Rect, pts: P2[], f: Fill, closed = true): void {
     for (const s of f.sides ?? [1, -1]) {
       this.style(f, this.scale(body, r), (ctx) => this.path(ctx, body, r, pts, (_x, w) => w * s, closed));
     }
+  }
+
+  /**
+   * A round spot of radius r (px) at (x, way round), true to size wherever it
+   * lies on the body. `edge` bends its outline: the radius at each angle, as a share.
+   */
+  spot(body: Body, r: Rect, x: number, w: number, radius: number, f: Fill, edge: (a: number) => number = () => 1, steps = 28): void {
+    const k = 1 / body.girth(x);
+    const pts = Array.from({ length: steps }, (_, i): P2 => {
+      const a = (i / steps) * Math.PI * 2;
+      const q = radius * edge(a);
+      return [x + Math.cos(a) * q, w + Math.sin(a) * q * k];
+    });
+    this.round(body, r, pts, f);
   }
 
   /** Lettering on both sides, reading the right way round, centred at (x, y), `h` high. */

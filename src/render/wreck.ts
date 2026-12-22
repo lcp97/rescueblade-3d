@@ -96,12 +96,12 @@ export class Wreck {
   readonly focus = new THREE.Vector3();
 
   private root = new THREE.Group();
-  private cabin: Piece;
-  private tail: Piece;
-  private whole: Piece;
+  private cabin!: Piece;
+  private tail!: Piece;
+  private whole!: Piece;
   private arms: Piece[] = [];
-  private tailRotor: Piece;
-  private skids: Piece;
+  private tailRotor!: Piece;
+  private skids!: Piece;
   private shards: Piece[] = [];
   private pieces: Piece[] = [];
   private sources: { cabin: THREE.Object3D[]; tail: THREE.Object3D[]; whole: THREE.Object3D[] } = { cabin: [], tail: [], whole: [] };
@@ -112,10 +112,13 @@ export class Wreck {
   private bladesBroken = false;
   private m4 = new THREE.Matrix4();
   private m4b = new THREE.Matrix4();
+  private model!: CopterModel;
+  /** Materials and caps made for the pieces of this model alone. */
+  private own: { dispose(): void }[] = [];
 
   constructor(
     scene: THREE.Scene,
-    private model: CopterModel,
+    model: CopterModel,
     private island: () => Island,
     private readonly fx: Effects,
     /** What the ground of the level is made of, there. */
@@ -125,41 +128,6 @@ export class Wreck {
     // Always in the scene (at zero) so the flash never changes the light count and recompiles shaders.
     scene.add(this.light);
 
-    const m = model;
-    const loose = [m.rotor, m.rotorDisc, m.tailRotor, m.skids, m.crew, ...m.exhausts];
-    const hub = m.rotor.clone(false);
-    for (const child of m.rotor.children) if (child.children.length === 0) hub.add(child.clone(true));
-
-    const cabin = stripClone(m.body, loose);
-    this.sources.cabin = cabin.kept;
-    const cabinHub = hub.clone(true);
-    this.cabin = this.piece(cabin.clone, 12);
-    this.clip(this.cabin, new THREE.Plane(new THREE.Vector3(1, 0, 0), -CUT_X));
-    cabin.clone.add(cabinHub);
-    const capA = breakCap();
-    capA.position.x = CUT_X + 0.1;
-    cabin.clone.add(capA);
-
-    const tail = stripClone(m.body, loose);
-    this.sources.tail = tail.kept;
-    this.tail = this.piece(tail.clone, 6, new THREE.Vector3(-43, 10, 0));
-    this.clip(this.tail, new THREE.Plane(new THREE.Vector3(-1, 0, 0), CUT_X));
-    const capB = breakCap();
-    capB.position.x = CUT_X - 0.1;
-    tail.clone.add(capB);
-
-    // Ditching keeps the hull, the tail rotor and the skids in one piece.
-    const whole = stripClone(m.body, [m.rotor, m.rotorDisc, m.crew, ...m.exhausts]);
-    this.sources.whole = whole.kept;
-    whole.clone.add(hub.clone(true));
-    this.whole = this.piece(whole.clone, 10);
-
-    for (const arm of m.rotor.children.filter((c) => c.children.length > 0)) {
-      this.arms.push(this.piece(arm.clone(true), 1.5, new THREE.Vector3(25, 0, 0)));
-    }
-    this.tailRotor = this.piece(m.tailRotor.clone(true), 3);
-    this.skids = this.piece(m.skids.clone(true), 3, new THREE.Vector3(-3, -13, 0));
-
     // Shards of hull, glass and metal.
     // Bent panels and strips, so they read as bits of copter and not as stones.
     const plate = new THREE.BoxGeometry(5, 0.7, 3.4);
@@ -167,9 +135,8 @@ export class Wreck {
     for (let i = 0; i < pos.count; i++) pos.setY(i, pos.getY(i) + (pos.getX(i) * pos.getX(i)) * 0.06);
     plate.computeVertexNormals();
     const geos = [plate, new THREE.BoxGeometry(7, 0.6, 1.4), new THREE.BoxGeometry(3.2, 0.5, 3.2), new THREE.CylinderGeometry(0.6, 0.6, 7, 6)];
-    const colors = [0xf0642d, 0xf7f3ea, 0xc84a1e, 0xb9bec7, 0xf0642d, 0x7fc6e6, 0xf7f3ea, 0x33363f];
     for (let i = 0; i < 30; i++) {
-      const mesh = new THREE.Mesh(geos[i % geos.length], toon(colors[i % colors.length]));
+      const mesh = new THREE.Mesh(geos[i % geos.length], toon(0xffffff));
       mesh.castShadow = true;
       this.shards.push(this.piece(mesh, 1.2));
     }
@@ -187,6 +154,59 @@ export class Wreck {
     );
     this.scorch.visible = false;
     this.root.add(this.scorch);
+    this.setModel(model);
+  }
+
+  /** Breaks up this copter from now on: the pieces wear its livery. */
+  setModel(model: CopterModel): void {
+    const old = this.pieces.filter((p) => !this.shards.includes(p));
+    for (const p of old) this.root.remove(p.obj);
+    for (const o of this.own) o.dispose();
+    this.own = [];
+    this.arms = [];
+    this.pieces = [...this.shards];
+    this.model = model;
+
+    const m = model;
+    const loose = [m.rotor, m.rotorDisc, m.tailRotor, m.skids, m.crew, ...m.exhausts];
+    const hub = m.rotor.clone(false);
+    for (const child of m.rotor.children) if (child.children.length === 0) hub.add(child.clone(true));
+
+    const cabin = stripClone(m.body, loose);
+    this.sources.cabin = cabin.kept;
+    const cabinHub = hub.clone(true);
+    this.cabin = this.piece(cabin.clone, 12);
+    this.clip(this.cabin, new THREE.Plane(new THREE.Vector3(1, 0, 0), -CUT_X));
+    cabin.clone.add(cabinHub);
+    const capA = breakCap();
+    this.own.push(capA.geometry, capA.material as THREE.Material);
+    capA.position.x = CUT_X + 0.1;
+    cabin.clone.add(capA);
+
+    const tail = stripClone(m.body, loose);
+    this.sources.tail = tail.kept;
+    this.tail = this.piece(tail.clone, 6, new THREE.Vector3(-43, 10, 0));
+    this.clip(this.tail, new THREE.Plane(new THREE.Vector3(-1, 0, 0), CUT_X));
+    const capB = breakCap();
+    this.own.push(capB.geometry, capB.material as THREE.Material);
+    capB.position.x = CUT_X - 0.1;
+    tail.clone.add(capB);
+
+    // Ditching keeps the hull, the tail rotor and the skids in one piece.
+    const whole = stripClone(m.body, [m.rotor, m.rotorDisc, m.crew, ...m.exhausts]);
+    this.sources.whole = whole.kept;
+    whole.clone.add(hub.clone(true));
+    this.whole = this.piece(whole.clone, 10);
+
+    for (const arm of m.rotor.children.filter((c) => c.children.length > 0)) {
+      this.arms.push(this.piece(arm.clone(true), 1.5, new THREE.Vector3(25, 0, 0)));
+    }
+    this.tailRotor = this.piece(m.tailRotor.clone(true), 3);
+    this.skids = this.piece(m.skids.clone(true), 3, new THREE.Vector3(-3, -13, 0));
+
+    const L = model.livery;
+    const colors = [L.body, L.belly, L.trim, L.metal, L.body, 0x7fc6e6, L.belly, L.dark];
+    this.shards.forEach((s, i) => ((s.obj as THREE.Mesh).material = toon(colors[i % colors.length])));
     this.reset();
   }
 
@@ -234,6 +254,7 @@ export class Wreck {
         mat = src.clone();
         mat.clippingPlanes = [world];
         copies.set(src, mat);
+        this.own.push(mat);
       }
       o.material = mat;
     });

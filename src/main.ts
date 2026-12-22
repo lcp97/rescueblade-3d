@@ -3,15 +3,20 @@ import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { Governor } from './render/governor';
 import { SceneView, snapshot, Snapshot } from './render/scene';
+import { FeatTracker } from './sim/feats';
 import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
 import { LEVEL1, LEVELS, LevelDef, Medal, medalFor } from './sim/level';
+import { openChest, skinById } from './sim/skins';
 import { CHANGELOG, unseenNews } from './ui/changelog';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
-import { LevelRecord, levelRecord, loadRecords, loadSeenNews, NewRecords, playedBefore, saveCompleted, saveSeenNews } from './ui/save';
+import {
+  canWear, LevelRecord, levelRecord, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, sanitizeSkins, saveCompleted, saveSeenNews, saveSkins, winSkin,
+} from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
 import { rangeFill, setHelpBindings, setUnlockAll } from './ui/hud';
+import { Prize } from './ui/workshop';
 import { registerServiceWorker } from './pwa';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -21,13 +26,16 @@ const sound = new Sound(import.meta.env.BASE_URL);
 registerServiceWorker(import.meta.env.BASE_URL);
 
 /** What is on screen besides the flight: the main menu, one of its pages, or a level. */
-type Screen = 'menu' | 'controls' | 'options' | 'news' | 'level';
+type Screen = 'menu' | 'controls' | 'options' | 'news' | 'workshop' | 'level';
 let screen: Screen = 'menu';
 let mode: GameMode = 'mission';
 let level: LevelDef = LEVEL1;
 let game = new Game(level, levelRecord(level.id).score, mode);
 const hints = new Hints();
 const settings = loadSettings();
+let skins = loadSkins();
+/** Watches the mission for the deeds that earn a secret skin. */
+let feats = new FeatTracker();
 /** Where Back goes from the controls page: the menu, the options or the pause panel. */
 let controlsFrom: Screen | 'pause' = 'menu';
 
@@ -104,7 +112,7 @@ function changed(): void {
   if (quality() !== shown) getReady(applySettings);
   else applySettings();
 }
-const view = new SceneView(canvas, game);
+const view = new SceneView(canvas, game, skins.equipped);
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
 let cur: Snapshot = snapshot(game);
@@ -116,7 +124,12 @@ let restartArmedAt = -Infinity;
 const RESTART_WINDOW = 1500;
 let completeShownNext = false;
 /** Result of the mission just completed, saved at once and shown a little later. */
-let debrief: { score: number; stats: MissionStats; old: LevelRecord; nr: NewRecords; medal: Medal } | null = null;
+let debrief: { score: number; stats: MissionStats; old: LevelRecord; nr: NewRecords; medal: Medal; chests: number } | null = null;
+/** What the completed mission brought home, already saved, and the one on show (-1: none yet, count: all seen). */
+let prizes: Prize[] = [];
+let prizeAt = -1;
+/** Counts the prizes shown, so that a late reveal of one already left behind does nothing. */
+let reveals = 0;
 /** The failure panel waits a moment, so the explosion can be seen. */
 let failShown = false;
 /** Tick (endTicks) of the next crackle of flames on the burning wreck. */
@@ -149,7 +162,7 @@ const DELIVER_SOUND = {
 function showMenu(): void {
   screen = 'menu';
   if (game.mission !== 'briefing' || game.mode !== 'mission') newGame('mission', level);
-  hud.showMenu(loadRecords());
+  hud.showMenu(loadRecords(), skins.fresh.length);
 }
 
 /** At the start: what was published since this player's last visit, if anything, before the menu. */
@@ -235,6 +248,13 @@ function onAction(action: string): void {
   } else if (action === 'news') {
     screen = 'news';
     hud.showNews(CHANGELOG, false);
+  } else if (action === 'workshop') openWorkshop();
+  else if (action.startsWith('skin:')) pickSkin(action.slice(5));
+  else if (action === 'loot') showPrize(0);
+  else if (action === 'nextloot') showPrize(prizeAt + 1);
+  else if (action === 'wear') {
+    wearSkin(prizes[prizeAt].skin.id);
+    showPrize(prizeAt + 1);
   } else if (action === 'back') back();
   else if (action.startsWith('bind:')) {
     const [a, i] = action.slice(5).split(':') as [BindAction, string];
@@ -275,7 +295,104 @@ function onAction(action: string): void {
   else if (action === 'again') restart();
 }
 
+function openWorkshop(): void {
+  toGarage(() => {
+    screen = 'workshop';
+    hud.showWorkshop(skins, skins.equipped);
+  });
+}
+
+/** Goes to the workshop; the first time, it takes a moment to build. */
+let garageBuilt = false;
+function toGarage(then: () => void): void {
+  const go = () => {
+    view.openGarage(skins.equipped);
+    garageBuilt = true;
+    then();
+  };
+  if (garageBuilt) {
+    go();
+    return;
+  }
+  hud.hidePanel();
+  sound.stopAll();
+  getReady(go);
+}
+
+/** Another skin on the helicopter in the workshop, sprayed on by the mechanic. */
+function spray(id: string, mine: boolean): void {
+  const garage = view.garage;
+  if (!garage) return;
+  if (garage.skin !== id) {
+    sound.play('steam', 12, { volume: 0.45 });
+    setTimeout(() => sound.stop(12), 1150);
+  }
+  garage.paint(id, true, mine);
+}
+
+/** A skin picked in the workshop: worn at once when it may be, else only looked at. */
+function pickSkin(id: string): void {
+  const mine = canWear(skins, id);
+  if (mine) wearSkin(id);
+  spray(id, mine);
+  hud.markSkin(skins, id);
+}
+
+function wearSkin(id: string): void {
+  skins.equipped = id;
+  skins.fresh = skins.fresh.filter((f) => f !== id);
+  saveSkins(skins);
+}
+
+/** Opens the mission's chests and what its deeds earned. Saved at once, shown later. */
+function collectPrizes(chests: number): void {
+  const golds = Object.values(loadRecords()).filter((r) => r.medal === 'gold').length;
+  const found = [
+    ...Array.from({ length: chests }, () => ({ skin: openChest(level.number, Math.random), from: 'chest' as const })),
+    // A deed is news only the first time.
+    ...feats.earned(game, golds).map((id) => ({ skin: skinById(id)!, from: 'secret' as const })).filter((p) => !skins.owned.includes(p.skin.id)),
+  ];
+  prizes = found.map((p) => ({ ...p, isNew: winSkin(skins, p.skin.id) }));
+  if (prizes.length) saveSkins(skins);
+}
+
+/** Shows a prize: the closed chest for a moment, then the copter in the skin it held. After the last, the debrief again. */
+function showPrize(i: number): void {
+  if (!view.garage && prizes[i]) {
+    toGarage(() => showPrize(i));
+    return;
+  }
+  prizeAt = i;
+  const turn = ++reveals;
+  const prize = prizes[i];
+  if (!prize) {
+    leaveGarage();
+    showDebrief();
+    return;
+  }
+  hud.showLoot(prize, i, prizes.length, false);
+  sound.play('grab-treasure', 4);
+  setTimeout(() => {
+    if (turn !== reveals) return;
+    spray(prize.skin.id, true);
+    hud.showLoot(prize, i, prizes.length, true);
+    sound.play(prize.isNew ? 'get-treasure' : 'points', 3);
+  }, 1100);
+}
+
+/** Back to the level, where the copter now wears the skin that was chosen. */
+function leaveGarage(): void {
+  view.closeGarage();
+  view.setSkin(skins.equipped);
+}
+
+function showDebrief(): void {
+  if (!debrief) return;
+  hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal, debrief.chests, prizes, prizeAt >= 0);
+}
+
 function back(): void {
+  if (screen === 'workshop') leaveGarage();
   // Noted when the page is closed, so news cut short by a reload shows again.
   if (screen === 'news') markNewsSeen();
   if (screen === 'controls' && controlsFrom === 'options') {
@@ -290,6 +407,15 @@ function back(): void {
 // Options: sliders, check boxes and the quality list apply at once.
 document.getElementById('panel')!.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement | HTMLSelectElement;
+  if ('unlockSkins' in el.dataset) {
+    // Off again: back to a skin that was really won.
+    skins = sanitizeSkins({ ...skins, all: (el as HTMLInputElement).checked });
+    saveSkins(skins);
+    if (view.garage?.skin !== skins.equipped) spray(skins.equipped, true);
+    hud.showWorkshop(skins, skins.equipped);
+    document.querySelector<HTMLElement>('#panel [data-unlock-skins]')?.focus({ preventScroll: true });
+    return;
+  }
   const key = el.dataset.setting as keyof Settings | undefined;
   if (!key) return;
   const rec = settings as unknown as Record<string, unknown>;
@@ -412,6 +538,11 @@ function newGame(m: GameMode, def: LevelDef = level): void {
   paused = false;
   completeShownNext = false;
   debrief = null;
+  feats = new FeatTracker();
+  prizes = [];
+  prizeAt = -1;
+  reveals++;
+  leaveGarage();
   failShown = false;
   nextFlames = Infinity;
   if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
@@ -610,7 +741,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'deliver':
         sound.play(DELIVER_SOUND[e.kind], 3);
-        hud.toast(DELIVER_TEXT[e.kind]);
+        hud.toast(e.kind === 'treasure' && mode === 'mission' ? 'Treasure on board! Open it after the mission' : DELIVER_TEXT[e.kind]);
         break;
       case 'gullHit':
         sound.play('hit-gull', 3, { pan: { x: e.x, y: e.y, z: e.z } });
@@ -643,7 +774,9 @@ function handle(events: GameEvent[]): void {
         const old = levelRecord(level.id);
         const medal = medalFor(level, game.stats.ticks, game.stats.damageTaken);
         const nr = saveCompleted(level.id, game.score, game.stats, medal);
-        debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal };
+        const chests = game.stats.treasures + (level.gift ?? 0);
+        debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal, chests };
+        collectPrizes(chests);
         break;
       }
       case 'failed':
@@ -695,7 +828,7 @@ function frame(now: number): void {
     hud.toast(mode === 'chase' ? 'Chase camera' : mode === 'high' ? 'High camera' : 'Side camera (classic)');
   }
 
-  document.getElementById('hud')!.classList.toggle('menu', screen !== 'level');
+  document.getElementById('hud')!.classList.toggle('menu', screen !== 'level' || !!view.garage);
   const panelOpen = !document.getElementById('panel')!.hidden;
   document.body.classList.toggle('panel-open', panelOpen);
   // A panel hides the touch controls: let go of the sticks, or they stay pushed.
@@ -711,7 +844,7 @@ function frame(now: number): void {
 
   if (screen === 'menu') {
     // Main menu over the idle copter.
-  } else if (screen === 'controls' || screen === 'options' || screen === 'news') {
+  } else if (screen === 'controls' || screen === 'options' || screen === 'news' || screen === 'workshop') {
     if (a.back && !input.capture) back();
   } else if (game.mission === 'briefing') {
     if (a.start && !a.confirm) handle(game.start());
@@ -728,7 +861,7 @@ function frame(now: number): void {
   } else if (game.mission === 'complete') {
     if (!completeShownNext && game.endTicks >= MISSION.completeHoldTicks && debrief) {
       completeShownNext = true;
-      hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal);
+      showDebrief();
     }
     if (completeShownNext && a.restart) restart();
   } else if (game.mission === 'failed') {
@@ -750,7 +883,9 @@ function frame(now: number): void {
       acc -= TICK_SECONDS;
       prev = cur;
       knockedThisTick = false;
-      handle(game.step(input.controls()));
+      const events = game.step(input.controls());
+      feats.watch(game, events);
+      handle(events);
       cur = snapshot(game);
     }
   }
@@ -758,10 +893,10 @@ function frame(now: number): void {
   const c = game.copter;
   // Remake: a siren while the damage is critical.
   sound.setAlarm(screen === 'level' && game.mission === 'running' && c.damage >= MISSION.highDamagePercent && c.damage < 100);
-  sound.setEngine(game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
+  sound.setEngine(!view.garage && game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
   // Remake: the gale at the end of the map howls, and each gust shakes the gamepad or the phone.
   const gale = game.gale();
-  const blown = screen === 'level' && game.mission !== 'briefing';
+  const blown = screen === 'level' && !view.garage && game.mission !== 'briefing';
   sound.setGale(blown ? gale.strength : 0, gale.gust);
   const gusting = gale.gust > 0.45;
   if (gusting && !wasGusting && blown && !paused && gale.strength > 0.25 && c.damage < 100) input.rumble(0.3 * gale.strength, 450);
@@ -769,7 +904,7 @@ function frame(now: number): void {
   const l = view.listener();
   sound.setListener(l.pos, l.forward);
   // Hose loop while spraying, and the crackle of the nearest fire (Flames.ls channel 2).
-  if (screen === 'level' && !paused) {
+  if (screen === 'level' && !view.garage && !paused) {
     if (game.hose.spraying) sound.play('hose', 8, { ifFree: true });
     // Lightning.ls keeps the storm wind howling on its channel.
     if (game.level.storm) sound.play('storm-wind', 10, { ifFree: true, volume: 0.5 });
@@ -794,9 +929,30 @@ function frame(now: number): void {
     }
   }
 
+  // The workshop shows the helicopter beside the page.
+  if (view.garage) view.garage.free = hud.freeArea();
   hints.update(game, paused ? 0 : dt);
   view.render(prev, cur, acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
+}
+
+// The helicopter in the workshop turns under the mouse or a finger.
+let dragX: number | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (!view.garage) return;
+  dragX = e.clientX;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (dragX === null) return;
+  view.garage?.drag(((e.clientX - dragX) / Math.min(window.innerWidth, 900)) * 5);
+  dragX = e.clientX;
+});
+for (const type of ['pointerup', 'pointercancel'] as const) {
+  canvas.addEventListener(type, () => {
+    dragX = null;
+    view.garage?.release();
+  });
 }
 
 document.addEventListener('pointerdown', () => {
