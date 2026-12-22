@@ -9,7 +9,7 @@ import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
 import { LevelRecord, levelRecord, loadRecords, NewRecords, saveCompleted } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, saveSettings, Settings } from './ui/settings';
-import { setHelpBindings, setUnlockAll } from './ui/hud';
+import { rangeFill, setHelpBindings, setUnlockAll } from './ui/hud';
 import { registerServiceWorker } from './pwa';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -211,7 +211,8 @@ document.getElementById('panel')!.addEventListener('input', (e) => {
   const out = el.parentElement?.querySelector('output');
   if (out && el instanceof HTMLInputElement && el.type === 'range') {
     const v = Number(el.value);
-    out.textContent = key === 'wind' && v === 0 ? 'calm (original)' : `${Math.round(v * 100)}%`;
+    el.style.setProperty('--fill', rangeFill(v, Number(el.min), Number(el.max)));
+    out.textContent = key === 'wind' && v === 0 ? 'calm' : `${Math.round(v * 100)}%`;
   }
   if (key === 'quality' && out) out.textContent = settings.quality === 'auto' ? `now: ${autoQuality}` : '';
 });
@@ -221,12 +222,46 @@ document.getElementById('panel')!.addEventListener('click', (e) => {
   if (b && !b.disabled) onAction(b.dataset.action!);
 });
 
-/** Moves the focus between the panel's buttons, sliders and lists (arrows, d-pad). */
-function moveFocus(step: number): void {
+/**
+ * Moves the focus between the panel's buttons, sliders and lists (arrows,
+ * d-pad): to the nearest one in that direction on the screen, or round to the
+ * other end of the page when there is none.
+ */
+function moveFocus(dx: number, dy: number): void {
   const list = [...document.querySelectorAll<HTMLElement>('#panel:not([hidden]) :is(button:not([disabled]), input, select)')];
   if (list.length === 0) return;
-  const i = list.indexOf(document.activeElement as HTMLElement);
-  list[(i + step + list.length) % list.length].focus();
+  const active = document.activeElement as HTMLElement;
+  const i = list.indexOf(active);
+  let best: HTMLElement | null = null;
+  if (i >= 0) {
+    const from = active.getBoundingClientRect();
+    let bestCost = Infinity;
+    for (const el of list) {
+      if (el === active) continue;
+      const to = el.getBoundingClientRect();
+      // Gap along the way to go, and how far off to the side it lies.
+      const ahead = dx ? (dx > 0 ? to.left - from.right : from.left - to.right) : dy > 0 ? to.top - from.bottom : from.top - to.bottom;
+      if (ahead < -6) continue;
+      const side = dx
+        ? Math.max(0, to.top - from.bottom + 1, from.top - to.bottom + 1)
+        : Math.max(0, to.left - from.right + 1, from.left - to.right + 1);
+      const off = dx ? Math.abs(to.top + to.bottom - from.top - from.bottom) : Math.abs(to.left - from.left);
+      const cost = Math.max(0, ahead) + side * 3 + off * 0.2;
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = el;
+      }
+    }
+  }
+  // Nothing further that way: come back in from the other end, in line with here.
+  if (!best && i >= 0) {
+    const from = active.getBoundingClientRect();
+    const end = (r: DOMRect) => (dx ? r.left * dx : r.top * dy);
+    const off = (r: DOMRect) => (dx ? Math.abs(r.top - from.top) : Math.abs(r.left - from.left));
+    const cost = (el: HTMLElement) => end(el.getBoundingClientRect()) + off(el.getBoundingClientRect()) * 4;
+    best = list.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+  }
+  (best ?? list[0]).focus();
 }
 
 /**
@@ -567,9 +602,10 @@ function frame(now: number): void {
   // A panel hides the touch controls: let go of the sticks, or they stay pushed.
   if (panelOpen && !panelWasOpen) input.touch.reset();
   panelWasOpen = panelOpen;
-  if (panelOpen && a.navSide && !input.capture && !adjustFocused(a.navSide)) moveFocus(a.navSide);
+  if (a.navSide || a.navPrev || a.navNext || a.confirm) document.body.classList.remove('pointer');
+  if (panelOpen && a.navSide && !input.capture && !adjustFocused(a.navSide)) moveFocus(a.navSide, 0);
   if (panelOpen && (a.navPrev || a.navNext) && !(game.mission === 'briefing' && screen === 'level' && a.start)) {
-    moveFocus(a.navNext ? 1 : -1);
+    moveFocus(0, a.navNext ? 1 : -1);
   }
   if (panelOpen && a.confirm) (document.activeElement as HTMLElement | null)?.click();
 
@@ -656,7 +692,12 @@ function frame(now: number): void {
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
 }
 
-document.addEventListener('pointerdown', () => sound.unlock());
+document.addEventListener('pointerdown', () => {
+  sound.unlock();
+  // The focus ring is for keys and gamepads: hide it while a mouse or finger is used.
+  document.body.classList.add('pointer');
+});
+document.addEventListener('keydown', () => document.body.classList.remove('pointer'));
 document.getElementById('loading')?.remove();
 applySettings();
 showMenu();
