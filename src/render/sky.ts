@@ -24,6 +24,8 @@ interface SkyLook {
   sea: number;
   /** Distance at which the haze starts and where only the haze is left. */
   fog: [number, number];
+  /** How strongly the wind draws lanes of light and dark on the water. */
+  lanes: number;
   coast: Coast;
   /** The coast from near to far: colour in the light, in the shade, and share of haze over the nearest. */
   land: { light: number; shade: number; haze: number };
@@ -50,6 +52,7 @@ const DAY: SkyLook = {
   haze: 0xd3eef8,
   sea: 0x128fbb,
   fog: [1400, 4200],
+  lanes: 0.5,
   coast: 'islands',
   land: { light: 0x74a85c, shade: 0x1f5f68, haze: 0.14 },
   cloud: { light: 0xffffff, shade: 0x9dbfdc, cover: 1 },
@@ -62,6 +65,7 @@ const STORM: SkyLook = {
   air: 0x3f4d54,
   sea: 0x21383f,
   fog: [700, 2600],
+  lanes: 1.2,
   coast: 'capes',
   land: { light: 0x34403f, shade: 0x1d272c, haze: 0.18 },
   cloud: { light: 0x66717b, shade: 0x2c343d, cover: 1 },
@@ -74,6 +78,7 @@ const NIGHT: SkyLook = {
   haze: 0x6a3a5c,
   sea: 0x14304f,
   fog: [900, 3600],
+  lanes: 1,
   coast: 'port',
   land: { light: 0x3a2c56, shade: 0x1f1a3c, haze: 0.12 },
   cloud: { light: 0x8a6a94, shade: 0x33254f, cover: 0.85 },
@@ -87,6 +92,7 @@ const ARCTIC: SkyLook = {
   haze: 0xf2dbe8,
   sea: 0x2493b8,
   fog: [1400, 4200],
+  lanes: 0.5,
   coast: 'ice',
   land: { light: 0xffffff, shade: 0x5f86c4, haze: 0.0 },
   cloud: { light: 0xfff4f4, shade: 0xb0b4dc, cover: 0.8 },
@@ -99,6 +105,7 @@ const VOLCANIC: SkyLook = {
   haze: 0xb06048,
   sea: 0x33262a,
   fog: [900, 3400],
+  lanes: 0.9,
   coast: 'volcanoes',
   land: { light: 0x6b3a32, shade: 0x2b1a1c, haze: 0.05 },
   cloud: { light: 0xc07a5e, shade: 0x54302c, cover: 0.9 },
@@ -125,7 +132,8 @@ export const HAZE = {
   uFlash: { value: new THREE.Color(0, 0, 0) },
   /** The coasts round the horizon (see outlines() in horizon.ts). */
   uOutline: { value: null as THREE.Texture | null },
-  /** 0..1: lights on the coast, and the sea alive all the way out to mirror them. */
+  uLanes: { value: 0 },
+  /** 0..1: lights on the coast, mirrored in the sea. */
   uLights: { value: 0 },
   uHazeTime: { value: 0 },
 };
@@ -144,6 +152,7 @@ export const SEA_HAZE = /* glsl */ `
   uniform vec3 uGlint;
   uniform vec3 uFlash;
   uniform sampler2D uOutline;
+  uniform float uLanes;
   uniform float uLights;
   uniform float uHazeTime;
   float hazeHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -160,7 +169,7 @@ export const SEA_HAZE = /* glsl */ `
     float broad = hazeNoise(p / vec2(1500.0, 520.0)) - 0.5;
     float mid = hazeNoise(p / vec2(430.0, 150.0) + 9.0) - 0.5;
     float fine = hazeNoise(p / vec2(120.0, 44.0) + 23.0) - 0.5;
-    return 1.0 + broad * 0.6 * (1.0 - smoothstep(250.0, 900.0, foot)) + mid * 0.42 * (1.0 - smoothstep(70.0, 260.0, foot)) + fine * 0.26 * (1.0 - smoothstep(20.0, 75.0, foot));
+    return 1.0 + uLanes * (broad * 0.6 * (1.0 - smoothstep(250.0, 900.0, foot)) + mid * 0.42 * (1.0 - smoothstep(70.0, 260.0, foot)) + fine * 0.26 * (1.0 - smoothstep(20.0, 75.0, foot)));
   }
   /** The lit coast mirrored in the water under it, broken up by the waves. */
   vec3 mirrored(vec3 c, vec3 dir) {
@@ -187,14 +196,13 @@ export const SEA_HAZE = /* glsl */ `
   vec3 farSea(vec3 dir) {
     float s = glowSide(dir);
     // Lighter towards the horizon, where it mirrors the low sky.
-    float low = smoothstep(-0.05, 0.0, dir.y);
-    // With a lit coast it lightens little by little, or a pale band would part the coast from the sea.
-    if (uLights > 0.0) low = exp(min(dir.y, 0.0) * 26.0) * 0.8;
+    // Little by little, or a pale band would part the coast from the sea.
+    float low = exp(min(dir.y, 0.0) * 26.0) * 0.8;
     vec3 c = mix(uFarSea, hazeAt(dir), 0.05 + 0.24 * low);
-    if (uLights > 0.0 && dir.y < -0.0002) {
+    if (dir.y < -0.0002) {
       float far = cameraPosition.y / -dir.y;
       c *= seaLanes(cameraPosition.xz + dir.xz * far, far);
-      if (dir.y > -0.2) c = mirrored(c, dir);
+      if (uLights > 0.0 && dir.y > -0.2) c = mirrored(c, dir);
     }
     // The end of the path the moon draws on the water: narrow, and softer towards us.
     c += uGlint * 0.2 * exp((s - 1.0) * 900.0) * smoothstep(-0.3, -0.05, dir.y);
@@ -395,6 +403,7 @@ export class Sky {
     this.cloudShade.set(look.cloud.shade);
     u.uAmount.value.set(look.land.haze, look.cloud.cover, 0, level.number * 0.382);
     u.uStars.value = look.stars ?? 0;
+    HAZE.uLanes.value = look.lanes;
     HAZE.uLights.value = look.lights ?? 0;
     u.uSqualls.value = look.squalls ?? 0;
     u.uFire.value = look.fire ?? 0;

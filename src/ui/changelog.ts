@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'sea-lanes',
+    date: '2026-12-22',
+    title: 'A livelier sea on every level',
+    text: 'The wind now draws light and dark lanes on the water all the way to the horizon: gentle on a sunny day, strong in the storm.',
+  },
+  {
     id: 'level6-city',
     date: '2026-12-22',
     title: 'A real city across the water',
