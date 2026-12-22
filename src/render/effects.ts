@@ -30,6 +30,10 @@ const DROPLET: Style = { sprite: SPRITE.streak, life: [0.6, 1.2], size: [1.1, 0.
 const MIST: Style = { sprite: SPRITE.wisp, life: [0.7, 1.5], size: [9, 34], growth: 2, color: [0xf1f9fc], alpha: 0.46, fadeIn: 0.15, fadeOut: 0.7, erode: [0, 0.35], soft: 0.6, lit: 0.85, gravity: 6, drag: 1.6, wind: 0.9, spin: 0.12 };
 const RIPPLE: Style = { sprite: SPRITE.ring, life: [0.7, 1.2], size: [4, 40], growth: 1.8, color: [0xffffff], alpha: 0.7, fadeIn: 0.05, fadeOut: 0.75, erode: [0.02, 0.4], soft: 0.4, lit: 0.8, flat: true };
 const FOAM: Style = { sprite: SPRITE.foam, life: [1.2, 2.4], size: [6, 20], growth: 2.2, color: [0xffffff], alpha: 0.62, fadeIn: 0.1, fadeOut: 0.6, erode: [0, 0.6], soft: 0.4, lit: 0.8, flat: true };
+/** Off the crests in a gale: sheets of fine spray, and drops driven flat. The gale carries them, not the breeze. */
+const SPINDRIFT: Style = { ...MIST, life: [0.7, 1.3], size: [7, 22], alpha: 0.34, fadeIn: 0.25, gravity: 4, drag: 0.15, wind: 0, stretch: 0.24 };
+const STREAK: Style = { ...FOAM, life: [0.9, 1.8], size: [3, 7], tall: 6, alpha: 0.5, fadeIn: 0.25 };
+const DRIVEN: Style = { ...DROPLET, life: [0.5, 1], size: [0.85, 0.6], alpha: 0.8, fadeIn: 0.1, gravity: 60, drag: 0.05, stretch: 0.035 };
 const BUBBLE: Style = { sprite: SPRITE.drop, life: [0.4, 0.9], size: [0.8, 2.6], color: [0xeafaff], alpha: 0.8, fadeIn: 0.1, fadeOut: 0.15, soft: 0.5, lit: 0.7 };
 /** The jet of the hose falls like the drops of the simulation (NOZZLE). */
 const JET: Style = { sprite: SPRITE.streak, life: [1, 1.6], size: [2, 3.4], color: [0xffffff, 0xd6f1ff], alpha: 0.85, fadeIn: 0, fadeOut: 0.3, soft: 0.45, lit: 0.6, gravity: 720, drag: 0.61, dragUp: 1.54, stretch: 0.045 };
@@ -42,6 +46,8 @@ const DUST_VEIL: Style = { sprite: SPRITE.wisp, life: [0.8, 1.6], size: [10, 34]
 const GRIT: Style = { sprite: SPRITE.drop, life: [0.4, 0.8], size: [0.8, 0.6], color: [0xb9a57a], alpha: 0.9, fadeIn: 0, fadeOut: 0.3, soft: 0.6, lit: 0.9, gravity: 170, drag: 0.6 };
 const BLADE: Style = { sprite: SPRITE.leaf, life: [0.6, 1.2], size: [1.5, 1.5], tall: 1.6, color: [0x5fae45], alpha: 1, fadeIn: 0, fadeOut: 0.25, soft: 0.4, lit: 1, gravity: 60, drag: 1.4, wind: 1, spin: 1.5, flutter: true };
 const LEAF: Style = { ...BLADE, life: [1.6, 3], size: [2.9, 2.9], tall: 1.2, gravity: 46, drag: 1.7, floor: 'stop' };
+/** Leaves and scraps carried past by a gale. */
+const TORN: Style = { ...BLADE, life: [0.9, 1.6], size: [2.4, 2.4], tall: 1.3, fadeIn: 0.1, gravity: 14, drag: 0.05, wind: 0 };
 const FEATHER: Style = { sprite: SPRITE.feather, life: [2, 3.6], size: [3.4, 3.4], color: [0xffffff], alpha: 1, fadeIn: 0, fadeOut: 0.3, soft: 0.4, lit: 0.9, gravity: 38, drag: 1.9, wind: 1, spin: 0.8, flutter: true };
 const SPARK: Style = { sprite: SPRITE.streak, life: [0.35, 0.95], size: [1.1, 0.5], color: [0xfff3c0, 0xffb52e, 0xff5a12], alpha: 1, fadeIn: 0, fadeOut: 0.4, soft: 0.45, add: 1, gravity: 240, drag: 0.5, stretch: 0.04, floor: 0.45 };
 const FLASH: Style = { sprite: SPRITE.blast, life: [0.16, 0.22], size: [14, 60], growth: 3, color: [0xfff4d0, 0xffd27a], alpha: 1, fadeIn: 0, fadeOut: 0.6, soft: 0.5, add: 0.9 };
@@ -324,6 +330,32 @@ export class Effects {
     p.flame(x + dx * 2, y + dy * 2, z + dz * 2, -dx * 34, -dy * 34, -dz * 34, 5, 5.3, 0, 1.12);
     for (let k = p.count(46, dt); k > 0; k--) p.emit(STEAM, x - dx * 6 * random(), y - dy * 6 * random(), z - dz * 6 * random(), -dx * 26 + r1() * 7, -dy * 26 + 6, -dz * 26 + r1() * 7, { size: 0.4, life: 1.25 });
     for (let k = p.count(60, dt); k > 0; k--) p.emit(GLOW, x - dx * 4, y - dy * 4, z - dz * 4, 0, 0, 0, { size: 22, life: 0.35 });
+  }
+
+  /**
+   * The gale at the end of the map around the copter at `at`: spray torn off
+   * the crests in sheets, drops and foam driven along, and bits flying past.
+   */
+  gale(kind: Surface, g: { strength: number; gust: number; x: number; z: number }, at: THREE.Vector3, eye: THREE.Vector3, floor: (x: number, z: number) => number, dt: number): void {
+    const { p } = this;
+    const k = g.strength * (0.3 + 0.7 * g.gust);
+    const v = 190 + 190 * g.gust;
+    // Anywhere from the camera to well beyond the copter, a little upwind.
+    const put = (s: Style, wide: number, back: number, y: (floor: number) => number, speed: number, up: number, o: EmitOptions = {}) => {
+      const f = random() * 2.1 - 0.2;
+      const x = eye.x + (at.x - eye.x) * f + r1() * wide - g.x * back;
+      const z = eye.z + (at.z - eye.z) * f + r1() * wide - g.z * back;
+      const sp = v * speed * (0.8 + random() * 0.4);
+      p.emit(s, x, y(floor(x, z)), z, g.x * sp + r1() * 14, up * random(), g.z * sp + r1() * 14, o);
+    };
+    const thrown = kind === 'snow' ? 0xf4f8ff : undefined;
+    for (let n = p.count(75 * k, dt); n > 0; n--) put(SPINDRIFT, 300, 90, (y) => y + 3 + random() * 12, 0.8, 16, { size: 0.8 + random() * 0.7 });
+    for (let n = p.count(26 * k, dt); n > 0; n--) put(STREAK, 320, 40, (y) => y + 1, 0.3, 0, { angle: Math.atan2(g.x, -g.z) + r1() * 0.12, size: 0.7 + random() * 0.8 });
+    for (let n = p.count(70 * k, dt); n > 0; n--) put(DRIVEN, 220, 150, (y) => y + 4 + random() * 40, 1.25, 50, { color: thrown });
+    // Close to the copter, at its own height.
+    for (let n = p.count(26 * k, dt); n > 0; n--) put(DRIVEN, 130, 190, (y) => max(y + 5, at.y + r1() * 55), 1.4, 12, { color: thrown, size: 1.2 });
+    const bits = kind === 'snow' ? [0xffffff] : kind === 'ash' ? [0x3a3330, 0x5d534f] : [0x5fae45, 0x8cc152, 0xc9a24a];
+    for (let n = p.count(9 * k, dt); n > 0; n--) put(TORN, 110, 200, (y) => max(y + 8, at.y + r1() * 45), 1.1, 24, { color: bits[Math.floor(random() * bits.length)], size: kind === 'snow' || kind === 'ash' ? 0.6 : 1 });
   }
 
   bubble(x: number, z: number, r: number): void {

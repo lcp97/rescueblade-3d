@@ -2,6 +2,7 @@ import { solidsOf, sphereVsBox, sphereVsSolid } from './collide';
 import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, COPTER, ICEBERG, MISSILE, VOLCANO, VOLCANO_COPTER, VOLCANO_GUY, VOLCANO_MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
+import { GALE, Gale, galeAt } from './gale';
 import { LevelDef } from './level';
 import { applyPickup, createWinch, GullState, hookPoint, PickupState, stepWinch, SurvivorState, WinchEvent, WinchState } from './winch';
 
@@ -515,7 +516,11 @@ export class Game {
   private stepWinch(input: Controls, events: GameEvent[]): void {
     const c = this.copter;
     const alive = this.mission === 'running' || this.mission === 'complete';
-    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind: this.wind, cabinFree: this.cabinFree };
+    // Out in the gale the man on the cable is blown about too.
+    const gale = this.gale();
+    const blow = (GALE.onCable / WIND.onCable) * gale.strength * (0.4 + 0.6 * gale.gust);
+    const wind = { x: this.wind.x + gale.x * blow, z: this.wind.z + gale.z * blow };
+    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind, cabinFree: this.cabinFree };
     // Level 9: the cable guy is in the black helicopter's claw, so there is no winch.
     const held = alive && !!input.winch && !this.level.volcano;
     for (const e of stepWinch(this.winch, c, held, this.island, world)) {
@@ -529,6 +534,11 @@ export class Game {
         if (pts > 0 && this.mission === 'running') this.addPoints(pts, c.x, c.y, c.z, events);
       }
     }
+  }
+
+  /** The strong wind at the end of the map, where the copter is. */
+  gale(): Gale {
+    return galeAt(this.island, this.copter.x, this.copter.z, this.tick);
   }
 
   /** Remake: a breeze that slowly turns, with gusts every so often. */

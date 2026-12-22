@@ -138,6 +138,7 @@ export class Sound {
   private channels = new Map<number, AudioBufferSourceNode>();
   private engine: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private alarm: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private gale: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private loading: Promise<void> | null = null;
   muted = false;
   private volume = 0.8;
@@ -247,6 +248,37 @@ export class Sound {
     for (const s of this.channels.values()) s.stop();
     this.channels.clear();
     this.setAlarm(false);
+    this.setGale(0, 0);
+  }
+
+  /**
+   * Remake: the gale at the end of the map howls (the storm wind of the
+   * original, looped), louder and higher in a gust. Both from 0 to 1.
+   */
+  setGale(strength: number, gust: number): void {
+    const ctx = this.ctx;
+    const buf = this.buffers.get('storm-wind');
+    if (!ctx || !buf || !this.master) return;
+    if (strength > 0.01 && !this.gale) {
+      const src = ctx.createBufferSource();
+      src.buffer = windLoop(ctx, buf);
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(gain).connect(this.master);
+      src.start();
+      this.gale = { src, gain };
+    }
+    if (!this.gale) return;
+    const t = ctx.currentTime;
+    if (strength <= 0.01) {
+      this.gale.gain.gain.setTargetAtTime(0, t, 0.2);
+      this.gale.src.stop(t + 1.2);
+      this.gale = null;
+      return;
+    }
+    this.gale.gain.gain.setTargetAtTime(strength * (0.45 + 0.75 * gust), t, 0.12);
+    this.gale.src.playbackRate.setTargetAtTime(0.85 + 0.4 * gust * strength, t, 0.2);
   }
 
   /** Looping engine whose pitch and volume follow the rotor load. */
@@ -312,6 +344,26 @@ export class Sound {
     l.upY.value = 1;
     l.upZ.value = 0;
   }
+}
+
+let wind: AudioBuffer | null = null;
+
+/** The steady part of the storm wind, its end faded into its start so it loops without a seam. */
+function windLoop(ctx: AudioContext, from: AudioBuffer): AudioBuffer {
+  if (wind && wind.sampleRate === from.sampleRate) return wind;
+  const rate = from.sampleRate;
+  const at = Math.round(rate * 0.2);
+  const fade = Math.round(rate * 0.8);
+  const n = Math.round(rate * 4.2);
+  const s = from.getChannelData(0);
+  const buf = ctx.createBuffer(1, n, rate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) {
+    const k = Math.min(1, i / fade);
+    d[i] = s[at + i] * Math.sqrt(k) + (k < 1 ? s[at + n + i] * Math.sqrt(1 - k) : 0);
+  }
+  wind = buf;
+  return buf;
 }
 
 let siren: AudioBuffer | null = null;

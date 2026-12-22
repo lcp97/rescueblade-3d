@@ -649,6 +649,7 @@ function handle(events: GameEvent[]): void {
 let last = performance.now();
 let acc = 0;
 let panelWasOpen = false;
+let wasGusting = false;
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -732,6 +733,13 @@ function frame(now: number): void {
   // Remake: a siren while the damage is critical.
   sound.setAlarm(screen === 'level' && game.mission === 'running' && c.damage >= MISSION.highDamagePercent && c.damage < 100);
   sound.setEngine(game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
+  // Remake: the gale at the end of the map howls, and each gust shakes the gamepad or the phone.
+  const gale = game.gale();
+  const blown = screen === 'level' && game.mission !== 'briefing';
+  sound.setGale(blown ? gale.strength : 0, gale.gust);
+  const gusting = gale.gust > 0.45;
+  if (gusting && !wasGusting && blown && !paused && gale.strength > 0.25 && c.damage < 100) input.rumble(0.3 * gale.strength, 450);
+  wasGusting = gusting;
   const l = view.listener();
   sound.setListener(l.pos, l.forward);
   // Hose loop while spraying, and the crackle of the nearest fire (Flames.ls channel 2).

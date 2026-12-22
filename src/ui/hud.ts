@@ -227,7 +227,7 @@ export class Hud {
             ${(['auto', 'low', 'medium', 'high'] as const).map((q) => `<option value="${q}" ${s.quality === q ? 'selected' : ''}>${q[0].toUpperCase()}${q.slice(1)}</option>`).join('')}
           </select><output id="quality-now">${s.quality === 'auto' ? `now: ${autoQuality}` : ''}</output></label>
           ${check('adaptive', 'Lower the resolution to keep it smooth')}
-          ${check('shake', 'Camera shake on knocks')}
+          ${check('shake', 'Camera shake')}
         </div></section>
         <section><h2>Help</h2>
         <div class="opts">
@@ -493,9 +493,13 @@ export class Hud {
     d.text('sink-label', near && sinkRate > 2 ? 'Too fast' : 'Descent');
 
     // Wind: arrow relative to the camera, speed in knots for flavour.
+    // Out at the end of the map the gale takes over.
     const w = g.wind;
-    d.style('wind-arrow', 'transform', `rotate(${Math.round(((w.angle - cameraYaw - Math.PI / 2) * 180) / Math.PI)}deg)`);
-    d.text('wind-speed', `${Math.round(4 + w.strength * 14)} kn`);
+    const gale = g.gale();
+    const blow = gale.strength * 0.1;
+    const angle = blow > 0 ? Math.atan2(w.z + gale.z * blow, w.x + gale.x * blow) : w.angle;
+    d.style('wind-arrow', 'transform', `rotate(${Math.round(((angle - cameraYaw - Math.PI / 2) * 180) / Math.PI)}deg)`);
+    d.text('wind-speed', `${Math.round(4 + w.strength * 14 + gale.strength * (22 + 24 * gale.gust))} kn`);
 
     // Compass arrow towards the next target, relative to the camera.
     const target = g.nextTarget();
