@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeRigid } from './merge';
-import { addOutline, shadows, toon } from './toon';
+import { ball, banded, block, boxes, CHROME, finish, geometry, hoop, ink, join, lathe, latheX, loft, METAL, PAINT, part, plate, rodGeo, SATIN, smooth, tinted, torus, tube, v3, V3 } from './kit';
+import { Body, grown, P2, Rect, rounded, Sheet } from './skin';
+import { Look, ModelMaterial } from './toon';
 
 /**
- * The rescue helicopter, modelled in code with some care: a lofted fuselage
- * with a rounded-box cross-section, painted per triangle (orange body, white
- * belly and cheat line, tinted glass, door seams), an engine deck with
- * intakes and exhausts, tapered rotor blades, a fenestron-style tail and a
- * rescue hoist. Nose along +x, skids at y = -16 (the sim's skid offset).
+ * The rescue helicopter, modelled in code after a modern twin-engined rescue
+ * type: a lofted fuselage with a painted skin (doors, frames, rivets, stripe,
+ * lettering), real window openings with clear glass, a cockpit with two
+ * pilots, an engine cowling with intakes and exhausts, a shrouded tail rotor,
+ * skids with floats and steps, and a rescue hoist. Nose along +x, skids at
+ * y = -16 (the sim's skid offset).
  */
 
 export interface CopterModel {
@@ -20,378 +21,562 @@ export interface CopterModel {
   rotorDisc: THREE.Mesh;
   /** Skids and struts: they stay on the ground while the body sinks on the suspension. */
   skids: THREE.Group;
-  /** Navigation lights: red (port), green (starboard), white strobes. */
+  /** Navigation lights: white strobes and the red beacon. */
   navLights: { strobe: THREE.Mesh[]; beacon: THREE.Mesh };
   /** Where the winch cable leaves the hoist arm, in body coordinates. */
   hoistTip: THREE.Vector3;
-  /** Tail fin, which rattles when the copter is badly damaged. */
-  fin: THREE.Mesh;
+  /** Tail fin with its shroud, which rattles when the copter is badly damaged. */
+  fin: THREE.Object3D;
+  /** The two pilots (the wreck leaves them out: they got away). */
+  crew: THREE.Object3D;
   /** Soot, dents and cracks, each shown above a damage level (percent). */
   damage: { mesh: THREE.Object3D; from: number }[];
   /** Flames licking out of the exhausts at critical damage. */
   exhaustFire: THREE.Mesh[];
 }
 
-const ORANGE = new THREE.Color(0xf0642d);
-const ORANGE_DARK = new THREE.Color(0xc84a1e);
-const WHITE = new THREE.Color(0xf7f3ea);
-const GLASS = new THREE.Color(0x2e5f7a);
-const GLASS_LIGHT = new THREE.Color(0x7fc6e6);
-const SEAM = new THREE.Color(0x7a2f14);
-const DARK = 0x33363f;
-const METAL = 0xb9bec7;
-
-/** Fuselage stations: x, half width, top, bottom (body coordinates). */
-const STATIONS: [number, number, number, number][] = [
-  [29, 0.6, -0.5, -2.5],
-  [27.5, 4.5, 3, -6.5],
-  [24, 8, 7, -9.5],
-  [18, 10.6, 10.5, -11],
-  [10, 11.8, 13, -11.6],
-  [0, 12, 13.6, -11.6],
-  [-10, 11.6, 13.4, -11],
-  [-16, 9.6, 12.6, -8],
-  [-21, 6, 11.4, -1.5],
-  [-27, 3.9, 10.6, 3.2],
-  [-40, 3.1, 10.4, 4.8],
-  [-52, 2.6, 10.6, 5.8],
-  [-58, 2.4, 11.6, 6.2],
-  [-61, 1.2, 11.2, 7.6],
-];
-
-function sampleStations(x: number): [number, number, number] {
-  const s = STATIONS;
-  if (x >= s[0][0]) return [s[0][1], s[0][2], s[0][3]];
-  for (let i = 0; i < s.length - 1; i++) {
-    const a = s[i];
-    const b = s[i + 1];
-    if (x <= a[0] && x >= b[0]) {
-      // Catmull-Rom through neighbouring stations for smooth curves.
-      const p0 = s[Math.max(0, i - 1)];
-      const p3 = s[Math.min(s.length - 1, i + 2)];
-      const t = (a[0] - x) / (a[0] - b[0]);
-      const cr = (k: number) => {
-        const v0 = p0[k];
-        const v1 = a[k];
-        const v2 = b[k];
-        const v3 = p3[k];
-        const t2 = t * t;
-        const t3 = t2 * t;
-        return 0.5 * (2 * v1 + (-v0 + v2) * t + (2 * v0 - 5 * v1 + 4 * v2 - v3) * t2 + (-v0 + 3 * v1 - 3 * v2 + v3) * t3);
-      };
-      return [Math.max(0.3, cr(1)), cr(2), cr(3)];
-    }
-  }
-  const l = s[s.length - 1];
-  return [l[1], l[2], l[3]];
+/** Paint scheme of an aircraft. */
+export interface Livery {
+  name: string;
+  body: number;
+  trim: number;
+  /** Lower fuselage and sweep. */
+  belly: number;
+  /** Pinstripe between the two, and the lettering on the belly colour. */
+  stripe: number;
+  lettering: number;
+  /** Big word on the cabin side, registration on the boom, badge on the cowling. */
+  word: string;
+  reg: string;
+  badge: boolean;
+  /** Skids, hub and fittings. */
+  dark: number;
+  metal: number;
+  accent: number;
+  glass: number;
+  blade: number;
+  bladeTip: number;
 }
 
-/** Livery: what colour the fuselage is at (x, v = -1 bottom..1 top, u = -1 port..1 starboard). */
-function livery(x: number, v: number, u: number): THREE.Color {
-  const side = Math.abs(u);
-  // Windscreen wrapping round the nose, with a centre post.
-  if (x > 12 && x < 26 && v > -0.05 + (26 - x) * 0.012 && !(side < 0.06 && v > 0.2)) {
-    return v > 0.55 && side < 0.6 ? GLASS_LIGHT : GLASS;
+export const RESCUE: Livery = {
+  name: 'rescue',
+  body: 0xf0642d,
+  trim: 0xc23f16,
+  belly: 0xfbf6ea,
+  stripe: 0x24365e,
+  lettering: 0xfbf6ea,
+  word: 'RESCUE',
+  reg: 'RB-3D',
+  badge: true,
+  dark: 0x33363f,
+  metal: 0xc3c8d0,
+  accent: 0xffd23f,
+  glass: 0x8fd0ea,
+  blade: 0x34373f,
+  bladeTip: 0xffd23f,
+};
+
+/** YellowCopter.ls: the other helicopters round the island. */
+export const YELLOW: Livery = {
+  ...RESCUE,
+  name: 'yellow',
+  body: 0xf5bd1f,
+  trim: 0xc98a12,
+  belly: 0xfbf6ea,
+  stripe: 0xc8321e,
+  lettering: 0x2b2d36,
+  word: 'COAST',
+  reg: 'YC-04',
+  accent: 0xe8432b,
+};
+
+/** BlackCopter.ls: black all over. */
+export const BLACK: Livery = {
+  ...RESCUE,
+  name: 'black',
+  body: 0x23262f,
+  trim: 0x14161c,
+  belly: 0x191b22,
+  stripe: 0x8f1d1d,
+  lettering: 0x6d7280,
+  word: '',
+  reg: 'X-13',
+  badge: false,
+  dark: 0x14161c,
+  metal: 0x474c58,
+  accent: 0x8f1d1d,
+  glass: 0x5b2a2a,
+  blade: 0x1b1d24,
+  bladeTip: 0x8f1d1d,
+};
+
+const FUSELAGE = new Body([
+  [30.6, 0.4, -3.6, -4.6, 2],
+  [29.6, 4.4, -0.4, -7.6, 2.1],
+  [27, 7.4, 2.6, -9.6, 2.3],
+  [23, 9.7, 6.4, -10.9, 2.5],
+  [17.5, 11.4, 10.6, -11.6, 2.7],
+  [10, 12.2, 13, -12, 3],
+  [0, 12.4, 13.6, -12, 3.1],
+  [-10, 12.2, 13.4, -11.6, 3.1],
+  [-17, 10.6, 12.9, -8.4, 2.9],
+  [-23, 7.4, 12.2, -2.2, 2.6],
+  [-29, 4.6, 11.6, 3, 2.3],
+  [-37, 3.4, 11.2, 5.4, 2.1],
+  [-48, 2.8, 11.2, 6.6, 2],
+  [-55, 2.3, 11.8, 7.2, 2],
+]);
+
+const COWL = new Body([
+  [15, 0.6, 13.2, 12.4, 2],
+  [13.4, 3.4, 14.8, 11.4, 2.2],
+  [9, 5.8, 17.2, 10.6, 2.5],
+  [3, 7.6, 19.4, 10, 2.8],
+  [-4, 8.2, 20.2, 10, 3],
+  [-12, 7.8, 19.8, 10, 3],
+  [-19, 6.4, 18, 10, 2.7],
+  [-25, 4, 15, 9.6, 2.3],
+  [-30, 1, 12, 9.6, 2],
+]);
+
+const SHEET_W = 2048;
+const SHEET_H = 1536;
+const FUSELAGE_RECT = new Rect(0, 0, 1, 1024 / SHEET_H);
+const COWL_RECT = new Rect(0, 1024 / SHEET_H, 0.5, 512 / SHEET_H);
+
+/** Window openings, in side view. */
+const DOOR_WINDOW: P2[] = rounded([[21.6, 5.9], [15.2, 9.9], [3.6, 10.7], [3.6, -0.4], [14.6, -1.2], [20.4, 0.2]], 1.6);
+const CABIN_WINDOW_A: P2[] = rounded([[-0.2, 10.5], [-6.1, 10.4], [-6.1, 0.6], [-0.2, 0.4]], 1.7);
+const CABIN_WINDOW_B: P2[] = rounded([[-7.6, 10.4], [-13, 10.1], [-13, 1.4], [-7.6, 0.7]], 1.7);
+const REAR_WINDOW: P2[] = rounded([[-16.6, 9.4], [-19.6, 9], [-18.6, 4.6], [-16.4, 3.6]], 1.1);
+const CHIN_WINDOW: P2[] = rounded([[28, -4.6], [23.8, -4.2], [22.4, -7.4], [25.8, -8.3]], 1);
+/** Windscreen panes and roof windows, in (x, way round). */
+const WINDSCREEN: P2[] = rounded([[28.3, 0.035], [15.8, 0.022], [15.2, 0.17], [17.2, 0.28], [23.2, 0.335], [27.4, 0.36]], 1.2, 5).map(([x, w]) => [x, Math.max(0.02, w)]);
+const ROOF_WINDOW: P2[] = [[13.6, 0.06], [13.6, 0.17], [7.4, 0.2], [7.4, 0.12]];
+
+const css = (c: number) => `#${new THREE.Color(c).getHexString()}`;
+const mixed = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+
+const sheets = new Map<string, Sheet>();
+
+/** Paints the skin of an aircraft: once per livery, shared by every copy. */
+function paintSheet(L: Livery): Sheet {
+  const known = sheets.get(L.name);
+  if (known) return known;
+  const S = new Sheet(SHEET_W, SHEET_H);
+  const F = FUSELAGE;
+  const R = FUSELAGE_RECT;
+  const body = css(L.body);
+  const trim = css(L.trim);
+  const belly = css(L.belly);
+  const stripe = css(L.stripe);
+  const seam = css(mixed(L.body, 0x20141a, 0.62));
+  const seamLow = css(mixed(L.belly, 0x20202c, 0.5));
+  const rivet = css(mixed(L.body, 0x20141a, 0.3));
+  const rubber = '#23252c';
+  S.fill(R, { color: body, gloss: 0.3 });
+  S.fill(COWL_RECT, { color: body, gloss: 0.3 });
+
+  // The white sweep: under the nose, along the cabin and up into the boom.
+  const sweep = (up: number): P2[] => [
+    ...smooth([[31, -4.4], [22, -5.2], [8, -4.6], [-6, -3.4], [-16, -0.8], [-24, 3.4], [-32, 7.4], [-42, 9.4], [-55, 10.2]], 40).map(([x, y]) => [x, y + up * (0.35 + 0.65 * Math.min(1, (31 - x) / 30))] as P2),
+    [-55, 4],
+    [-20, -13],
+    [31, -13],
+  ];
+  S.side(F, R, sweep(2.3), { color: trim });
+  S.side(F, R, sweep(1.15), { color: stripe });
+  S.side(F, R, sweep(0), { color: belly });
+  // Darker nose cap and a coloured band before the tail.
+  S.side(F, R, [[31, 3], [28.4, 3], [28.9, -10], [31, -10]], { color: rubber, gloss: 0.12 });
+  for (const [x, w, c] of [[-45, 1.5, belly], [-47.4, 1.1, stripe]] as [number, number, string][]) {
+    S.side(F, R, [[x, 13], [x - 2.5, 5], [x - 2.5 - w, 5], [x - w, 13]], { color: c });
   }
-  // Cabin windows and the sliding-door window.
-  if (side > 0.72 && v > 0.12 && v < 0.62) {
-    if (x > -1 && x < 9) return GLASS;
-    if (x > -13.2 && x < -4.6) return GLASS;
+
+  // Door shapes: seams, a light edge under them, and rivets round the frames.
+  const frontDoor: P2[] = rounded([[24.2, 2.2], [15.6, 11.3], [2.4, 11.9], [2.4, -9.8], [15.6, -9.9], [23.4, -4]], 1.8);
+  const slideDoor: P2[] = rounded([[1.2, 11.9], [-14.2, 11.6], [-14.2, -9], [1.2, -9.8]], 1.8);
+  const clam: P2[] = [[-15.4, 13], [-15.4, -9.4]];
+  for (const d of [frontDoor, slideDoor]) {
+    S.side(F, R, d, { color: seam, line: 0.42 });
+    S.side(F, R, d.map(([x, y]) => [x - 0.28, y - 0.28]), { color: '#ffffff', alpha: 0.28, line: 0.16 });
   }
-  // Sliding-door seams.
-  if (side > 0.7 && v > -0.62 && v < 0.75 && (Math.abs(x + 14.4) < 0.55 || Math.abs(x + 3.4) < 0.55)) return SEAM;
-  if (side > 0.7 && Math.abs(v - 0.75) < 0.035 && x > -14.4 && x < -3.4) return SEAM;
-  // White belly and a cheat line along the whole side.
-  if (v < -0.42 && x > -22) return WHITE;
-  if (Math.abs(v - (x < -20 ? 0.05 : -0.08)) < 0.07) return WHITE;
-  // Darker nose cap and tail tip.
-  if (x > 27 || x < -59) return ORANGE_DARK;
-  return ORANGE;
+  S.side(F, R, clam, { color: seam, line: 0.34 }, false);
+  S.rivets(F, R, grown(frontDoor, 0.8), 1.3, rivet);
+  S.rivets(F, R, grown(slideDoor, 0.8), 1.3, rivet);
+  for (const x of [-17.4, -26, -34, -42.6]) {
+    S.side(F, R, [[x, 13], [x, -9]], { color: seam, line: 0.2, alpha: 0.7 }, false);
+    S.rivets(F, R, [[x - 0.6, 12], [x - 0.6, 2]], 0.9, rivet, 0.1);
+  }
+  S.side(F, R, [[22, -10.3], [-16, -9.9]], { color: seamLow, line: 0.18, alpha: 0.6 }, false);
+  // Small hatches: battery, fuel cap, grab handles recesses.
+  for (const h of [rounded([[-19, 1.6], [-23, 2.8], [-23, 6.6], [-19, 6.4]], 0.6), rounded([[-29, 6.6], [-32.6, 7], [-32.6, 9.6], [-29, 9.6]], 0.5)]) S.side(F, R, h, { color: seam, line: 0.2 });
+  S.side(F, R, rounded([[-18.4, 9.9], [-20.8, 9.7], [-20.8, 7.7], [-18.4, 7.7]], 0.9), { color: rubber, sides: [-1] });
+
+  // Lettering and markings.
+  if (L.word) S.text(F, R, L.word, -5.4, -7.25, 4, { color: css(L.stripe), gloss: 0.3, stretch: 0.98 });
+  S.text(F, R, L.reg, -37.5, 9.7, 2.1, { color: css(L.lettering), font: '900' });
+  S.text(F, R, 'DANGER ◄', -51.4, 8.4, 0.9, { color: css(L.name === 'black' ? 0x8f1d1d : 0xd8262b), font: '900' });
+  S.text(F, R, 'NO STEP', 19.2, -8.6, 0.8, { color: seamLow, font: '700' });
+
+  // Windows: dark rubber seals, a painted frame, and the hole for the glass.
+  for (const w of [DOOR_WINDOW, CABIN_WINDOW_A, CABIN_WINDOW_B, REAR_WINDOW, CHIN_WINDOW]) {
+    S.side(F, R, grown(w, 0.95), { color: trim, gloss: 0.3 });
+    S.side(F, R, grown(w, 0.5), { color: rubber, gloss: 0.05 });
+    S.side(F, R, w, { cut: true });
+  }
+  for (const w of [WINDSCREEN, ROOF_WINDOW]) {
+    S.round(F, R, w, { color: rubber, gloss: 0.05, line: 1.9 });
+    S.round(F, R, w, { cut: true });
+  }
+  S.round(F, R, [[28.6, 0], [14.4, 0]], { color: rubber, line: 0.7, sides: [1] }, false);
+
+  // Cowling: white cap stripe, panel seams, fasteners, louvres, soot behind the exhausts.
+  const C = COWL;
+  const Q = COWL_RECT;
+  S.side(C, Q, [[16, 12.6], [2, 13], [-12, 13], [-31, 11.6], [-31, 9], [16, 9]], { color: belly });
+  S.side(C, Q, [[16, 13.2], [2, 13.6], [-12, 13.6], [-31, 12.1], [-31, 11.6], [-12, 13], [2, 13], [16, 12.6]], { color: stripe });
+  const seam2 = seam;
+  for (const x of [8.6, -1, -12.6, -20]) {
+    S.side(C, Q, [[x, 21], [x, 9.8]], { color: seam2, line: 0.24 }, false);
+    S.rivets(C, Q, [[x - 0.7, 19.6], [x - 0.7, 13.8]], 1, rivet, 0.12);
+  }
+  for (let k = 0; k < 6; k++) S.side(C, Q, rounded([[-3 - k * 1.3, 17.4], [-3.7 - k * 1.3, 17.4], [-4 - k * 1.3, 14.6], [-3.3 - k * 1.3, 14.6]], 0.2), { color: rubber });
+  if (L.badge) {
+    // Round badge with a white cross on the cowling.
+    const ring = (r: number): P2[] => Array.from({ length: 24 }, (_, i) => [-16.3 + Math.cos((i / 12) * Math.PI) * r, 15.4 + Math.sin((i / 12) * Math.PI) * r * 0.95]);
+    S.side(C, Q, ring(2.6), { color: belly });
+    S.side(C, Q, ring(2.25), { color: stripe });
+    S.side(C, Q, [[-16.9, 17], [-15.7, 17], [-15.7, 13.8], [-16.9, 13.8]], { color: belly });
+    S.side(C, Q, [[-17.9, 16], [-14.7, 16], [-14.7, 14.8], [-17.9, 14.8]], { color: belly });
+  }
+  S.map.needsUpdate = S.gloss.needsUpdate = true;
+  sheets.set(L.name, S);
+  return S;
 }
 
-/** Lofted fuselage painted per triangle. */
-function fuselage(): THREE.Mesh {
-  const nx = 150;
-  const na = 56;
-  const x0 = STATIONS[0][0];
-  const x1 = STATIONS[STATIONS.length - 1][0];
-  const grid: THREE.Vector3[][] = [];
-  const uv: [number, number][][] = [];
-  const n = 3.2; // superellipse exponent: boxy with round corners
-  for (let i = 0; i <= nx; i++) {
-    // Denser sections at the nose and around the cabin.
-    const t = i / nx;
-    const x = x0 + (x1 - x0) * t;
-    const [hw, top, bot] = sampleStations(x);
-    const cy = (top + bot) / 2;
-    const hh = Math.max(0.3, (top - bot) / 2);
+/** Colours geometry already carries (for painted parts joined under one white mesh). */
+const T = tinted;
+
+/** Tapered, cambered and twisted rotor blade from x = 0 to its tip, chord along z. */
+function bladeGeo(length: number, rootChord: number, tipChord: number, thick: number, twist: number, droop: number): THREE.BufferGeometry {
+  const rings: THREE.Vector3[][] = [];
+  const n = 16;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const cuff = Math.min(1, t / 0.12);
+    const sweep = t > 0.92 ? ((t - 0.92) / 0.08) ** 2 : 0;
+    const chord = (rootChord + (tipChord - rootChord) * t) * (0.45 + 0.55 * cuff) * (1 - 0.45 * sweep);
+    const th = thick * (1.7 - 0.7 * cuff) * (1 - 0.35 * t);
+    const a = twist * (1 - t);
     const ring: THREE.Vector3[] = [];
-    const ringUV: [number, number][] = [];
-    for (let j = 0; j < na; j++) {
-      const a = (j / na) * Math.PI * 2;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const z = hw * Math.sign(c) * Math.pow(Math.abs(c), 2 / n);
-      const y = cy + hh * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
-      ring.push(new THREE.Vector3(x, y, z));
-      ringUV.push([Math.sign(c) * Math.pow(Math.abs(c), 2 / n), Math.sign(s) * Math.pow(Math.abs(s), 2 / n)]);
+    for (let j = 0; j < 10; j++) {
+      const q = (j / 10) * Math.PI * 2;
+      // Teardrop: round leading edge at -z, thin trailing edge.
+      const c = Math.cos(q);
+      const z = (c * chord) / 2;
+      const y = Math.sin(q) * (th / 2) * (0.62 - 0.38 * c);
+      ring.push(v3(t * length, y * Math.cos(a) - z * Math.sin(a) - droop * t * t, z * Math.cos(a) + y * Math.sin(a) + sweep * chord * 0.35));
     }
-    grid.push(ring);
-    uv.push(ringUV);
+    rings.push(ring);
   }
-  const pos: number[] = [];
-  const col: number[] = [];
-  let quadColor = ORANGE;
-  const tri = (a: [number, number], b: [number, number], c: [number, number]) => {
-    const pa = grid[a[0]][a[1] % na];
-    const pb = grid[b[0]][b[1] % na];
-    const pc = grid[c[0]][c[1] % na];
-    pos.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z, pc.x, pc.y, pc.z);
-    for (let k = 0; k < 3; k++) col.push(quadColor.r, quadColor.g, quadColor.b);
-  };
-  for (let i = 0; i < nx; i++) {
-    for (let j = 0; j < na; j++) {
-      // One colour per quad, from its centre, so paint edges follow the grid.
-      const p = grid[i][j].clone().add(grid[i + 1][(j + 1) % na]).multiplyScalar(0.5);
-      const ua = uv[i][j];
-      const ub = uv[i + 1][(j + 1) % na];
-      quadColor = livery(p.x, (ua[1] + ub[1]) / 2, (ua[0] + ub[0]) / 2);
-      tri([i, j], [i, j + 1], [i + 1, j]);
-      tri([i + 1, j], [i, j + 1], [i + 1, j + 1]);
-    }
-  }
-  // Caps at both ends.
-  for (const i of [0, nx]) {
-    const c = grid[i].reduce((acc, p) => acc.add(p), new THREE.Vector3()).divideScalar(na);
-    for (let j = 0; j < na; j++) {
-      const a = grid[i][j];
-      const b = grid[i][(j + 1) % na];
-      if (i === 0) pos.push(c.x, c.y, c.z, b.x, b.y, b.z, a.x, a.y, a.z);
-      else pos.push(c.x, c.y, c.z, a.x, a.y, a.z, b.x, b.y, b.z);
-      for (let k = 0; k < 3; k++) col.push(ORANGE_DARK.r, ORANGE_DARK.g, ORANGE_DARK.b);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  // Smooth normals across the painted triangles.
-  geo.computeVertexNormals();
-  const welded = smoothNormals(geo);
-  const mat = toon(0xffffff).clone();
-  mat.vertexColors = true;
-  const m = new THREE.Mesh(welded, mat);
-  return m;
+  return loft(rings, { caps: true, flip: true });
 }
 
-/** Averages normals of coincident vertices so a non-indexed mesh shades smoothly. */
-function smoothNormals(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const nor = geo.attributes.normal as THREE.BufferAttribute;
-  const key = (i: number) => `${pos.getX(i).toFixed(3)},${pos.getY(i).toFixed(3)},${pos.getZ(i).toFixed(3)}`;
-  const acc = new Map<string, THREE.Vector3>();
-  for (let i = 0; i < pos.count; i++) {
-    const k = key(i);
-    const v = acc.get(k) ?? new THREE.Vector3();
-    v.x += nor.getX(i);
-    v.y += nor.getY(i);
-    v.z += nor.getZ(i);
-    acc.set(k, v);
+/** A pilot from the waist up: flight suit, harness, white helmet with a dark visor. */
+function pilot(suit: number, helmet: number, stripe: number): THREE.BufferGeometry {
+  const parts = [
+    T(lathe(smooth([[0, 0], [2.3, 0.1], [2.5, 2], [2.35, 4], [1.5, 5.6], [0.8, 6.1], [0, 6.2]], 16), 14).scale(0.85, 1, 1.12), suit),
+    T(new THREE.CylinderGeometry(0.75, 0.85, 1, 8).translate(0, 6.4, 0), 0xe0a27a),
+    T(ball(1.75, 14, 10).translate(0.15, 8.1, 0), 0xe9b48c),
+    T(ball(2.1, 18, 12, [1, 1.02, 1]).translate(-0.25, 8.55, 0), helmet, { gloss: 0.4 }),
+    T(ball(2.16, 16, 8, [1, 0.62, 0.86]).translate(0.16, 8.45, 0), 0x20242f, { gloss: 0.9 }),
+    T(block(0.5, 0.5, 4.36, 0.2).translate(-0.4, 9.9, 0), stripe, { gloss: 0.3 }),
+    // Boom microphone.
+    T(tube([[-0.2, 7.4, 1.9], [1.2, 6.9, 1.7], [1.95, 6.9, 0.7]], 0.13, 6, 5), 0x23252c),
+  ];
+  for (const s of [-1, 1]) {
+    // Upper arm down, forearm forward to the controls.
+    parts.push(T(tube([[0, 5, s * 2.4], [0.6, 2.8, s * 3.1], [3.2, 1.7, s * 2.2], [5, 1.9, s * 1.3]], (t) => 0.95 - 0.3 * t, 10, 8), suit));
+    parts.push(T(ball(0.8, 8, 6).translate(5.3, 2, s * 1.2), 0x2a2d38));
+    parts.push(T(block(0.35, 5.4, 0.7, 0.1).rotateZ(0.08).translate(2, 3, s * 1), 0xffd23f));
+    parts.push(T(ball(0.75, 8, 6).translate(-0.3, 8.3, s * 1.95), 0x23252c));
   }
-  for (let i = 0; i < pos.count; i++) {
-    const v = acc.get(key(i))!.clone().normalize();
-    nor.setXYZ(i, v.x, v.y, v.z);
-  }
-  return geo;
+  return join(parts);
 }
 
-function mesh(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, x = 0, y = 0, z = 0): THREE.Mesh {
-  const m = new THREE.Mesh(geo, toon(color));
-  m.position.set(x, y, z);
-  return m;
+/** Bucket seat with a headrest. */
+function seat(color: number): THREE.BufferGeometry {
+  return join([
+    T(block(5.4, 1.4, 5.4, 0.5).translate(0.6, 0, 0), color),
+    T(block(1.5, 8, 5.2, 0.6).rotateZ(0.16).translate(-2.8, 4, 0), color),
+    T(block(1.2, 2, 3, 0.5).rotateZ(0.12).translate(-3.4, 8.8, 0), color),
+    T(block(4, 2.6, 4, 0.3).translate(0.4, -2, 0), 0x2a2d38),
+  ]);
 }
 
-function rod(a: THREE.Vector3, b: THREE.Vector3, r: number, color: THREE.ColorRepresentation, segs = 8): THREE.Mesh {
-  const d = b.clone().sub(a);
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), segs), toon(color));
-  m.position.copy(a).addScaledVector(d, 0.5);
-  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
-  return m;
-}
-
-/** A tapered, slightly twisted blade from root (x = 0) to tip, chord along z. */
-function bladeGeometry(length: number, rootChord: number, tipChord: number, thick: number): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, -rootChord / 2);
-  shape.lineTo(length - tipChord, -tipChord / 2);
-  shape.quadraticCurveTo(length, -tipChord / 2, length, tipChord * 0.1);
-  shape.lineTo(length - tipChord * 0.4, tipChord / 2);
-  shape.lineTo(0, rootChord / 2);
-  shape.closePath();
-  const g = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.4, bevelSize: thick * 0.4, bevelSegments: 2, curveSegments: 6 });
-  g.translate(0, 0, -thick / 2);
-  g.rotateX(Math.PI / 2);
-  return g;
-}
-
-export function buildCopter(): CopterModel {
+export function buildCopter(L: Livery = RESCUE): CopterModel {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
+  const sheet = paintSheet(L);
+  const add = (geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, look: Look = {}, x = 0, y = 0, z = 0, to: THREE.Object3D = body): THREE.Mesh => {
+    const m = part(geo, color, look, x, y, z);
+    to.add(m);
+    return m;
+  };
 
-  const hull = fuselage();
+  // -- Hull: fuselage and cowling in one textured mesh, windows cut out ------
+  const white = (g: THREE.BufferGeometry) => g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
+  const skin = new ModelMaterial({ map: sheet.map, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide });
+  skin.glossMap = sheet.gloss;
+  skin.inside = new THREE.Color(0x454a57);
+  const hull = new THREE.Mesh(white(FUSELAGE.geometry(FUSELAGE_RECT, 76, 48)), skin);
   body.add(hull);
-  const exhaustFire: THREE.Mesh[] = [];
+  const cowl = new THREE.Mesh(white(COWL.geometry(COWL_RECT, 40, 30)), skin);
+  body.add(cowl);
+  // Outline in the ink of the paint underneath, with the same holes for the windows.
+  const inkMat = new THREE.MeshBasicMaterial({ map: sheet.map, color: 0x241a2a, alphaTest: 0.5, side: THREE.BackSide });
+  for (const g of [FUSELAGE.geometry(FUSELAGE_RECT, 48, 32, 0.55), COWL.geometry(COWL_RECT, 24, 20, 0.5)]) {
+    const m = new THREE.Mesh(g, inkMat);
+    m.userData.noOutline = true;
+    body.add(m);
+  }
+  // Clear glass just under the frames.
+  const glassMat = new ModelMaterial({ color: L.glass, transparent: true, opacity: 0.34, depthWrite: false }, { gloss: 0.95 });
+  glassMat.clear = true;
+  const glass = new THREE.Mesh(FUSELAGE.geometry(FUSELAGE_RECT, 44, 36, -0.22, -20.5, 29.2), glassMat);
+  glass.userData.noOutline = true;
+  glass.renderOrder = 1;
+  body.add(glass);
 
-  // Engine deck: fairing, two intakes with grilles, exhausts, mast.
-  const deck = mesh(new RoundedBoxGeometry(30, 7, 15, 3, 3), 0xf0642d, -5, 15.6, 0);
-  body.add(deck);
-  body.add(mesh(new RoundedBoxGeometry(31, 1.2, 15.6, 2, 0.5), 0xf7f3ea, -5, 12.6, 0));
+  // -- Cockpit and cabin -----------------------------------------------------
+  const cabin: THREE.BufferGeometry[] = [
+    T(block(38, 1, 19, 0.3).translate(4, -8.8, 0), 0x4b505c),
+    T(block(1, 19, 18, 0.3).translate(-15.6, 1.4, 0), 0x6b7180),
+    // Instrument panel with screens, and the centre console.
+    T(block(3, 4.6, 15, 0.8).rotateZ(0.35).translate(21.4, -4.4, 0), 0x2a2d36),
+    T(block(7, 3.4, 3, 0.6).translate(16.6, -6.4, 0), 0x2a2d36),
+    T(seat(0x5b6170).translate(7.4, -4.2, 5), 0xffffff),
+    T(seat(0x5b6170).translate(7.4, -4.2, -5), 0xffffff),
+    // Bench, first aid cabinet and stretcher in the cabin.
+    T(block(3.4, 1.6, 17, 0.5).translate(-12.6, -4, 0), 0x2f4f8f),
+    T(block(1.4, 6, 17, 0.5).translate(-14.6, -0.4, 0), 0x2f4f8f),
+    T(block(12, 1.2, 4.6, 0.5).translate(-4.4, -5.4, -5.6), 0xe04a2a),
+    T(block(3, 1, 4, 0.4).translate(-8.6, -4.5, -5.6), 0xf7f3ea),
+    T(block(2.6, 3.4, 3.4, 0.3).translate(-1.4, -6.5, 6.8), 0xf7f3ea),
+    T(block(0.3, 2, 0.7, 0.05).translate(-0.05, -6.5, 6.8), 0xd8262b),
+    T(block(0.3, 0.7, 2, 0.05).translate(-0.05, -6.5, 6.8), 0xd8262b),
+  ];
+  for (const [z, c] of [[-4.8, 0x7fe0a0], [-1.7, 0x7fc6e6], [1.7, 0x7fc6e6], [4.8, 0xffc46a]] as const) {
+    cabin.push(T(block(0.3, 2.1, 2.3, 0.1).rotateZ(0.35).translate(19.95, -3.7, z), c, { glow: 0.8 }));
+  }
+  for (const z of [-5, 5]) cabin.push(T(rodGeo([14, -8, z], [13.2, -2.6, z], 0.25, 6), 0x23252c), T(ball(0.6, 8, 6).translate(13.2, -2.3, z), 0x23252c));
+  add(join(cabin), 0xffffff);
+  const crew = new THREE.Group();
+  const evil = L.name === 'black';
+  for (const [z, st] of [[5, L.accent], [-5, L.stripe]] as const) {
+    add(pilot(evil ? 0x23262f : 0x2f4fa0, evil ? 0x2f333f : 0xf7f3ea, st), 0xffffff, {}, 8, -3.5, z, crew);
+  }
+  body.add(crew);
+
+  // -- Engine deck: intakes, exhausts, mast fairing --------------------------
+  const exhaustFire: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
-    body.add(mesh(new RoundedBoxGeometry(5, 3.6, 1.2, 2, 0.5), 0x2a2d38, 4, 16, side * 7.4));
-    for (let k = 0; k < 4; k++) body.add(mesh(new THREE.BoxGeometry(0.4, 3, 0.4), 0x8a8f99, 2.3 + k * 1.2, 16, side * 7.95));
-    const ex = mesh(new THREE.CylinderGeometry(1.6, 2, 5, 14, 1, true).rotateZ(Math.PI / 2 - 0.25), 0x4a4d57, -21, 16.5, side * 4.5);
-    body.add(ex);
-    body.add(mesh(new THREE.CircleGeometry(1.5, 14).rotateY(-Math.PI / 2), 0x14151a, -23.5, 17.1, side * 4.5));
+    // Intake scoop: a rounded lip round a dark mouth with a mesh of bars.
+    const lip = tube([[8.4, 14.6, side * 7], [8.4, 17.6, side * 5.6], [7.4, 18.6, side * 4], [6.6, 17.2, side * 6.9], [6.6, 14.2, side * 8]].map((p) => v3(...(p as V3))), 0.55, 24, 6, { closed: true });
+    add(lip, L.body, PAINT);
+    const mouth = [v3(8.3, 14.7, side * 6.9), v3(8.3, 17.5, side * 5.6), v3(7.4, 18.4, side * 4.1), v3(6.6, 17.2, side * 6.8), v3(6.6, 14.4, side * 7.9)];
+    const pos = mouth.flatMap((p) => [p.x + 0.1, p.y, p.z + side * 0.15]);
+    const fan = [0, 1, 2, 0, 2, 3, 0, 3, 4];
+    if (side > 0) fan.reverse();
+    add(geometry(pos, fan), 0x191a20);
+    for (let k = 1; k < 5; k++) {
+      const t = k / 5;
+      add(rodGeo([6.7 + 1.6 * t, 14.5, side * (8 - t)], [6.7 + 1.6 * t, 17.5, side * (7 - 1.3 * t)], 0.14, 5), L.metal, METAL);
+    }
+    // Exhaust: a flared pipe turned out and up, black inside.
+    const pipe = tube([[-15, 16, side * 4], [-19, 16.6, side * 4.6], [-23.8, 17.6, side * 5]], (t) => 1.9 + 0.45 * t, 12, 14, { caps: false });
+    add(pipe, 0x6b6560, METAL);
+    add(tube([[-20, 16.8, side * 4.7], [-24.1, 17.7, side * 5.05]], 2.45, 2, 14, { caps: false }), 0x8a7a68, CHROME);
+    const hole = new THREE.CircleGeometry(2.3, 14).rotateY(-Math.PI / 2).rotateZ(-0.2);
+    add(hole, 0x0e0e12, {}, -23.6, 17.6, side * 5);
     // Flame out of the exhaust, pointing back (cone tip along -x), hidden until critical damage.
     const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(2.4, 11, 8).translate(0, 5.5, 0).rotateZ(Math.PI / 2 - 0.25),
+      new THREE.ConeGeometry(2.4, 11, 10).translate(0, 5.5, 0).rotateZ(Math.PI / 2 - 0.22),
       new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
-    flame.position.set(-23.6, 17.1, side * 4.5);
+    flame.position.set(-23.6, 17.6, side * 5);
     flame.userData.noOutline = true;
     flame.visible = false;
     body.add(flame);
     exhaustFire.push(flame);
   }
-  // Panel lines on the deck.
-  for (const x of [-12, 2]) body.add(mesh(new THREE.BoxGeometry(0.3, 6.8, 15.2), 0xc84a1e, x, 15.7, 0));
-  body.add(mesh(new THREE.CylinderGeometry(1.8, 2.6, 5, 14), DARK, 0, 20.5, 0));
+  // Mast fairing and swashplate.
+  add(lathe(smooth([[4.6, 19], [3.6, 20.2], [2.4, 21], [1.7, 22.6]], 10), 20), L.trim, PAINT);
+  add(lathe([[1.3, 20], [1.3, 23]], 12), L.metal, METAL);
+  add(lathe([[0, 21.3], [2.7, 21.3], [2.9, 21.6], [2.7, 22], [0, 22]], 18), L.dark, METAL);
 
-  // Main rotor: hub, pitch links, four tapered blades with yellow tips.
+  // -- Main rotor ------------------------------------------------------------
   const rotor = new THREE.Group();
   rotor.position.set(0, 23.5, 0);
-  rotor.add(mesh(new THREE.CylinderGeometry(3.6, 3.6, 2, 20), METAL));
-  rotor.add(mesh(new THREE.SphereGeometry(2.4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0xf0642d, 0, 1, 0));
-  const bladeGeo = bladeGeometry(40, 3.2, 2.6, 0.5);
-  const tipGeo = new THREE.BoxGeometry(3.4, 0.8, 3).translate(39, 0, 0);
+  add(lathe([[0, -1.3], [2.6, -1.3], [2.9, -0.9], [2.9, 0.5], [2.2, 1], [0, 1]], 20), L.metal, METAL, 0, 0, 0, rotor);
+  add(lathe(smooth([[2.5, 0.9], [2.4, 1.7], [1.5, 2.5], [0, 2.7]], 10), 18), L.body, PAINT, 0, 0, 0, rotor);
+  add(hoop(2.52, 0.18, 20, 5), L.belly, PAINT, 0, 1.05, 0, rotor);
+  // Yellow tips, a white ring before them, and a steel strip along the leading edge.
+  const bladePainted = banded(bladeGeo(40, 3.5, 2.9, 0.62, 0.14, 1.1), (p) => p.x, [34.9, 36.2, 37.4], (p, x, out) => {
+    out.set(x > 37.4 ? L.bladeTip : x > 34.9 && x < 36.2 ? L.belly : L.blade);
+    if (x < 34.9 && p.z < -1.3) out.lerp(new THREE.Color(L.metal), 0.7);
+  });
   for (let i = 0; i < 4; i++) {
     const arm = new THREE.Group();
     arm.rotation.y = (i * Math.PI) / 2;
-    arm.add(mesh(new RoundedBoxGeometry(6, 1.4, 2.4, 2, 0.5), METAL, 4, 0, 0));
-    const blade = new THREE.Mesh(bladeGeo, toon(0x2a2d38));
-    blade.position.x = 5;
-    blade.rotation.x = 0.06;
-    arm.add(blade);
-    const tip = new THREE.Mesh(tipGeo, toon(0xffd23f));
-    tip.position.x = 5;
-    tip.rotation.x = 0.06;
-    arm.add(tip);
-    arm.add(rod(new THREE.Vector3(2.5, -2.4, 1.2), new THREE.Vector3(3.5, 0, 1.2), 0.3, METAL, 5));
+    add(block(5, 1.3, 2.7, 0.45).translate(4, 0, 0), L.metal, METAL, 0, 0, 0, arm);
+    add(boxes([[6.6, 0, 0, 1.6, 1.7, 3.1]], L.dark, METAL, 0.4).geometry, L.dark, METAL, 0, 0, 0, arm);
+    for (const z of [-0.8, 0.8]) add(new THREE.CylinderGeometry(0.34, 0.34, 2, 6), 0x8f959f, CHROME, 6.6, 0, z, arm);
+    // Lead-lag damper and pitch link.
+    add(rodGeo([2.6, -0.3, -1.7], [6.2, -0.3, -1.9], 0.42, 7), L.dark, METAL, 0, 0, 0, arm);
+    add(rodGeo([2.1, -2, 1.7], [4.6, -0.2, 1.8], 0.24, 6), L.metal, CHROME, 0, 0, 0, arm);
+    const b = add(bladePainted, 0xffffff, SATIN, 5.2, 0, 0, arm);
+    b.rotation.x = 0.05;
     rotor.add(arm);
   }
   body.add(rotor);
-  const rotorDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(45, 48),
-    new THREE.MeshBasicMaterial({ color: 0x2a2d38, transparent: true, opacity: 0.18, depthWrite: false }),
-  );
+  const rotorDisc = new THREE.Mesh(new THREE.CircleGeometry(46, 56), new THREE.MeshBasicMaterial({ map: discTexture(), color: 0xffffff, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }));
   rotorDisc.rotation.x = -Math.PI / 2;
   rotorDisc.position.y = 23.6;
   rotorDisc.userData.noOutline = true;
   body.add(rotorDisc);
 
-  // Tail: swept fin, horizontal stabiliser with end plates, tail rotor on the port side.
+  // -- Tail: shrouded rotor in a swept fin, stabiliser with end plates -------
+  const fin = new THREE.Group();
+  const FX = -58;
+  const FY = 16;
+  fin.position.set(FX, FY, 0);
   const finShape = new THREE.Shape();
-  finShape.moveTo(0, 0);
-  finShape.lineTo(7, 0);
-  finShape.quadraticCurveTo(5, 10, 9, 18);
-  finShape.lineTo(4, 19);
-  finShape.quadraticCurveTo(0, 12, -3, 2);
-  finShape.closePath();
-  const fin = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(finShape, { depth: 1.4, bevelEnabled: true, bevelThickness: 0.5, bevelSize: 0.5, bevelSegments: 2 }).translate(0, 0, -0.7),
-    toon(0xf0642d),
-  );
-  fin.position.set(-63, 8, 0);
+  finShape.moveTo(9.5, -3.6);
+  finShape.bezierCurveTo(8.6, -7.4, 5, -10.2, 0, -10.4);
+  finShape.bezierCurveTo(-5.6, -10.4, -9.6, -6.4, -9.9, 0);
+  finShape.bezierCurveTo(-10, 4, -9.8, 6, -10.6, 9);
+  finShape.lineTo(-13.6, 17.6);
+  finShape.quadraticCurveTo(-13.8, 18.9, -12.4, 19);
+  finShape.lineTo(-8.4, 19);
+  finShape.quadraticCurveTo(-7.2, 18.9, -6.6, 17.8);
+  finShape.bezierCurveTo(-4.4, 13, -0.6, 10.2, 4, 7.6);
+  finShape.bezierCurveTo(7.6, 5.2, 9.8, 1.6, 9.5, -3.6);
+  const duct = new THREE.Path();
+  duct.absarc(0, 0, 7.5, 0, Math.PI * 2, true);
+  finShape.holes.push(duct);
+  const finGeo = banded(plate(finShape, 3.4, 0.9, 20), (p) => p.y - 0.25 * p.x, [11.6, 12.5, 16.2], (_p, y, out) => {
+    out.set(y > 16.2 ? L.body : y > 12.5 ? L.belly : y > 11.6 ? L.stripe : L.body);
+  });
+  fin.add(ink(part(finGeo, 0xffffff, PAINT), 0.6));
+  // Duct lip, stator vanes, the gearbox in the middle on three struts.
+  add(torus(7.55, 0.55, 36, 6), L.belly, PAINT, 0, 0, 1.75, fin);
+  add(torus(7.55, 0.55, 36, 6), L.belly, PAINT, 0, 0, -1.75, fin);
+  add(latheX(smooth([[0, -2], [1.7, -1.6], [1.9, 0], [1.7, 1], [0, 1.4]], 12), 14).rotateY(Math.PI / 2), L.dark, METAL, 0, 0, 0.6, fin);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + 0.3;
+    add(rodGeo([Math.cos(a) * 1.5, Math.sin(a) * 1.5, 1], [Math.cos(a) * 7.6, Math.sin(a) * 7.6, 1.1], 0.32, 6), L.metal, METAL, 0, 0, 0, fin);
+  }
+  // Rudder seam and tail bumper.
+  add(boxes([[-7.6, 13.2, 0, 0.3, 11, 3.6, 0, 0, 0.32]], L.trim).geometry, L.trim, {}, 0, 0, 0, fin);
+  add(tube([[-3, -10.2, 0], [-5.4, -12.4, 0], [-9.6, -13, 0]], 0.4, 10, 6), L.dark, METAL, 0, 0, 0, fin);
   body.add(fin);
-  body.add(mesh(new RoundedBoxGeometry(5, 4, 2.4, 2, 0.8), 0xf7f3ea, -57, 24.5, 0));
-  const stab = mesh(new RoundedBoxGeometry(7, 0.9, 22, 2, 0.4), 0xf7f3ea, -49, 9.5, 0);
-  body.add(stab);
-  for (const side of [-1, 1]) {
-    body.add(mesh(new RoundedBoxGeometry(5, 5, 0.8, 2, 0.35), 0xf0642d, -49.5, 10.5, side * 11));
-  }
-  const tailRotor = new THREE.Group();
-  tailRotor.position.set(-58, 16, -2.6);
-  const tb = bladeGeometry(7, 1.6, 1.2, 0.35).rotateX(-Math.PI / 2);
-  for (let i = 0; i < 3; i++) {
-    const b = new THREE.Mesh(tb, toon(0xf7f3ea));
-    b.rotation.z = (i * Math.PI * 2) / 3;
-    tailRotor.add(b);
-  }
-  tailRotor.add(mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.6, 12).rotateX(Math.PI / 2), DARK));
-  // Red tips on the tail rotor blades.
-  for (let i = 0; i < 3; i++) {
-    const t = mesh(new THREE.BoxGeometry(1.6, 1.4, 0.6), 0xe8262b);
-    const a = (i * Math.PI * 2) / 3;
-    t.position.set(Math.cos(a) * 7.2, Math.sin(a) * 7.2, 0);
-    t.rotation.z = a;
-    tailRotor.add(t);
-  }
-  body.add(tailRotor);
-  body.add(mesh(new THREE.CylinderGeometry(1, 1.2, 2.4, 10).rotateX(Math.PI / 2), DARK, -58, 16, -1.6));
 
-  // Skids: curved tubes on cross tubes, in their own group for the suspension.
+  const tailRotor = new THREE.Group();
+  tailRotor.position.set(FX, FY, -0.7);
+  const tb = bladeGeo(5.6, 1.7, 1.3, 0.34, 0.5, 0).rotateX(Math.PI / 2 - 0.5);
+  for (let i = 0; i < 8; i++) {
+    // Uneven spacing, like the quiet shrouded rotors.
+    const g = tb.clone().translate(1.4, 0, 0).rotateZ((i / 8) * Math.PI * 2 + (i % 2) * 0.16);
+    add(g, i % 4 === 0 ? L.accent : 0xdfe3ea, SATIN, 0, 0, 0, tailRotor);
+  }
+  add(new THREE.CylinderGeometry(1.7, 1.7, 1.1, 14).rotateX(Math.PI / 2), L.dark, METAL, 0, 0, 0, tailRotor);
+  body.add(tailRotor);
+
+  // Stabiliser: a wing section with swept end plates.
+  const stabHalf = (side: number) => {
+    const rings = [0, 0.5, 1].map((t) => {
+      const z = side * (2 + 10.4 * t);
+      const c = 6.4 - 1.6 * t;
+      return Array.from({ length: 10 }, (_, j) => {
+        const q = (j / 10) * Math.PI * 2;
+        return v3(-43 - 1.4 * t + (Math.cos(q) * c) / 2, 9 + Math.sin(q) * 0.55 * (0.7 + 0.3 * Math.cos(q)), z);
+      });
+    });
+    return loft(rings, { caps: true, flip: side < 0 });
+  };
+  body.add(ink(part(join([stabHalf(1), stabHalf(-1)]), L.belly, PAINT), 0.4));
+  for (const side of [-1, 1]) {
+    const end = banded(plate([[3.4, -2.6], [-1, -3.6], [-3.6, -2.4], [-5.6, 5], [-3, 5.4], [0.8, 3]], 0.8, 0.3), (p) => p.y, [2, 3], (_p, y, out) => out.set(y > 3 ? L.stripe : y > 2 ? L.belly : L.body));
+    const m = ink(part(end, 0xffffff, PAINT, -43.6, 9.4, side * 12.6), 0.4);
+    m.rotation.x = side * 0.1;
+    body.add(m);
+  }
+
+  // -- Skids: tubes with shoes, steps and folded floats ----------------------
   const skids = new THREE.Group();
   body.add(skids);
   for (const side of [-1, 1]) {
-    const path = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-22, -15, side * 11),
-      new THREE.Vector3(0, -15.2, side * 11),
-      new THREE.Vector3(15, -15, side * 11),
-      new THREE.Vector3(20.5, -12.8, side * 11),
-      new THREE.Vector3(22, -10.5, side * 11),
-    ]);
-    skids.add(new THREE.Mesh(new THREE.TubeGeometry(path, 32, 1.2, 10, false), toon(DARK)));
-    skids.add(mesh(new THREE.SphereGeometry(1.2, 10, 8), DARK, -22, -15, side * 11));
+    const z = side * 11.4;
+    add(tube([[-22.4, -15, z], [-10, -15.1, z], [8, -15.1, z], [16, -14.9, z], [20.4, -13, z], [22.4, -10.4, z]], 1.1, 34, 10), L.dark, METAL, 0, 0, 0, skids);
+    add(tube([[-18, -16, z], [0, -16.05, z], [13, -16, z]], 0.5, 12, 6, { squash: 1.6 }), 0x8a8f99, METAL, 0, 0, 0, skids);
+    // Emergency floats, packed along the skids.
+    for (const [x, l] of [[11, 8.4], [-15.4, 8.4]]) {
+      add(new THREE.CapsuleGeometry(1.55, l - 3, 6, 12).rotateZ(Math.PI / 2), L.accent, PAINT, x, -12.9, z + side * 0.2, skids);
+      for (const dx of [-2.4, 0, 2.4]) add(new THREE.TorusGeometry(1.6, 0.18, 5, 14).rotateY(Math.PI / 2), L.dark, {}, x + dx, -12.9, z + side * 0.2, skids);
+    }
+    // Step along the cabin door.
+    add(block(17, 0.6, 2.4, 0.25).translate(-3, -12.6, side * 13.2), L.dark, METAL, 0, 0, 0, skids);
+    for (let k = 0; k < 8; k++) add(block(0.35, 0.2, 2.2, 0.05).translate(-10 + k * 2, -12.2, side * 13.2), 0x8a8f99, METAL, 0, 0, 0, skids);
   }
-  for (const x of [-10, 9]) {
-    const cross = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(x, -15, -11),
-      new THREE.Vector3(x + 0.5, -10, -10),
-      new THREE.Vector3(x + 1, -9.5, 0),
-      new THREE.Vector3(x + 0.5, -10, 10),
-      new THREE.Vector3(x, -15, 11),
-    ]);
-    skids.add(new THREE.Mesh(new THREE.TubeGeometry(cross, 20, 0.9, 8, false), toon(DARK)));
+  for (const x of [-9.4, 8.6]) {
+    add(tube([[x, -15, -11.4], [x + 0.3, -12.6, -11], [x + 0.6, -10.4, -7.6], [x + 0.6, -10.2, 0], [x + 0.6, -10.4, 7.6], [x + 0.3, -12.6, 11], [x, -15, 11.4]], 0.95, 28, 8, { squash: 1.4 }), L.dark, METAL, 0, 0, 0, skids);
   }
 
-  // Door rail, handles, steps.
+  // -- Doors, hoist and fittings ---------------------------------------------
   for (const side of [-1, 1]) {
-    const z = side * 12.15;
-    body.add(rod(new THREE.Vector3(-15, 10.6, z), new THREE.Vector3(-2, 10.8, z), 0.35, METAL, 6));
-    body.add(mesh(new RoundedBoxGeometry(2.6, 0.7, 0.7, 1, 0.3), METAL, -6, 1, side * 12.25));
-    body.add(mesh(new RoundedBoxGeometry(9, 0.8, 2.6, 1, 0.3), DARK, -8, -10.6, side * 12.6));
+    const on = (x: number, y: number, lift = 0.35) => FUSELAGE.side(x, y, side, lift);
+    // Sliding door rail and handles.
+    add(tube([on(1, 11.6), on(-6, 11.5), on(-14, 11.2), on(-20, 10.6)], 0.36, 14, 6), L.metal, CHROME);
+    for (const [x, y] of [[0.2, -1.6], [4.4, -2.6]]) add(tube([on(x + 1.1, y, 0.1), on(x + 0.9, y, 0.8), on(x - 0.9, y, 0.8), on(x - 1.1, y, 0.1)], 0.22, 8, 5), L.metal, CHROME);
+    // Hinges of the front door.
+    for (const y of [8.4, -5.4]) add(block(1, 1.4, 0.6, 0.2), L.dark, METAL, 22.4 - (y > 0 ? 3 : 0), y - (y > 0 ? 1.4 : 0), on(22.4 - (y > 0 ? 3 : 0), y - (y > 0 ? 1.4 : 0)).z);
+    // Pitot tube, mirror and windscreen wiper.
+    add(tube([on(27, -1.6, 0), on(27.4, -1.4, 1.2), v3(31.5, -1.2, on(27.4, -1.4, 1.2).z)], 0.2, 8, 5), L.metal, CHROME);
+    const w0 = FUSELAGE.point(27.6, side * 0.1).addScaledVector(FUSELAGE.normal(27.6, side * 0.1), 0.3);
+    const w1 = FUSELAGE.point(20, side * 0.19).addScaledVector(FUSELAGE.normal(20, side * 0.19), 0.4);
+    add(rodGeo(w0, w1, 0.13, 5), 0x1c1d23);
+    // Position lights on the cabin side, red to port and green to starboard.
+    add(ball(0.75, 10, 8, [1.4, 1, 0.8]).translate(0, 0, 0), side > 0 ? 0x4aff7a : 0xff4a3a, { glow: 1 }, ...on(-15.2, -4.4, 0.2).toArray());
   }
-
-  // Rescue hoist on the starboard side above the door.
+  // Hoist over the starboard door: arm, drum housing, motor, pulley.
   const hoistTip = new THREE.Vector3(-8.5, 11.5, 19.5);
-  body.add(rod(new THREE.Vector3(-8.5, 15, 7), new THREE.Vector3(-8.5, 15.6, 19), 1.1, METAL));
-  body.add(rod(new THREE.Vector3(-8.5, 12.5, 12.4), new THREE.Vector3(-8.5, 15.2, 17), 0.6, METAL));
-  body.add(mesh(new THREE.CylinderGeometry(2.2, 2.2, 4.6, 16).rotateX(Math.PI / 2), 0xffd23f, -8.5, 15.6, 14.4));
-  body.add(mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.6, 16).rotateX(Math.PI / 2), DARK, -8.5, 15.6, 12));
-  body.add(mesh(new THREE.TorusGeometry(1.6, 0.45, 8, 16), DARK, -8.5, 13.8, 19.4));
+  add(tube([[-8.5, 14.6, 8.4], [-8.5, 17, 11], [-8.5, 17.2, 15], [-8.5, 16, 19.4]], (t) => 1.15 - 0.35 * t, 14, 8), L.belly, PAINT);
+  add(rodGeo([-8.5, 11.6, 12.4], [-8.5, 16.2, 16], 0.5, 7), L.metal, CHROME);
+  body.add(ink(part(new THREE.CapsuleGeometry(2.3, 3.4, 6, 14).rotateX(Math.PI / 2), L.accent, PAINT, -8.5, 15.4, 13.2), 0.35));
+  for (const z of [11.6, 14.8]) add(new THREE.TorusGeometry(2.34, 0.22, 5, 18), L.dark, METAL, -8.5, 15.4, z);
+  add(new THREE.CylinderGeometry(1.1, 1.1, 2.6, 10).rotateZ(Math.PI / 2), L.dark, METAL, -6, 15.6, 13);
+  add(torus(1.5, 0.42, 18, 7).rotateY(0), L.dark, METAL, -8.5, 14.2, 19.5);
+  add(new THREE.CylinderGeometry(1.2, 1.2, 0.5, 14).rotateX(Math.PI / 2), L.metal, CHROME, -8.5, 14.2, 19.5);
+  add(boxes([[-8.5, 14.8, 18.9, 0.7, 3, 0.3], [-8.5, 14.8, 20.1, 0.7, 3, 0.3]], L.accent, PAINT).geometry, L.accent, PAINT);
 
-  // Searchlight and FLIR ball under the nose, antennas, pitot tubes, mirror.
-  const lamp = mesh(new THREE.SphereGeometry(2.4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), DARK, 14, -10.8, 4);
-  lamp.rotation.z = Math.PI;
-  body.add(lamp);
-  body.add(mesh(new THREE.CircleGeometry(2, 16).rotateX(Math.PI / 2), 0xfff6c8, 14, -11, 4));
-  body.add(mesh(new THREE.SphereGeometry(2.4, 16, 12), 0xd8dbe0, 22, -7.5, -2));
-  body.add(mesh(new THREE.CircleGeometry(1.2, 14).rotateY(Math.PI / 2), 0x14151a, 24.4, -7.5, -2));
-  body.add(rod(new THREE.Vector3(-26, 10.4, 0), new THREE.Vector3(-33, 17, 0), 0.3, DARK, 5));
-  body.add(rod(new THREE.Vector3(-5, -11.5, 0), new THREE.Vector3(-5, -14.5, 0), 0.3, DARK, 5));
-  for (const side of [-1, 1]) body.add(rod(new THREE.Vector3(24, 2, side * 4), new THREE.Vector3(29.5, 2.2, side * 4), 0.25, METAL, 5));
+  // Searchlight, camera ball, wire cutters, aerials.
+  add(lathe(smooth([[2.3, 0], [2.4, 1.2], [1.6, 2.6], [0, 3]], 8), 16), L.dark, METAL, 13, -13.8, 4.6);
+  add(new THREE.CylinderGeometry(2, 2, 0.2, 18), 0xfff2c4, { glow: 1 }, 13, -13.85, 4.6);
+  add(rodGeo([13, -11, 4.6], [13, -9.6, 4.6], 0.7, 8), L.dark, METAL);
+  add(ball(2.3, 18, 12), 0xe4e7ec, METAL, 23.4, -11.6, -2.4);
+  add(new THREE.CylinderGeometry(1.2, 1.4, 1.6, 12), L.dark, METAL, 23.4, -9.8, -2.4);
+  add(new THREE.CylinderGeometry(1, 1, 0.5, 14).rotateZ(Math.PI / 2), 0x14161c, { gloss: 0.95 }, 25.5, -11.8, -2.4);
+  add(new THREE.CylinderGeometry(0.4, 0.4, 0.5, 10).rotateZ(Math.PI / 2), 0xc4261d, { gloss: 0.9 }, 25.2, -10.6, -1.6);
+  add(plate([[0, 0], [3.6, 0], [4.8, 4.4], [4.2, 4.6]], 0.4, 0.1), L.dark, METAL, 12.6, 12.7, 0);
+  add(plate([[0, 0], [2.6, 0], [4.8, -3.6], [4.2, -3.8]], 0.4, 0.1), L.dark, METAL, 24.6, -10.2, 0);
+  add(plate([[0, 0], [2.8, 0], [1, 4], [0, 4]], 0.4, 0.12), L.belly, PAINT, -32, 11.2, 0);
+  add(plate([[0, 0], [2.4, 0], [0.6, -3], [-0.2, -3]], 0.4, 0.12), L.belly, PAINT, -2, -11.8, 0);
+  add(tube([[-34, 11, 1.4], [-34, 13.4, 1.6], [-50, 13.6, 1.4], [-50, 11.4, 1]], 0.14, 20, 5, { tension: 0.1 }), L.metal, CHROME);
 
-  // Lights.
+  // -- Lights ----------------------------------------------------------------
   const light = (color: number, x: number, y: number, z: number, r = 1.1) => {
     const l = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color }));
     l.position.set(x, y, z);
@@ -399,46 +584,74 @@ export function buildCopter(): CopterModel {
     body.add(l);
     return l;
   };
-  light(0xff3030, -49.5, 13.5, -11.6, 0.9);
-  light(0x30ff60, -49.5, 13.5, 11.6, 0.9);
-  const strobe = [light(0xffffff, -57, 26.6, 0, 0.9), light(0xffffff, 2, -12, 0, 0.8)];
-  const beacon = light(0xff3030, -16, 19.6, 0, 1.2);
+  add(new THREE.CylinderGeometry(1.2, 1.4, 0.8, 12), L.dark, METAL, -20, 18.1, 0);
+  const strobe = [light(0xffffff, -70.6, 35.4, 0, 0.8), light(0xffffff, 2, -12.7, 0, 0.8)];
+  const beacon = light(0xff3030, -20, 19, 0, 1.1);
 
-  // Markings: RESCUE on the boom, registration on the fin.
-  for (const side of [-1, 1]) {
-    body.add(label('RESCUE', '#ffffff', '#7a2a10', -38, 8.3, side * 3.6, side, 15, 3.6));
-    body.add(label('RB-01', '#2a2d38', '', -61, 16, side * 1.3, side, 7, 2.2));
-  }
-  body.add(label('✚', '#e8262b', '#ffffff', -5, 15.6, 7.6, 1, 4, 4));
-  body.add(label('✚', '#e8262b', '#ffffff', -5, 15.6, -7.6, -1, 4, 4));
-
-  addOutline(hull, 1);
-  addOutline(deck, 0.7);
-  addOutline(fin, 0.7);
-  addOutline(stab, 0.5);
-  shadows(root, true, false);
-  rotorDisc.castShadow = false;
   const damage = damageMarks(body);
-  // Merge what moves together (hull, each blade, tail rotor, skids, fin). The
+  // Merge what moves together (body, each blade, tail rotor, skids, fin). The
   // lights, the rotor disc, the flames and the damage marks stay on their own:
   // they are switched on and off while flying.
   const arms = rotor.children.filter((c) => c.children.length > 0);
-  mergeRigid(root, [body, rotor, ...arms, tailRotor, skids, fin], [...strobe, beacon]);
-  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, damage, exhaustFire };
+  finish(root, { joints: [body, rotor, ...arms, tailRotor, skids, fin, crew], skip: [...strobe, beacon], cell: 1.35, shade: 0.55 });
+  rotorDisc.castShadow = false;
+  glass.castShadow = false;
+  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, damage, exhaustFire };
 }
 
-/** A point on the hull at station x and angle a (0 = starboard, PI/2 = top), with its outward normal. */
-function hullPoint(x: number, a: number): { p: THREE.Vector3; n: THREE.Vector3 } {
-  const [hw, top, bot] = sampleStations(x);
-  const n = 3.2;
-  const cy = (top + bot) / 2;
-  const hh = Math.max(0.3, (top - bot) / 2);
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  const z = hw * Math.sign(c) * Math.pow(Math.abs(c), 2 / n);
-  const y = cy + hh * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
-  const normal = new THREE.Vector3(0, s / Math.max(0.3, hh), c / Math.max(0.3, hw)).normalize();
-  return { p: new THREE.Vector3(x, y, z).addScaledVector(normal, 0.15), n: normal };
+let disc: THREE.CanvasTexture | null = null;
+/** Blurred blades: faint streaks, denser at the root, with the yellow tips as a thin ring. */
+function discTexture(): THREE.CanvasTexture {
+  if (disc) return disc;
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+  grad.addColorStop(0, 'rgba(40,43,54,0.9)');
+  grad.addColorStop(0.25, 'rgba(40,43,54,0.55)');
+  grad.addColorStop(0.86, 'rgba(40,43,54,0.8)');
+  grad.addColorStop(0.93, 'rgba(255,214,90,1)');
+  grad.addColorStop(0.985, 'rgba(255,214,90,0.9)');
+  grad.addColorStop(1, 'rgba(255,214,90,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 512);
+  disc = new THREE.CanvasTexture(c);
+  disc.colorSpace = THREE.SRGBColorSpace;
+  return disc;
+}
+
+/** A patch lying on the fuselage: a disc in (x, way round) lifted just off the skin. */
+function patch(x: number, s: number, r: number, seed: number): THREE.BufferGeometry {
+  const [hw, top, bot] = FUSELAGE.at(x);
+  // Way round per px, from the section's girth.
+  const k = 1 / (((hw + (top - bot) / 2) / 2) * Math.PI);
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const n = 14;
+  const rings = 3;
+  for (let i = 0; i <= rings; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = (j / n) * Math.PI * 2;
+      const wob = 1 + 0.28 * Math.sin(a * 3 + seed) + 0.16 * Math.sin(a * 5 - seed * 2);
+      const q = (i / rings) * r * (i === rings ? wob : 1);
+      const px = Math.min(28, Math.max(-54, x + Math.cos(a) * q));
+      const w = s + Math.sin(a) * q * k;
+      const p = FUSELAGE.point(px, w).addScaledVector(FUSELAGE.normal(px, w), 0.16);
+      pos.push(p.x, p.y, p.z);
+      col.push(1, 1, 1, i === rings ? 0 : 1);
+    }
+  }
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = i * n + j;
+      const b = i * n + ((j + 1) % n);
+      idx.push(a, b, a + n, b, b + n, a + n);
+    }
+  }
+  const g = geometry(pos, idx);
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  return g;
 }
 
 /**
@@ -448,121 +661,38 @@ function hullPoint(x: number, a: number): { p: THREE.Vector3; n: THREE.Vector3 }
  */
 function damageMarks(body: THREE.Group): { mesh: THREE.Object3D; from: number }[] {
   const marks: { mesh: THREE.Object3D; from: number }[] = [];
-  const soot = new THREE.MeshBasicMaterial({ color: 0x2a2420, transparent: true, opacity: 0.55, depthWrite: false });
-  const dent = new THREE.MeshBasicMaterial({ color: 0x8a3a1a, transparent: true, opacity: 0.5, depthWrite: false });
-  const crack = new THREE.MeshBasicMaterial({ color: 0xe8f6ff });
+  const soot = new THREE.MeshBasicMaterial({ color: 0x211c1a, vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide });
+  const dent = new THREE.MeshBasicMaterial({ color: 0x6b3018, vertexColors: true, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
+  const crack = new THREE.MeshBasicMaterial({ color: 0xf2fbff });
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const spots: [number, number, number, THREE.Material][] = [];
   for (let i = 0; i < 14; i++) {
     const x = -50 + rand() * 72;
-    const side = rand() < 0.5 ? 0 : Math.PI;
-    const a = side + (rand() - 0.5) * 1.6;
-    spots.push([x, a, 1.4 + rand() * 2.4, i % 3 === 0 ? dent : soot]);
-  }
-  spots.forEach(([x, a, r, mat], i) => {
-    const { p, n } = hullPoint(x, a);
-    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 10), mat);
-    m.position.copy(p);
-    m.lookAt(p.clone().add(n));
-    m.scale.set(1, 0.6 + (i % 4) * 0.15, 1);
+    const side = rand() < 0.5 ? 1 : -1;
+    const m = new THREE.Mesh(patch(x, side * (0.24 + rand() * 0.42), 1.8 + rand() * 2.8, i), i % 3 === 0 ? dent : soot);
     m.userData.noOutline = true;
     body.add(m);
     marks.push({ mesh: m, from: 12 + i * 5 });
-  });
-  // Cracks across the windscreen, on both sides of the nose.
+  }
+  // Cracks across the windscreen, on both sides of the nose: rays from the hit with a web between them.
   for (const side of [1, -1]) {
-    const g = new THREE.Group();
-    const origin = hullPoint(20, side > 0 ? 0.45 : Math.PI - 0.45);
-    for (let k = 0; k < 5; k++) {
-      const len = 2.5 + k * 0.8;
-      const line = new THREE.Mesh(new THREE.BoxGeometry(len, 0.18, 0.18).translate(len / 2, 0, 0), crack);
-      line.rotation.set(0, 0, (k / 5) * Math.PI * 2 + 0.3);
-      line.userData.noOutline = true;
-      g.add(line);
+    const lines: THREE.BufferGeometry[] = [];
+    const on = (x: number, s: number) => FUSELAGE.point(x, s).addScaledVector(FUSELAGE.normal(x, s), 0.2);
+    const cx = 22;
+    const cs = side * 0.2;
+    const ray = (a: number, r: number) => on(cx + Math.cos(a) * r, cs + Math.sin(a) * r * 0.03);
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * Math.PI * 2 + 0.3;
+      const len = 2.6 + ((k * 37) % 5) * 0.6;
+      lines.push(tube([ray(a, 0), ray(a + 0.12, len * 0.5), ray(a - 0.05, len)], (t) => 0.13 * (1 - t * 0.7), 5, 4));
+      const b = ((k + 1) / 7) * Math.PI * 2 + 0.3;
+      lines.push(rodGeo(ray(a, 1.3), ray(b, 1.4), 0.07, 4));
     }
-    g.position.copy(origin.p);
-    g.lookAt(origin.p.clone().add(origin.n));
-    body.add(g);
-    marks.push({ mesh: g, from: 45 });
+    const m = new THREE.Mesh(join(lines), crack);
+    m.userData.noOutline = true;
+    body.add(m);
+    marks.push({ mesh: m, from: 45 });
   }
   for (const m of marks) m.mesh.visible = false;
   return marks;
-}
-
-/** A flat text label just off a side of the hull (side +1 starboard, -1 port). */
-function label(text: string, fill: string, stroke: string, x: number, y: number, z: number, side: number, w: number, h: number): THREE.Mesh {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = Math.round((512 * h) / w);
-  const ctx = canvas.getContext('2d')!;
-  ctx.font = `900 ${Math.floor(canvas.height * 0.8)}px Arial Black, Arial, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  if (stroke) {
-    ctx.lineWidth = canvas.height * 0.12;
-    ctx.strokeStyle = stroke;
-    ctx.strokeText(text, canvas.width / 2, canvas.height / 2 + 2);
-  }
-  ctx.fillStyle = fill;
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  const m = new THREE.Mesh(
-    new THREE.PlaneGeometry(w, h),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.FrontSide }),
-  );
-  m.position.set(x, y, z);
-  m.rotation.y = side > 0 ? 0 : Math.PI;
-  m.userData.noOutline = true;
-  return m;
-}
-
-
-/**
- * Repaints a copter built by buildCopter in another livery (YellowCopter.ls
- * flies a yellow one): the orange body and its darker trim are swapped in the
- * baked vertex colours and in any material that still carries them.
- */
-export function repaintCopter(model: CopterModel, body: number, trim: number): void {
-  const pairs: [THREE.Color, THREE.Color][] = [
-    [ORANGE, new THREE.Color(body)],
-    [ORANGE_DARK, new THREE.Color(trim)],
-  ];
-  const close = (r: number, g: number, b: number, c: THREE.Color) =>
-    Math.abs(r - c.r) < 0.02 && Math.abs(g - c.g) < 0.02 && Math.abs(b - c.b) < 0.02;
-  model.root.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    const col = m.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
-    if (col) {
-      // Geometry may be shared with the player's copter: repaint a copy.
-      m.geometry = m.geometry.clone();
-      const a = m.geometry.getAttribute('color') as THREE.BufferAttribute;
-      for (let i = 0; i < a.count; i++) {
-        for (const [from, to] of pairs) {
-          if (close(a.getX(i), a.getY(i), a.getZ(i), from)) {
-            a.setXYZ(i, to.r, to.g, to.b);
-            break;
-          }
-        }
-      }
-      a.needsUpdate = true;
-    }
-    const mats = Array.isArray(m.material) ? m.material : [m.material];
-    const out = mats.map((mat) => {
-      const c = (mat as THREE.MeshToonMaterial).color;
-      if (!c) return mat;
-      for (const [from, to] of pairs) {
-        if (close(c.r, c.g, c.b, from)) {
-          const copy = (mat as THREE.MeshToonMaterial).clone();
-          copy.color.copy(to);
-          return copy;
-        }
-      }
-      return mat;
-    });
-    m.material = Array.isArray(m.material) ? out : out[0];
-  });
 }
