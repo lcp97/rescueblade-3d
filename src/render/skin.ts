@@ -243,6 +243,9 @@ export class Sheet {
   }
 
   /** Frees the textures. */
+  /** How many aircraft wear it. */
+  users = 0;
+
   dispose(): void {
     this.map.dispose();
     this.gloss.dispose();

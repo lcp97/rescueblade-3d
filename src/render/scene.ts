@@ -21,6 +21,7 @@ import { SnowLayer } from './snow';
 import { ArcticLayer } from './arctic';
 import { VolcanoLayer } from './volcano';
 import { buildWorld, Gull, setReach, SWAY, WorldView } from './world';
+import { Garage } from './garage';
 import { liveryOf } from './liveries';
 import { Wreck, WreckKind } from './wreck';
 import { Cascades, PostFx } from './post';
@@ -155,14 +156,10 @@ export class SceneView {
   private lastHeading = 0;
   /** Copters in earlier skins, freed once a frame was drawn with the new one, so its shaders are found ready. */
   private retired: CopterModel[] = [];
-  /**
-   * The workshop and the prizes: the camera shows off the copter from close by,
-   * in this part of the screen (shares of its width and height). Null to fly.
-   */
-  showcase: { x: number; y: number; w: number; h: number } | null = null;
-  /** Which side of the copter the showcase looks at, and how far it has swung. */
-  private showSide = 0;
-  private showTime = 0;
+  /** The workshop, built the first time it is opened. */
+  private hangar: Garage | null = null;
+  /** The workshop while it is on the screen, instead of the level. */
+  garage: Garage | null = null;
 
   constructor(canvas: HTMLCanvasElement, private game: Game, skin: string) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -253,6 +250,24 @@ export class SceneView {
     this.scene.add(this.copter.root);
     this.wreck.setModel(this.copter);
     this.cascades?.scan();
+  }
+
+  /** Shows the workshop instead of the level, with the helicopter in this skin. */
+  openGarage(skin: string): void {
+    if (!this.hangar) {
+      this.hangar = new Garage(skin);
+      this.hangar.resize(this.width / this.height);
+    }
+    this.hangar.setQuality(this.quality);
+    this.hangar.paint(skin, false);
+    this.hangar.enter();
+    this.garage = this.hangar;
+  }
+
+  closeGarage(): void {
+    this.garage = null;
+    // The level's camera starts in place too.
+    this.camInit = false;
   }
 
   private buildPickups(): void {
@@ -562,6 +577,7 @@ export class SceneView {
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 1 ? 75 : 60;
     this.camera.updateProjectionMatrix();
+    this.hangar?.resize(w / h);
     this.cascades?.resize();
   }
 
@@ -576,6 +592,10 @@ export class SceneView {
    * anyway). Without it each one would be waited for in turn when first seen.
    */
   async ready(): Promise<void> {
+    if (this.garage) {
+      await Promise.race([this.garage.compile(this.renderer), new Promise((r) => setTimeout(r, 8000))]);
+      return;
+    }
     this.cascades?.scan();
     const old = this.renderer.getRenderTarget();
     // Shaders differ between the canvas and the buffer of the effects.
@@ -587,6 +607,11 @@ export class SceneView {
 
   /** Draws one frame, interpolating everything that moves between two ticks. */
   render(prev: Snapshot, cur: Snapshot, alpha: number, dt: number): void {
+    if (this.garage) {
+      this.garage.update(dt);
+      this.garage.render(this.renderer);
+      return;
+    }
     const g = this.game;
     this.time += dt;
     const { motion } = this;
@@ -657,7 +682,7 @@ export class SceneView {
     // Smoke: thin grey wisps from 40% damage, then the thick black smoke of
     // Smoke.ls above 70%; at 80% (critical) it pours out of both exhausts,
     // with flames.
-    if (c.damage > 40 && !this.wreck.active && !this.showcase) {
+    if (c.damage > 40 && !this.wreck.active) {
       const critical = c.damage >= 80 && g.mission !== 'briefing';
       m.root.updateMatrixWorld(true);
       const back = new THREE.Vector3(-1, 0.15, 0).transformDirection(m.body.matrixWorld);
@@ -672,7 +697,7 @@ export class SceneView {
       });
     }
     // Visible damage: marks past their level, a rattling fin when it is bad.
-    for (const d of m.damage) d.mesh.visible = c.damage >= d.from && !this.showcase;
+    for (const d of m.damage) d.mesh.visible = c.damage >= d.from;
     m.fin.rotation.x = c.damage > 60 && engineOn ? Math.sin(this.time * 47) * 0.05 * ((c.damage - 60) / 40) : 0;
     this.wreck.update(dt);
     // Buoys: bob with the swell and tip over with their sway.
@@ -717,9 +742,7 @@ export class SceneView {
       const f = this.wreck.focus;
       const pull = 1 + 0.45 * Math.min(1, this.wreck.t / 2.5);
       this.updateCamera(f.x, f.y, f.z, this.wreckHeading + this.wreck.t * 0.22, dt, pull);
-    } else if (this.showcase) this.showOff(this.showcase, x, y, z, heading, dt);
-    else {
-      this.showSide = 0;
+    } else {
       this.updateCamera(x, y, z, heading, dt);
     }
 
@@ -1151,51 +1174,6 @@ export class SceneView {
       }
     }
     return false;
-  }
-
-  /** Camera of the showcase: a slow swing along one side of the copter, which fills the free part of the screen. */
-  private showOff(free: { x: number; y: number; w: number; h: number }, x: number, y: number, z: number, heading: number, dt: number): void {
-    const cam = this.camera;
-    const tan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-    // The rotor needs about 118 px across, the copter 70 px in height.
-    const dist = THREE.MathUtils.clamp(Math.max(59 / (tan * cam.aspect * free.w), 35 / (tan * free.h)), 80, 420);
-    const spot = (side: number, swing: number) => {
-      const a = heading + side * (0.95 + swing);
-      return new THREE.Vector3(x + Math.cos(a) * dist, y + dist * 0.24, z + Math.sin(a) * dist);
-    };
-    if (!this.showSide) {
-      // The side with the clearer view; of two clear ones, the one that looks inland.
-      const room = (side: number) => {
-        const p = spot(side, 0);
-        const open = !this.unblock(x, y + 6, z, p.clone());
-        return (open ? 1e6 : 0) + Math.hypot(p.x, p.z);
-      };
-      this.showSide = room(1) >= room(-1) ? 1 : -1;
-      this.showTime = 0;
-    }
-    this.showTime += dt;
-    const want = spot(this.showSide, 0.42 * Math.sin(this.showTime * 0.35));
-    want.y = Math.max(want.y, Math.max(this.game.island.terrainHeight(want.x, want.z), 0) + 12);
-    this.unblock(x, y + 6, z, want);
-    // Aim beside the copter, so that it stands in the middle of the free part.
-    const ahead = new THREE.Vector3(x, y + 4, z).sub(want);
-    const depth = ahead.length();
-    const right = new THREE.Vector3().crossVectors(ahead, new THREE.Vector3(0, 1, 0)).normalize();
-    const up = new THREE.Vector3().crossVectors(right, ahead).normalize();
-    const look = new THREE.Vector3(x, y + 4, z)
-      .addScaledVector(right, -(free.x + free.w / 2 - 0.5) * 2 * tan * cam.aspect * depth)
-      .addScaledVector(up, (free.y + free.h / 2 - 0.5) * 2 * tan * depth);
-    if (!this.camInit) {
-      this.cut = true;
-      this.camPos.copy(want);
-      this.camLook.copy(look);
-      this.camInit = true;
-    }
-    this.camPos.lerp(want, 1 - Math.exp(-dt * 5));
-    this.camLook.lerp(look, 1 - Math.exp(-dt * 7));
-    cam.position.copy(this.camPos);
-    cam.lookAt(this.camLook);
-    this.cameraYaw = Math.atan2(this.camLook.z - this.camPos.z, this.camLook.x - this.camPos.x);
   }
 
   private updateCamera(x: number, y: number, z: number, heading: number, dt: number, pull = 1): void {

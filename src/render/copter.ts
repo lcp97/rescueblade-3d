@@ -356,6 +356,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   const body = new THREE.Group();
   root.add(body);
   const sheet = paintSheet(L);
+  sheet.users++;
   const paint: Look = { gloss: L.gloss ?? PAINT.gloss, glow: L.glow };
   const add = (geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, look: Look = {}, x = 0, y = 0, z = 0, to: THREE.Object3D = body): THREE.Mesh => {
     const m = part(geo, color, look, x, y, z);
@@ -630,8 +631,9 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   const dispose = () => {
     root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     for (const m of [skin, inkMat, glassMat, rotorDisc.material]) (m as THREE.Material).dispose();
-    // Painted afresh if this livery is worn again.
-    if (sheets.get(L.name) === sheet) sheets.delete(L.name);
+    // The last one to wear this livery: painted afresh if it is worn again.
+    if (--sheet.users > 0) return;
+    sheets.delete(L.name);
     sheet.dispose();
   };
   return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, damage, exhausts, livery: L, dispose };

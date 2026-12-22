@@ -296,14 +296,45 @@ function onAction(action: string): void {
 }
 
 function openWorkshop(): void {
-  screen = 'workshop';
-  hud.showWorkshop(skins, skins.equipped);
+  toGarage(() => {
+    screen = 'workshop';
+    hud.showWorkshop(skins, skins.equipped);
+  });
+}
+
+/** Goes to the workshop; the first time, it takes a moment to build. */
+let garageBuilt = false;
+function toGarage(then: () => void): void {
+  const go = () => {
+    view.openGarage(skins.equipped);
+    garageBuilt = true;
+    then();
+  };
+  if (garageBuilt) {
+    go();
+    return;
+  }
+  hud.hidePanel();
+  sound.stopAll();
+  getReady(go);
+}
+
+/** Another skin on the helicopter in the workshop, sprayed on by the mechanic. */
+function spray(id: string, mine: boolean): void {
+  const garage = view.garage;
+  if (!garage) return;
+  if (garage.skin !== id) {
+    sound.play('steam', 12, { volume: 0.45 });
+    setTimeout(() => sound.stop(12), 1150);
+  }
+  garage.paint(id, true, mine);
 }
 
 /** A skin picked in the workshop: worn at once when it may be, else only looked at. */
 function pickSkin(id: string): void {
-  if (canWear(skins, id)) wearSkin(id);
-  view.setSkin(id);
+  const mine = canWear(skins, id);
+  if (mine) wearSkin(id);
+  spray(id, mine);
   hud.markSkin(skins, id);
 }
 
@@ -311,7 +342,6 @@ function wearSkin(id: string): void {
   skins.equipped = id;
   skins.fresh = skins.fresh.filter((f) => f !== id);
   saveSkins(skins);
-  view.setSkin(id);
 }
 
 /** Opens the mission's chests and what its deeds earned. Saved at once, shown later. */
@@ -328,11 +358,15 @@ function collectPrizes(chests: number): void {
 
 /** Shows a prize: the closed chest for a moment, then the copter in the skin it held. After the last, the debrief again. */
 function showPrize(i: number): void {
+  if (!view.garage && prizes[i]) {
+    toGarage(() => showPrize(i));
+    return;
+  }
   prizeAt = i;
   const turn = ++reveals;
   const prize = prizes[i];
   if (!prize) {
-    view.setSkin(skins.equipped);
+    leaveGarage();
     showDebrief();
     return;
   }
@@ -340,10 +374,16 @@ function showPrize(i: number): void {
   sound.play('grab-treasure', 4);
   setTimeout(() => {
     if (turn !== reveals) return;
-    view.setSkin(prize.skin.id);
+    spray(prize.skin.id, true);
     hud.showLoot(prize, i, prizes.length, true);
     sound.play(prize.isNew ? 'get-treasure' : 'points', 3);
   }, 1100);
+}
+
+/** Back to the level, where the copter now wears the skin that was chosen. */
+function leaveGarage(): void {
+  view.closeGarage();
+  view.setSkin(skins.equipped);
 }
 
 function showDebrief(): void {
@@ -352,8 +392,7 @@ function showDebrief(): void {
 }
 
 function back(): void {
-  // A skin that was only looked at comes off again.
-  if (screen === 'workshop') view.setSkin(skins.equipped);
+  if (screen === 'workshop') leaveGarage();
   // Noted when the page is closed, so news cut short by a reload shows again.
   if (screen === 'news') markNewsSeen();
   if (screen === 'controls' && controlsFrom === 'options') {
@@ -372,7 +411,7 @@ document.getElementById('panel')!.addEventListener('input', (e) => {
     // Off again: back to a skin that was really won.
     skins = sanitizeSkins({ ...skins, all: (el as HTMLInputElement).checked });
     saveSkins(skins);
-    view.setSkin(skins.equipped);
+    if (view.garage?.skin !== skins.equipped) spray(skins.equipped, true);
     hud.showWorkshop(skins, skins.equipped);
     document.querySelector<HTMLElement>('#panel [data-unlock-skins]')?.focus({ preventScroll: true });
     return;
@@ -503,7 +542,7 @@ function newGame(m: GameMode, def: LevelDef = level): void {
   prizes = [];
   prizeAt = -1;
   reveals++;
-  view.setSkin(skins.equipped);
+  leaveGarage();
   failShown = false;
   nextFlames = Infinity;
   if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
@@ -789,7 +828,7 @@ function frame(now: number): void {
     hud.toast(mode === 'chase' ? 'Chase camera' : mode === 'high' ? 'High camera' : 'Side camera (classic)');
   }
 
-  document.getElementById('hud')!.classList.toggle('menu', screen !== 'level');
+  document.getElementById('hud')!.classList.toggle('menu', screen !== 'level' || !!view.garage);
   const panelOpen = !document.getElementById('panel')!.hidden;
   document.body.classList.toggle('panel-open', panelOpen);
   // A panel hides the touch controls: let go of the sticks, or they stay pushed.
@@ -854,10 +893,10 @@ function frame(now: number): void {
   const c = game.copter;
   // Remake: a siren while the damage is critical.
   sound.setAlarm(screen === 'level' && game.mission === 'running' && c.damage >= MISSION.highDamagePercent && c.damage < 100);
-  sound.setEngine(game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
+  sound.setEngine(!view.garage && game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
   // Remake: the gale at the end of the map howls, and each gust shakes the gamepad or the phone.
   const gale = game.gale();
-  const blown = screen === 'level' && game.mission !== 'briefing';
+  const blown = screen === 'level' && !view.garage && game.mission !== 'briefing';
   sound.setGale(blown ? gale.strength : 0, gale.gust);
   const gusting = gale.gust > 0.45;
   if (gusting && !wasGusting && blown && !paused && gale.strength > 0.25 && c.damage < 100) input.rumble(0.3 * gale.strength, 450);
@@ -865,7 +904,7 @@ function frame(now: number): void {
   const l = view.listener();
   sound.setListener(l.pos, l.forward);
   // Hose loop while spraying, and the crackle of the nearest fire (Flames.ls channel 2).
-  if (screen === 'level' && !paused) {
+  if (screen === 'level' && !view.garage && !paused) {
     if (game.hose.spraying) sound.play('hose', 8, { ifFree: true });
     // Lightning.ls keeps the storm wind howling on its channel.
     if (game.level.storm) sound.play('storm-wind', 10, { ifFree: true, volume: 0.5 });
@@ -890,11 +929,30 @@ function frame(now: number): void {
     }
   }
 
-  // In the workshop and with the prizes, the camera shows off the copter beside the page.
-  view.showcase = screen === 'workshop' || (screen === 'level' && prizes[prizeAt]) ? hud.freeArea() : null;
+  // The workshop shows the helicopter beside the page.
+  if (view.garage) view.garage.free = hud.freeArea();
   hints.update(game, paused ? 0 : dt);
   view.render(prev, cur, acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
+}
+
+// The helicopter in the workshop turns under the mouse or a finger.
+let dragX: number | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (!view.garage) return;
+  dragX = e.clientX;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (dragX === null) return;
+  view.garage?.drag(((e.clientX - dragX) / Math.min(window.innerWidth, 900)) * 5);
+  dragX = e.clientX;
+});
+for (const type of ['pointerup', 'pointercancel'] as const) {
+  canvas.addEventListener(type, () => {
+    dragX = null;
+    view.garage?.release();
+  });
 }
 
 document.addEventListener('pointerdown', () => {
