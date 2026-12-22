@@ -418,19 +418,19 @@ export function buildCoolingTower(radius: number, height: number): THREE.Group {
   };
   const foot = height * k0;
   const prof = Array.from({ length: 31 }, (_, i) => foot + ((height - foot) * i) / 30).map((y) => [rad(y), y] as [number, number]);
-  const shell = lathe(prof, 96, 80);
+  const shell = lathe(prof, 72, 80);
   const pos = shell.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     // Slender ribs up the outside.
     const a = Math.atan2(pos.getX(i), pos.getZ(i));
-    const f = 1 + 0.006 * Math.cos(a * 48);
+    const f = 1 + 0.006 * Math.cos(a * 36);
     pos.setX(i, pos.getX(i) * f);
     pos.setZ(i, pos.getZ(i) * f);
   }
   const painted = banded(shell, (p) => p.y, [height * 0.8, height * 0.87, height * 0.935], (p, _f, o) => o.set(p.y > height * 0.935 ? RED : p.y > height * 0.87 ? 0xf6f0e2 : p.y > height * 0.8 ? RED : CONCRETE));
   shade(painted, (p, _n, o) => {
     const a = Math.atan2(p.x, p.z);
-    const rib = 0.93 + 0.07 * Math.cos(a * 48);
+    const rib = 0.93 + 0.07 * Math.cos(a * 36);
     const stain = Math.max(0, Math.sin(a * 7 + 1) * 0.6 + Math.sin(a * 17) * 0.4) * ease(height * 0.35, height, p.y) * 0.24;
     const low = ease(height * 0.34, foot, p.y) * 0.16;
     o.setRGB(rib - stain - low, rib - stain * 1.05 - low, rib - stain * 1.2 - low * 1.2);

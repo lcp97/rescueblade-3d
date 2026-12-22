@@ -61,7 +61,7 @@ export class FireLayer {
   private nozzle: THREE.Group;
   private splash: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number }[] = [];
   private flameGeo = flameGeometry();
-  private puffGeo = new THREE.IcosahedronGeometry(1, 1);
+  private puffGeo = new THREE.IcosahedronGeometry(1, 3);
 
   constructor(private scene: THREE.Scene) {
     // Nozzle under the belly: a short brass pipe that swings with the jet.

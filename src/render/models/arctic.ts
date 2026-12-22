@@ -471,7 +471,9 @@ export function buildIceberg(seed: number, radius: number, top: number): THREE.G
     for (let v = 0; v < 3; v++) col.set([c.r, c.g, c.b], (i + v) * 3);
   }
   cliff.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  root.add(ink(part(cliff, 0xffffff, { gloss: 0.55 }), 0.9));
+  const face = part(cliff, 0xffffff, { gloss: 0.55 });
+  face.userData.sheer = true;
+  root.add(ink(face, 0.9));
   // Snow: a smooth field that rounds over the brink, with wind-blown ripples and tongues down the cliff.
   const snow = [0, 0.25, 0.5, 0.72, 0.88, 0.97, 1.02, 1.01].map((k, l) =>
     corner.map((a, j) => {
@@ -483,7 +485,7 @@ export function buildIceberg(seed: number, radius: number, top: number): THREE.G
   );
   root.add(
     part(
-      shade(loft(snow), (p, m, o) => o.set(0xc3dcf4).lerp(new THREE.Color(0xfbfdff), Math.min(1, 0.3 + ease(-0.2, 0.8, m.y) * 0.6 + ease(top - 10, top, p.y) * 0.2))),
+      shade(loft(snow), (p, m, o) => o.set(0xc3dcf4).lerp(new THREE.Color(0xe8f1f9), Math.min(1, 0.3 + ease(-0.2, 0.8, m.y) * 0.6 + ease(top - 10, top, p.y) * 0.2))),
       0xffffff,
       SATIN,
     ),
@@ -509,7 +511,7 @@ export function buildIceberg(seed: number, radius: number, top: number): THREE.G
   }
   // Low drifts on the flat.
   const drifts: Geos = [];
-  for (const [a, d, r] of [[0.4, 0.45, 5], [3.9, 0.55, 6.5], [1.7, 0.62, 4.4]]) drifts.push(shade(blob(r, 2, 0.08, a, [1.5, 0.32, 1]).translate(Math.sin(a + seed) * radius * d, top + 0.6, Math.cos(a + seed) * radius * d), (_p, m, o) => o.set(0xc3dcf4).lerp(new THREE.Color(0xfbfdff), ease(-0.4, 0.5, m.y))));
+  for (const [a, d, r] of [[0.4, 0.45, 5], [3.9, 0.55, 6.5], [1.7, 0.62, 4.4]]) drifts.push(shade(blob(r, 2, 0.08, a, [1.5, 0.32, 1]).translate(Math.sin(a + seed) * radius * d, top + 0.6, Math.cos(a + seed) * radius * d), (_p, m, o) => o.set(0xc3dcf4).lerp(new THREE.Color(0xe8f1f9), ease(-0.4, 0.5, m.y))));
   root.add(part(join(drifts), 0xffffff, SATIN));
   root.add(ink(part(join(list), 0xffffff, { gloss: 0.4 }), 0.5));
   return finish(root, { receive: true, shade: 0.35, cell: Math.max(1.6, radius / 24) });

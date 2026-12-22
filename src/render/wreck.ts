@@ -216,7 +216,7 @@ export class Wreck {
       this.shards.push(this.piece(mesh, 1.2));
     }
 
-    const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+    const puffGeo = new THREE.IcosahedronGeometry(1, 3);
     for (let i = 0; i < 170; i++) {
       const mesh = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
       mesh.visible = false;

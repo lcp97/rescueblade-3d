@@ -372,9 +372,14 @@ export function hoop(r: number, t: number, segs = 28, radial = 6): THREE.BufferG
   return torus(r, t, segs, radial).rotateX(Math.PI / 2);
 }
 
+/** Unit icospheres with shared corners, by detail. */
+const spheres = new Map<number, THREE.BufferGeometry>();
+
 /** Smooth icosphere pushed in and out by layered sines: crowns, puffs, lumps. */
 export function blob(r: number, detail: number, amount: number, seed: number, scale: V3 = [1, 1, 1]): THREE.BufferGeometry {
-  const g = mergeVertices(new THREE.IcosahedronGeometry(1, detail).deleteAttribute('uv').deleteAttribute('normal'), 1e-4);
+  let sphere = spheres.get(detail);
+  if (!sphere) spheres.set(detail, (sphere = mergeVertices(new THREE.IcosahedronGeometry(1, detail).deleteAttribute('uv').deleteAttribute('normal'), 1e-4)));
+  const g = sphere.clone();
   const pos = g.attributes.position as THREE.BufferAttribute;
   const v = v3(0, 0, 0);
   for (let i = 0; i < pos.count; i++) {
@@ -679,7 +684,8 @@ export function bakeShade(root: THREE.Object3D, strength: number, cellSize?: num
   if (!list.length) return;
   const size = box.getSize(v3(0, 0, 0));
   const cell = cellSize ?? Math.max(size.x, size.y, size.z) / 60;
-  const pad = 7;
+  // Room for the widest blur to fade to nothing: samples further out are clamped to the border.
+  const pad = 5;
   const nx = Math.ceil(size.x / cell) + pad * 2;
   const ny = Math.ceil(size.y / cell) + pad * 2;
   const nz = Math.ceil(size.z / cell) + pad * 2;
@@ -763,31 +769,40 @@ export function bakeShade(root: THREE.Object3D, strength: number, cellSize?: num
 
 /** Box blur of radius r, scaled so that a flat sheet through the box counts as full. */
 function boxBlur(src: Float32Array, nx: number, ny: number, nz: number, r: number): Float32Array {
-  let cur = src;
-  const n = [nx, ny, nz];
-  const stride = [1, nx, nx * ny];
-  for (let axis = 0; axis < 3; axis++) {
-    const out = new Float32Array(src.length);
-    const len = n[axis];
-    const s = stride[axis];
-    const u = (axis + 1) % 3;
-    const v = (axis + 2) % 3;
-    for (let p = 0; p < n[u]; p++) {
-      for (let q = 0; q < n[v]; q++) {
-        const base = p * stride[u] + q * stride[v];
-        let sum = 0;
-        for (let i = 0; i < Math.min(len, r); i++) sum += cur[base + i * s];
-        for (let i = 0; i < len; i++) {
-          if (i + r < len) sum += cur[base + (i + r) * s];
-          if (i - r - 1 >= 0) sum -= cur[base + (i - r - 1) * s];
-          out[base + i * s] = sum;
-        }
+  const k = 1 / (2 * r + 1) ** 2;
+  const total = src.length;
+  // Along x: a sum sliding over each row.
+  let cur = new Float32Array(total);
+  for (let row = 0; row < total; row += nx) {
+    let sum = 0;
+    for (let i = 0; i < r; i++) sum += src[row + i];
+    for (let i = 0; i < nx; i++) {
+      if (i + r < nx) sum += src[row + i + r];
+      if (i > r) sum -= src[row + i - r - 1];
+      cur[row + i] = sum * k;
+    }
+  }
+  // Along y and z the same with whole rows or layers at a time, which lie side by side in memory.
+  for (const [block, len] of [
+    [nx, ny],
+    [nx * ny, nz],
+  ]) {
+    const out = new Float32Array(total);
+    const sum = new Float32Array(block);
+    for (let base = 0; base < total; base += block * len) {
+      sum.fill(0);
+      for (let i = 0; i < r; i++) for (let j = 0, o = base + i * block; j < block; j++) sum[j] += cur[o + j];
+      for (let i = 0; i < len; i++) {
+        const o = base + i * block;
+        const add = o + r * block;
+        const sub = o - (r + 1) * block;
+        if (i + r < len) for (let j = 0; j < block; j++) sum[j] += cur[add + j];
+        if (i > r) for (let j = 0; j < block; j++) sum[j] -= cur[sub + j];
+        out.set(sum, o);
       }
     }
     cur = out;
   }
-  const k = 1 / (2 * r + 1) ** 2;
-  for (let i = 0; i < cur.length; i++) cur[i] *= k;
   return cur;
 }
 

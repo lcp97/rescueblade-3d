@@ -276,7 +276,7 @@ export class SceneView {
 
     const smokeMat = new THREE.MeshLambertMaterial({ color: 0x55535a, transparent: true, opacity: 0.6, flatShading: true });
     for (let i = 0; i < 28; i++) {
-      const s = new THREE.Mesh(new THREE.IcosahedronGeometry(7, 0), smokeMat.clone());
+      const s = new THREE.Mesh(new THREE.IcosahedronGeometry(7, 3), smokeMat.clone());
       s.visible = false;
       this.scene.add(s);
       this.smoke.push(s);
@@ -401,8 +401,10 @@ export class SceneView {
         const mesh = n as THREE.Mesh;
         if (!mesh.isMesh) return;
         // The cloud material is shared with calm levels: tint a copy.
-        const m = (mesh.material as THREE.MeshToonMaterial).clone();
-        m.color.multiplyScalar(game.level.night ? 0.32 : 0.45);
+        const m = (mesh.material as THREE.MeshLambertMaterial).clone();
+        const dim = game.level.night ? 0.2 : 0.45;
+        m.color.multiplyScalar(dim);
+        m.emissive.multiplyScalar(dim);
         mesh.material = m;
       });
       world.clouds.position.y = -60;

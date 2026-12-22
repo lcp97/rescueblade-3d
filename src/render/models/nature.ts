@@ -624,7 +624,7 @@ export function buildFlowers(seed = 1): THREE.Group {
 // ---------------------------------------------------------------------------
 // Clouds
 
-const CLOUD_MATERIAL = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, emissive: 0xc8d8e8, emissiveIntensity: 0.42 });
+const CLOUD_MATERIAL = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, emissive: 0xd6e2ee, emissiveIntensity: 0.6 });
 
 /** A fair-weather cloud: cauliflower towers over a flat, bluish base. */
 export function buildCloud(rand: () => number): THREE.Group {

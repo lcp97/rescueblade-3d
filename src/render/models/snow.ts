@@ -167,20 +167,27 @@ export function buildCommTower(height: number): { root: THREE.Group; mast: THREE
 
 /** Snow lump (SNOWLU_1) over a buried researcher, 26 px wide at the foot and 32 px high; scale y with how much is left. */
 export function buildSnowLump(): THREE.Mesh {
-  const g = lathe([[27.5, -2], [26, 0], [23.4, 2.4], [20.6, 6], [18.4, 10.4], [16.2, 15.6], [13.4, 21], [9.8, 26.4], [5.4, 30.4], [2.4, 31.8], [0, 32]], 40, 80);
+  const g = lathe([[27.5, -2], [26, 0], [23.4, 2.4], [20.6, 6], [18.4, 10.4], [16.2, 15.6], [13.4, 21], [9.8, 26.4], [5.4, 30.4], [2.4, 31.8], [0, 32]], 56, 80);
+  // Folds where the snow has slid, winding down from the top: how far each spot stands out.
+  const fold = (x: number, y: number, z: number): number => {
+    const a = Math.atan2(x, z);
+    return 0.075 * Math.sin(a * 3 + y * 0.12) + 0.06 * Math.sin(a * 5 - y * 0.21 + 2) + 0.035 * Math.sin(a * 8 + y * 0.3 + 1);
+  };
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const a = Math.atan2(x, z);
-    const k = 1 + 0.07 * Math.sin(a * 3 + y * 0.12) + 0.05 * Math.sin(a * 5 - y * 0.21 + 2) + 0.03 * Math.sin(a * 8 + 1);
+    const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    const k = 1 + fold(x, y, z);
     pos.setXYZ(i, x * k, y, z * k);
   }
-  const mound = weld(g);
-  // Clods that have rolled down to its foot.
-  const clods = [0.4, 1.5, 2.9, 4.1, 5.4].map((a, i) => blob(2.4 + (i % 3) * 0.8, 2, 0.12, i + 1, [1.1, 0.8, 1]).translate(Math.sin(a) * 26, 1, Math.cos(a) * 26));
-  return part(snowy(join([mound, ...clods]), 0, 24), 0xffffff);
+  const mound = shade(weld(g), (p, n, o) => {
+    const hollow = ease(0.03, -0.11, fold(p.x, p.y, p.z)) * ease(32, 24, p.y);
+    o.set(SNOW).lerp(new THREE.Color(SNOW_BLUE), Math.min(1, 0.75 * hollow + 0.55 * ease(16, 0, p.y) + 0.25 * ease(0.5, -0.1, n.y)));
+  });
+  // Clods stuck to its flanks, and others that have rolled down to its foot.
+  const clod = (a: number, d: number, y: number, r: number, i: number) => blob(r, 3, 0.12, i + 1, [1.15, 0.8, 1]).translate(Math.sin(a) * d, y, Math.cos(a) * d);
+  const clods = [0.4, 1.1, 1.5, 2.9, 3.3, 4.1, 5.4].map((a, i) => clod(a, 26 + (i % 2) * 5, 0.8, 2.2 + (i % 3) * 1.1, i));
+  for (const [a, d, y, r] of [[0.2, 16.5, 15, 3], [2.1, 13.5, 20.5, 2.4], [3.8, 18.5, 10, 3.4], [5.1, 11, 25, 2.2]]) clods.push(clod(a, d, y, r, Math.round(y)));
+  return part(join([mound, ...clods.map((c) => snowy(c, -2, 24))]), 0xffffff);
 }
 
 /** The snowball (SNOWBA_2): packed snow of radius 1 with clods, twigs and pebbles rolled into it; scaled to its size. */

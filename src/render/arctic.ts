@@ -34,7 +34,7 @@ export class ArcticLayer {
   private black: { model: CopterModel; claw: { root: THREE.Group; prongs: THREE.Group[] }; cable: THREE.Mesh; rotor: number } | null = null;
   private spray: { mesh: THREE.Mesh; vel: THREE.Vector3; age: number; life: number }[] = [];
   private sprayIndex = 0;
-  private sprayGeo = new THREE.IcosahedronGeometry(1, 1);
+  private sprayGeo = new THREE.IcosahedronGeometry(1, 3);
   private spoutTime = 0;
   private smooth = new THREE.Vector3();
   private missileSmooth = new THREE.Vector3();
@@ -102,7 +102,7 @@ export class ArcticLayer {
     this.missile = buildMissile();
     this.missile.root.visible = false;
     this.group.add(this.missile.root);
-    this.boom = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, depthWrite: false }));
+    this.boom = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), new THREE.MeshBasicMaterial({ color: 0xffa630, transparent: true, depthWrite: false }));
     this.boom.visible = false;
     this.group.add(this.boom);
     if (isl.whale) {

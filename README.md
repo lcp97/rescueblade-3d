@@ -68,7 +68,11 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 
 ### Look and sound
 
-- Detailed cartoon models built in code: a rescue helicopter with a lofted fuselage, painted livery, windscreen and cabin windows, sliding door, engine deck, tapered rotor blades, hoist, searchlight and blinking navigation lights; jointed people (winch man in a suit with helmet and harness, survivors with faces and hands); Rescue Control with windows, entrance, roof railing and solar panels; a lighthouse with a keeper's cottage; feathery palms, lumpy trees and flowering bushes; boats with cabins, rails and outboards; seagulls, chests, fuel cans and toolboxes with small details.
+- Detailed, soft cartoon models, all built in code with rounded edges, painted colours, contact shade baked into corners and undersides, glossy paint and glass, glowing lamps and ink outlines:
+  - a rescue helicopter with a sculpted fuselage, shrouded tail rotor, livery with lettering, cockpit with two pilots, hoist and floats;
+  - people with expressive faces, hair and hands, dressed for the job (winch man, sailors, rig workers, islanders, soldiers);
+  - palms with real fronds, leafy trees, flowering bushes, mossy rocks, billowing clouds and gulls with feathered wings;
+  - Rescue Control, the lighthouse, helipads, pier, boats and buoys; the oil rig, the shipwreck, the power plant, the snow cabins and radio masts, the DECON ship, submarine, icebergs and whale; and the smaller props to fetch.
 - Terrain with sand, wet sand, grass, dirt and rock blended by slope and noise, dirt footpaths from the base to the buildings and the pier, and beach decor (shells, starfish, driftwood, pebbles).
 - The sea knows how deep it is (the seabed is baked into a texture when the level loads): the waves and the swell die down in the shallows, the water turns turquoise and clear over the sand, laps slowly up and down the beach and draws its own broken surf at the shore and round rocks and pier piles. The mesh is fine round the coast and coarser towards the horizon.
 - Scenery is placed with a footprint per model, so palms, rocks and beach umbrellas never overlap each other, the helipads, the buildings or the pier.
@@ -126,7 +130,7 @@ Every push to `main` is built, tested and published to GitHub Pages by `.github/
 - Installable web app: `public/manifest.webmanifest`, icons in `public/icons/` (made by `scripts/make-icons.py` with Pillow), iOS meta tags in `index.html`. `vite build` also writes `sw.js`, a service worker that stores every built and public file under a cache named after their hash, so each deploy replaces the offline copy (plugin in `vite.config.ts`, registered by `src/pwa.ts` in production only).
 
 - `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `collide.ts` the scenery solids and the copter's shape against them, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors. Tested in `src/sim/__tests__/`.
-- `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models.ts` everything else), faceted animated sea, chase camera, `post.ts` the high-quality post-processing and cascaded shadows. `merge.ts` keeps the drawing cheap: see Performance below.
+- `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `people.ts` the jointed people, `models/` everything else by subject: `nature`, `coast`, `base`, `props`, `industry`, `snow`, `arctic`), animated sea, chase camera, `post.ts` the high-quality post-processing and cascaded shadows. `kit.ts` is the modelling kit they share (lofts, lathes, tubes, rounded boxes, blobs, painting, baked shade) and `toon.ts` the material. `merge.ts` keeps the drawing cheap: see Performance below.
 - `src/ui/`: HTML HUD and mini-map.
 - `src/audio/`, `src/input/`: Web Audio and keyboard/gamepad input.
 - `src/sim/level.ts`: the level definitions, with each level's original map text, mission, score positions and medal targets.
@@ -138,10 +142,12 @@ The models are detailed and built from many small parts, so the renderer works t
 
 - Parts that never move against each other are merged when a model is built (`mergeRigid` in `src/render/merge.ts`), with their toon colours baked into vertex colours. The helicopter, the people, the buildings, the boats and the props are a few meshes each instead of dozens.
 - Vegetation, rocks and beach clutter are merged per map cell, and the terrain is cut into tiles, so what is behind the camera or outside the shadow map is not drawn.
+- Each cell of vegetation and rocks exists twice, detailed and simple (`mergeInLods`): the simple one takes over at 300, 550 or 850 px from the camera on `low`, `medium` and `high`.
+- Repeated models (cooling towers, reactors, transformers, gulls, clouds) are built once per level and copied.
 - The HUD only touches the page when a value changes.
 - Graphics quality: `high` is everything (with post-processing and cascaded shadows), `medium` has a smaller shadow map and 1x resolution, `low` has no shadows, 3/4 resolution and no grass, flowers or shells. `auto` picks for you.
 
-A flight draws roughly 170 to 400 calls a frame, down from 400 to 1200 before the merging. `window.rb3d.view.renderer.info` shows the live numbers in the browser console.
+On `low` and `medium` a flight draws roughly 140 to 470 calls and 0.8 to 1.7 million triangles a frame; `high` draws several times that, for its shadow cascades and ambient occlusion. `window.rb3d.view.renderer.info` shows the live numbers in the browser console.
 
 ## Differences from the original, on purpose
 

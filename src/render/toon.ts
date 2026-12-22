@@ -229,7 +229,8 @@ export function shadows(root: THREE.Object3D, cast = true, receive = false): voi
   root.traverse((o) => {
     if (o instanceof THREE.Mesh && !o.userData.noOutline) {
       o.castShadow = cast;
-      o.receiveShadow = receive;
+      // Sheer facets that graze the sunlight would only show stripes of their own shadow.
+      o.receiveShadow = receive && !o.userData.sheer;
     }
   });
 }

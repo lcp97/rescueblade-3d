@@ -632,8 +632,14 @@ export interface WorldView {
 }
 
 /** A power plant building or machine, its front facing the sea. */
-function buildPlantPart(island: Island, o: Island['obstacles'][number]): THREE.Object3D {
+function buildPlantPart(island: Island, o: Island['obstacles'][number], twins: Map<string, THREE.Object3D>): THREE.Object3D {
   const h = o.top - o.base;
+  // The towers and transformers of a plant are all alike: build one, copy the rest.
+  const twin = (make: () => THREE.Object3D): THREE.Object3D => {
+    const key = `${o.kind} ${o.halfWidth} ${o.halfDepth} ${Math.round(h)}`;
+    if (!twins.has(key)) twins.set(key, make());
+    return twins.get(key)!.clone();
+  };
   const place = (obj: THREE.Object3D, sink = 3): THREE.Object3D => {
     obj.position.set(o.x, o.base - sink, o.z);
     obj.rotation.y = -o.angle + Math.PI;
@@ -641,9 +647,9 @@ function buildPlantPart(island: Island, o: Island['obstacles'][number]): THREE.O
   };
   switch (o.kind) {
     case 'cooling':
-      return place(buildCoolingTower(o.halfWidth, h + 3));
+      return place(twin(() => buildCoolingTower(o.halfWidth, Math.round(h) + 3)));
     case 'reactor':
-      return place(buildReactor(o.halfWidth, o.halfDepth, h + 3));
+      return place(twin(() => buildReactor(o.halfWidth, o.halfDepth, Math.round(h) + 3)));
     case 'rodLab': {
       const g = place(new THREE.Group());
       g.updateMatrixWorld(true);
@@ -657,13 +663,24 @@ function buildPlantPart(island: Island, o: Island['obstacles'][number]): THREE.O
       return g;
     }
     case 'transformer':
-      return place(buildTransformer(o.halfWidth, o.halfDepth, h + 2), 2);
+      return place(twin(() => buildTransformer(o.halfWidth, o.halfDepth, Math.round(h) + 2)), 2);
     case 'rodPod':
       return place(buildRodPod(o.halfWidth, o.halfDepth, h + 2), 2);
     default:
       // Steam valves are animated: the plant layer draws them.
       return new THREE.Group();
   }
+}
+
+/** Place of a node in the order traverse() visits the tree. */
+function wingIndex(root: THREE.Object3D, node: THREE.Object3D): number {
+  let at = -1;
+  let i = 0;
+  root.traverse((n) => {
+    if (n === node) at = i;
+    i++;
+  });
+  return at;
 }
 
 export function buildWorld(island: Island): WorldView {
@@ -684,6 +701,7 @@ export function buildWorld(island: Island): WorldView {
 
   const beams: THREE.Object3D[] = [];
   const flares: THREE.Mesh[] = [];
+  const twins = new Map<string, THREE.Object3D>();
   for (const o of island.obstacles) {
     if (o.kind === 'hq') {
       const hq = buildHQ(o.halfWidth, o.halfDepth, o.top - o.base);
@@ -702,7 +720,7 @@ export function buildWorld(island: Island): WorldView {
       cabin.rotation.y = -o.angle + Math.PI;
       group.add(cabin);
     } else if (PLANT_KINDS.has(o.kind)) {
-      group.add(buildPlantPart(island, o));
+      group.add(buildPlantPart(island, o, twins));
     } else if (o.kind === 'lighthouse') {
       const lh = buildLighthouse(o.top - o.base);
       lh.root.position.set(o.x, o.base - 3, o.z);
@@ -750,16 +768,23 @@ export function buildWorld(island: Island): WorldView {
   }
 
   // Seagulls circling over the coast (their flight is in the sim: Island.gulls).
+  const flock = buildSeagull();
   const gulls: Gull[] = island.gulls.map((f) => {
-    const g = buildSeagull();
+    const root = flock.root.clone();
+    // The wings of the copy hang where they do in the original.
+    const parts: THREE.Object3D[] = [];
+    root.traverse((n) => parts.push(n));
+    const g = { root, wings: flock.wings.map((w) => parts[wingIndex(flock.root, w)]) };
     g.root.scale.setScalar(1.4);
     group.add(g.root);
     return { root: g.root, wings: g.wings, speed: f.speed, phase: f.phase, state: 'fly', vel: new THREE.Vector3(), spin: new THREE.Vector3(), timer: 0 };
   });
 
   const clouds = new THREE.Group();
+  const shapes = Array.from({ length: 9 }, () => buildCloud(rand));
   for (let i = 0; i < 26; i++) {
-    const c = buildCloud(rand);
+    const c = shapes[i % shapes.length].clone();
+    c.scale.setScalar(0.8 + rand() * 0.45);
     const a = rand() * Math.PI * 2;
     const r = rand() * island.playRadius * 1.6;
     c.position.set(Math.cos(a) * r, 380 + rand() * 160, Math.sin(a) * r);
