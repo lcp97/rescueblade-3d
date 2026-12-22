@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FUEL_ROD, STEAM_VALVE } from '../sim/constants';
 import type { Game } from '../sim/game';
 import { Bolt, jag } from './bolt';
+import type { Motion } from './motion';
 import type { Effects } from './effects';
 import { buildFuelRod, buildSteamValve } from './models';
 
@@ -61,8 +62,9 @@ export class PlantLayer {
     });
   }
 
-  update(game: Game, man: THREE.Vector3, copter: THREE.Vector3, time: number, dt: number): void {
-    game.rods.forEach((r, i) => {
+  update(game: Game, man: THREE.Vector3, copter: THREE.Vector3, motion: Motion, time: number, dt: number): void {
+    game.rods.forEach((state, i) => {
+      const r = motion.of(state);
       const v = this.rods[i];
       if (!v) return;
       v.root.position.set(r.x, r.y, r.z);
@@ -79,7 +81,7 @@ export class PlantLayer {
       const v = this.valves[i];
       const st = game.valves[i];
       if (!v) return;
-      v.wheel.rotation.z = (st.angle * Math.PI) / 180;
+      v.wheel.rotation.z = (motion.of(st).angle * Math.PI) / 180;
       const height = game.steamHeight(i);
       if (st.state === 'steam') this.fx.steamJet(spot.x, spot.top, spot.z, height, dt);
       // Shut: it only leaks a little.

@@ -1839,9 +1839,9 @@ export class Game {
     }
   }
 
-  /** Height of a buoy's waterline, with the original 5 px swell. */
-  buoyY(b: BuoyState): number {
-    return this.island.swellAt(b.anchorX, b.anchorZ) + BUOY.bobAmplitude * Math.cos(((b.bob * 360) / BUOY.bobPeriodTicks) * (Math.PI / 180));
+  /** Height of a buoy's waterline, with the original 5 px swell, now or `lag` ticks ago. */
+  buoyY(b: BuoyState, lag = 0): number {
+    return this.island.swellAt(b.anchorX, b.anchorZ, this.tick - lag) + BUOY.bobAmplitude * Math.cos((((b.bob - lag) * 360) / BUOY.bobPeriodTicks) * (Math.PI / 180));
   }
 
   /** Survivors who reached Rescue Control (Survivor.ls #HOME: gRescueCount). */

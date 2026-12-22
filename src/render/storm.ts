@@ -3,6 +3,7 @@ import { WRECK } from '../sim/constants';
 import type { Game } from '../sim/game';
 import { TileType } from '../sim/level';
 import { Bolt, lightning } from './bolt';
+import type { Motion } from './motion';
 import type { Effects } from './effects';
 import { buildShipWreck } from './models';
 import { Weather } from './weather';
@@ -157,7 +158,7 @@ export class StormLayer {
     }
   }
 
-  update(game: Game, camera: THREE.Camera, time: number, dt: number): void {
+  update(game: Game, camera: THREE.Camera, motion: Motion, time: number, dt: number): void {
     const cam = camera.position;
     if (this.moon.visible) {
       // Far away above the horizon, always facing the camera.
@@ -166,7 +167,7 @@ export class StormLayer {
     }
     // The wreck rocks in the swell; the spray of a breaking wave climbs its side.
     const spot = game.island.wreck;
-    const w = game.wreck;
+    const w = game.wreck && motion.of(game.wreck);
     if (this.wreck && spot && w) {
       this.wreck.position.set(spot.x, w.bob - 6, spot.z);
       this.wreck.rotation.set(0.12 + Math.sin(time * 0.9) * 0.03, -spot.angle, 0.05 + w.bob * 0.004);
