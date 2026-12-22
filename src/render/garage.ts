@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { buildCopter, CopterModel } from './copter';
-import { ball } from './kit';
 import { liveryOf } from './liveries';
 import { buildHose, buildMechanic, buildWorkshop, Mechanic, WorkshopModel } from './models/workshop';
-import { ENV, ModelMaterial } from './toon';
+import { CoatEdge, Spray } from './spray';
+import { ENV } from './toon';
 
 /** Seconds the mechanic takes to paint the helicopter from nose to tail. */
 const PAINT_TIME = 1.25;
@@ -14,22 +14,13 @@ const TAIL = -78;
 const POST = new THREE.Vector3(-41, 0, 50);
 /** The helicopter's resting angle on the turntable: nose to the right, towards the camera. */
 const REST = -0.62;
-const PUFFS = 90;
 
-/** A helicopter in the garage with materials of its own, cut by a plane that moves along it. */
+/** A helicopter in the garage with materials of its own, so that its paint can end part of the way along. */
 interface Coat {
   id: string;
   model: CopterModel;
-  plane: THREE.Plane;
+  edge: CoatEdge;
   materials: THREE.Material[];
-}
-
-interface Puff {
-  at: THREE.Vector3;
-  vel: THREE.Vector3;
-  size: number;
-  age: number;
-  life: number;
 }
 
 type Mood = 'idle' | 'paint' | 'cheer' | 'shrug';
@@ -56,8 +47,9 @@ export class Garage {
   private under: Coat | null = null;
   private wet = 0;
   private wanted = false;
-  private readonly puffs: Puff[] = [];
-  private readonly cloud: THREE.InstancedMesh;
+  private readonly spray = new Spray();
+  /** Haze still owed, in wisps. */
+  private haze = 0;
   private mood: Mood = 'idle';
   private moodTime = 0;
   private time = 0;
@@ -99,14 +91,7 @@ export class Garage {
     // Lamps, trusses and the roof hang between the sun and the floor: they cast nothing.
     this.scene.traverse((o) => this.adopt(o));
 
-    this.cloud = new THREE.InstancedMesh(ball(1, 10, 7), new ModelMaterial({ color: 0xffffff }), PUFFS);
-    this.cloud.frustumCulled = false;
-    this.cloud.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < PUFFS; i++) {
-      this.cloud.setColorAt(i, new THREE.Color(0xffffff));
-      this.puffs.push({ at: new THREE.Vector3(), vel: new THREE.Vector3(), size: 0, age: 1, life: 1 });
-    }
-    this.scene.add(this.cloud);
+    this.scene.add(this.spray.root);
 
     this.coat = this.dress(skin);
     this.fillTins();
@@ -130,7 +115,7 @@ export class Garage {
   /** A helicopter in a skin, standing on the turntable. */
   private dress(id: string): Coat {
     const model = buildCopter(liveryOf(id));
-    const plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 1e5);
+    const edge = new CoatEdge();
     const copies = new Map<THREE.Material, THREE.Material>();
     model.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
@@ -138,7 +123,7 @@ export class Garage {
       let m = copies.get(src);
       if (!m) {
         copies.set(src, (m = src.clone()));
-        m.clippingPlanes = [plane];
+        edge.apply(m);
       }
       o.material = m;
     });
@@ -150,7 +135,7 @@ export class Garage {
     for (const l of model.navLights.strobe) l.visible = false;
     for (const d of model.damage) d.mesh.visible = false;
     this.room.turntable.add(model.root);
-    return { id, model, plane, materials: [...copies.values()] };
+    return { id, model, edge, materials: [...copies.values()] };
   }
 
   private scrap(c: Coat): void {
@@ -185,7 +170,7 @@ export class Garage {
       }
       this.scrap(old);
     }
-    this.coat.plane.set(new THREE.Vector3(1, 0, 0), 1e5);
+    this.coat.edge.set(0);
     if (spray) this.feel(mine ? 'cheer' : 'shrug');
     else this.feel('idle');
   }
@@ -200,7 +185,7 @@ export class Garage {
     this.settled = false;
     this.turn = this.spinning = 0;
     this.time = 0;
-    for (const p of this.puffs) p.age = p.life;
+    this.spray.clear();
   }
 
   resize(aspect: number): void {
@@ -244,9 +229,10 @@ export class Garage {
     room.turntable.rotation.y = REST + this.turn + 0.3 * Math.sin(this.time * 0.4);
 
     this.updateCoat(dt);
-    this.updatePuffs(dt);
     this.animate(dt);
+    this.spray.update(dt);
     this.updateCamera(dt);
+    if (this.under) for (const c of [this.coat, this.under]) c.edge.follow(c.model.root, this.camera);
   }
 
   private updateCoat(dt: number): void {
@@ -256,58 +242,25 @@ export class Garage {
     const x = NOSE + (TAIL - NOSE) * t;
     const { root } = this.coat.model;
     root.updateWorldMatrix(true, false);
-    // The new skin ahead of the coat, the old one behind it.
-    this.coat.plane.set(new THREE.Vector3(1, 0, 0), -x).applyMatrix4(root.matrixWorld);
-    this.under.plane.set(new THREE.Vector3(-1, 0, 0), x).applyMatrix4(root.matrixWorld);
-    // Paint in the air along the edge, round the hull.
+    // The new skin ahead of the edge, the old one behind it.
+    this.coat.edge.set(1, x);
+    this.under.edge.set(-1, x);
+    // Haze off the hull where the paint lands.
     const L = this.coat.model.livery;
     const boom = x < -22;
-    for (let i = 0; i < Math.ceil(dt * 75); i++) {
+    for (this.haze += dt * 30; this.haze >= 1; this.haze--) {
       const a = Math.random() * Math.PI * 2;
-      const r = boom ? 5 : 11;
-      const at = new THREE.Vector3(x + (Math.random() - 0.5) * 4, (boom ? 8 : 4) + Math.cos(a) * r * 1.1, Math.sin(a) * r).applyMatrix4(root.matrixWorld);
-      const vel = new THREE.Vector3((Math.random() - 0.5) * 16, 6 + Math.random() * 12, (Math.random() - 0.5) * 16);
-      this.puff(at, vel, (boom ? 2 : 3) + Math.random() * 2.6, 0.35 + Math.random() * 0.4, Math.random() < 0.6 ? L.body : Math.random() < 0.5 ? L.belly : L.accent);
+      const r = boom ? 4 : 11;
+      const at = new THREE.Vector3(x + (Math.random() - 0.3) * 8, (boom ? 8 : 4) + Math.cos(a) * r, Math.sin(a) * r).applyMatrix4(root.matrixWorld);
+      const vel = new THREE.Vector3((Math.random() - 0.5) * 14, 5 + Math.random() * 9, (Math.random() - 0.5) * 14);
+      this.spray.wisp(at, vel, (boom ? 7 : 11) + Math.random() * 5, 0.55 + Math.random() * 0.5, 0.55, Math.random() < 0.7 ? L.body : L.belly);
     }
     if (t >= 1) {
       this.scrap(this.under);
       this.under = null;
-      this.coat.plane.set(new THREE.Vector3(1, 0, 0), 1e5);
+      this.coat.edge.set(0);
       this.feel(this.wanted ? 'cheer' : 'shrug');
     }
-  }
-
-  private puff(at: THREE.Vector3, vel: THREE.Vector3, size: number, life: number, color: number): void {
-    const i = this.puffs.findIndex((p) => p.age >= p.life);
-    if (i < 0) return;
-    const p = this.puffs[i];
-    p.at.copy(at);
-    p.vel.copy(vel);
-    p.size = size;
-    p.age = 0;
-    p.life = life;
-    this.cloud.setColorAt(i, new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.15));
-    this.cloud.instanceColor!.needsUpdate = true;
-  }
-
-  private updatePuffs(dt: number): void {
-    const m = new THREE.Matrix4();
-    let any = false;
-    this.puffs.forEach((p, i) => {
-      p.age += dt;
-      const t = p.age / p.life;
-      if (t < 1) {
-        any = true;
-        p.at.addScaledVector(p.vel, dt);
-        p.vel.multiplyScalar(Math.exp(-dt * 2));
-      }
-      // Swells fast, then shrinks away.
-      const s = t >= 1 ? 0 : p.size * Math.min(1, t * 6) * (1 - t * t);
-      m.makeScale(s, s, s).setPosition(p.at);
-      this.cloud.setMatrixAt(i, m);
-    });
-    this.cloud.visible = any;
-    this.cloud.instanceMatrix.needsUpdate = true;
   }
 
   /** The mechanic: tinkers and looks up at times, sprays, and has an opinion on the result. */
@@ -349,9 +302,11 @@ export class Garage {
       to(p.head, -0.12, 0, 0);
       if (this.under) {
         const at = p.gun.localToWorld(p.nozzle.clone());
-        const L = this.coat.model.livery;
-        const dir = edge.clone().add(p.root.position).sub(at).normalize().multiplyScalar(95).add(new THREE.Vector3((Math.random() - 0.5) * 22, 8, (Math.random() - 0.5) * 22));
-        this.puff(at, dir, 1 + Math.random() * 1.3, 0.36, L.body);
+        const target = edge.add(p.root.position);
+        // It lands on the near side of the hull.
+        const boom = x < -22;
+        target.add(at.clone().sub(target).setY(0).setLength(boom ? 2 : 9));
+        this.spray.aim(at, target, boom ? 7 : 11, this.coat.model.livery.body);
       }
     } else if (this.mood === 'cheer') {
       // Both arms up and a little jump.
