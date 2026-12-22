@@ -1,3 +1,5 @@
+import { icon } from '../ui/icons';
+
 /**
  * On-screen controls for phones and tablets: a stick on the left flies
  * (forward/back, slide), a stick on the right turns and climbs, and buttons
@@ -23,15 +25,15 @@ export class TouchControls {
     const root = document.createElement('div');
     root.id = 'touch';
     root.innerHTML = `
-      <div class="stick left"><div class="knob"></div><span>FLY</span></div>
-      <div class="stick right"><div class="knob"></div><span>TURN · CLIMB</span></div>
+      <div class="stick left"><div class="knob"></div><span>Fly</span></div>
+      <div class="stick right"><div class="knob"></div><span>Turn / climb</span></div>
       <div class="tbtns">
-        <button data-hold="winch">WINCH</button>
-        <button data-hold="brake">BRAKE</button>
+        <button data-hold="brake">${icon('brake')}Brake</button>
+        <button data-hold="winch">${icon('winch')}Winch</button>
       </div>
       <div class="tbtns top">
-        <button data-tap="camera">CAM</button>
-        <button data-tap="pause">II</button>
+        <button data-tap="camera" aria-label="Change camera">${icon('camera')}</button>
+        <button data-tap="pause" aria-label="Pause">${icon('pause')}</button>
       </div>`;
     document.body.appendChild(root);
     this.stick(root.querySelector('.stick.left')!, (x, y) => {

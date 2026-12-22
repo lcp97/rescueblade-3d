@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="RescueBlade 3D: an experimental low-poly 3D remake of the Shockwave game RescueBlade." />
-    <meta name="theme-color" content="#58b6f0" />
+    <meta name="theme-color" content="#0a1a36" />
     <title>RescueBlade 3D</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
@@ -17,50 +17,71 @@
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="loading">Loading…</div>
+    <div id="loading"><img src="/logo.webp" alt="RescueBlade 3D" width="480" height="480" /><span>Loading</span></div>
     <div id="hud">
-      <div class="top-left box">
-        <div class="label">SCORE</div>
-        <div id="score">0000000</div>
-        <div class="label small">TIME BONUS <span id="timebonus">0</span></div>
+      <div class="flight">
+        <div class="mission">
+          <div class="score">
+            <div class="digits"><span id="score-zeros">000000</span><span id="score">0</span></div>
+            <div class="bonus-line"><svg class="i"><use href="#i-clock"></use></svg>Time bonus <b id="timebonus">0</b></div>
+          </div>
+          <ul id="objectives">
+            <li id="obj-buoys-row"><svg class="i"><use href="#i-buoy"></use></svg><span>Bell buoys</span><b id="obj-buoys">0/3</b></li>
+            <li id="obj-pads-row"><svg class="i"><use href="#i-pad"></use></svg><span>Helipads</span><b id="obj-pads">0/2</b></li>
+            <li id="obj-pickups-row"><svg class="i"><use href="#i-pickup"></use></svg><span>Pickups</span><b id="obj-pickups">0/4</b></li>
+            <li id="obj-fires-row"><svg class="i"><use href="#i-fire"></use></svg><span>Fires put out</span><b id="obj-fires">0/5</b></li>
+            <li id="obj-rods-row"><svg class="i"><use href="#i-rod"></use></svg><span>Fuel rods cooled</span><b id="obj-rods">0/3</b></li>
+            <li id="obj-missiles-row"><svg class="i"><use href="#i-missile"></use></svg><span>Missiles it fired</span><b id="obj-missiles">0/10</b></li>
+            <li id="obj-guy-row"><svg class="i"><use href="#i-person"></use></svg><span>Save the cable guy</span></li>
+            <li id="obj-warheads-row"><svg class="i"><use href="#i-warhead"></use></svg><span>Warheads in the hold</span><b id="obj-warheads">0/3</b></li>
+            <li id="obj-masts-row"><svg class="i"><use href="#i-mast"></use></svg><span>Radio masts up</span><b id="obj-masts">0/2</b></li>
+            <li id="obj-hazards-row"><svg class="i"><use href="#i-tasks"></use></svg><span id="obj-hazards-label">Fires out + rods cooled</span><b id="obj-hazards">0/7</b></li>
+            <li id="obj-base"><svg class="i"><use href="#i-home"></use></svg><span>Land back at base</span></li>
+            <li id="obj-survivors-row"><svg class="i"><use href="#i-person"></use></svg><span id="obj-survivors-label">Bonus: survivors</span><b id="obj-survivors">0/3</b></li>
+            <li id="obj-cabin-row"><svg class="i"><use href="#i-cabin"></use></svg><span>Cabin</span><b id="obj-cabin">0/4</b></li>
+          </ul>
+        </div>
+
+        <div class="vitals">
+          <div id="fuel-gauge" class="gauge">
+            <svg class="i"><use href="#i-fuel"></use></svg><span class="label">Fuel</span>
+            <div class="track"><div id="fuel" class="fill"></div></div><b id="fuel-value">100</b>
+          </div>
+          <div id="damage-gauge" class="gauge">
+            <svg class="i"><use href="#i-damage"></use></svg><span class="label">Damage</span>
+            <div class="track"><div id="damage" class="fill"></div></div><b id="damage-value">0</b>
+          </div>
+          <div class="altitude">
+            <div id="alt-block"><span class="label">Alt</span><b id="alt">0</b></div>
+            <div id="sink">
+              <div class="scale"><div id="sink-needle"></div></div>
+              <span class="label" id="sink-label">Descent</span><b id="sink-value">0.0</b>
+            </div>
+          </div>
+          <div id="etl">Translational lift</div>
+        </div>
+
+        <div class="map">
+          <canvas id="minimap"></canvas>
+          <div id="wind"><span id="wind-arrow"><svg class="i"><use href="#i-wind"></use></svg></span><span class="label">Wind</span><b id="wind-speed">0</b></div>
+        </div>
+
+        <div class="centre">
+          <div id="compass" hidden>
+            <div id="compass-arrow"><svg class="i"><use href="#i-arrow"></use></svg></div>
+            <div class="to"><span id="compass-label"></span><b id="compass-distance"></b></div>
+          </div>
+          <div id="autorot" hidden>
+            <div class="title"><svg class="i"><use href="#i-engine"></use></svg>Engine out: autorotation</div>
+            <div class="rotor"><span class="label">Rotor</span><div class="track"><div id="rotor-fill" class="fill"></div></div></div>
+            <div id="autorot-tip"></div>
+          </div>
+          <div id="border-warning" hidden><svg class="i"><use href="#i-engine"></use></svg>Strong winds: turn back to the island!</div>
+        </div>
+        <div id="hint"></div>
       </div>
-      <div class="top-right box">
-        <div class="bar"><span class="label">FUEL</span><div class="track"><div id="fuel" class="fill fuel"></div></div></div>
-        <div class="bar"><span class="label">DAMAGE</span><div class="track"><div id="damage" class="fill damage"></div></div></div>
-        <div id="alt">ALT 0</div>
-        <div id="sink"><div id="sink-fill"></div><span id="sink-label">DESCENT</span></div>
-        <div id="etl">TRANSLATIONAL LIFT</div>
-        <div id="wind"><span id="wind-arrow">➤</span> WIND <span id="wind-speed">0</span></div>
-      </div>
-      <div class="objectives box">
-        <div id="obj-buoys-row"><span class="tick"></span>Bell buoys <b id="obj-buoys">0/3</b></div>
-        <div id="obj-pads-row"><span class="tick"></span>Helipads <b id="obj-pads">0/2</b></div>
-        <div id="obj-pickups-row"><span class="tick"></span>Pickups <b id="obj-pickups">0/4</b></div>
-        <div id="obj-fires-row"><span class="tick"></span>Fires put out <b id="obj-fires">0/5</b></div>
-        <div id="obj-rods-row"><span class="tick"></span>Fuel rods cooled <b id="obj-rods">0/3</b></div>
-        <div id="obj-missiles-row"><span class="tick"></span>Missiles it fired <b id="obj-missiles">0/10</b></div>
-        <div id="obj-guy-row"><span class="tick"></span>Save the cable guy</div>
-        <div id="obj-warheads-row"><span class="tick"></span>Warheads in the hold <b id="obj-warheads">0/3</b></div>
-        <div id="obj-masts-row"><span class="tick"></span>Radio masts up <b id="obj-masts">0/2</b></div>
-        <div id="obj-hazards-row"><span class="tick"></span><span id="obj-hazards-label">Fires out + rods cooled</span> <b id="obj-hazards">0/7</b></div>
-        <div id="obj-base"><span class="tick"></span>Land back at base</div>
-        <div id="obj-survivors-row" class="bonus"><span class="tick"></span><span id="obj-survivors-label">Bonus: survivors</span> <b id="obj-survivors">0/3</b></div>
-        <div id="obj-cabin-row" class="cabin">Cabin <b id="obj-cabin">0/4</b></div>
-      </div>
-      <div id="compass" hidden>
-        <div id="compass-arrow">▲</div>
-        <div id="compass-label"></div>
-      </div>
-      <canvas id="minimap"></canvas>
-      <div id="autorot" hidden>
-        <div class="title">ENGINE OUT · AUTOROTATION</div>
-        <div class="rotor"><span>ROTOR</span><div class="track"><div id="rotor-fill"></div></div></div>
-        <div id="autorot-tip"></div>
-      </div>
-      <div id="border-warning" hidden>Strong winds: turn back to the island!</div>
-      <div id="toast"></div>
-      <div id="hint"></div>
       <div id="panel" class="panel" hidden></div>
+      <div id="toast"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
