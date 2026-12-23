@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ball, block, CHROME, ease, finish, ink, join, lathe, loft, METAL, PAINT, part, SATIN, shade, smooth, tinted, torus, tube, v3, V3 } from './kit';
+import { FigureName, hold, isFigure, ISLANDERS, RIG_CREW, SAILORS, someone } from './figure';
 import { Look } from './toon';
 
 /**
@@ -19,6 +20,8 @@ export interface Person {
   legs: THREE.Object3D[];
   knees: THREE.Object3D[];
   head: THREE.Object3D;
+  /** Height of the hands when both arms are straight up. */
+  reach: number;
 }
 
 export type HairStyle = 'short' | 'curly' | 'long' | 'ponytail';
@@ -529,46 +532,72 @@ export function buildPerson(style: PersonStyle): Person {
 
   // One mesh per limb instead of a hundred-odd parts: people are small on screen.
   finish(root, { joints: [...arms, ...elbows, ...legs, ...knees, head], shade: 0.42, cell: 0.42 });
-  return { root, arms, elbows, legs, knees, head };
+  return { root, arms, elbows, legs, knees, head, reach: 17 };
 }
 
-export type Role = 'islander' | 'rig' | 'sailor';
+/** Who waits to be rescued in a level: one after the other, so that few of them meet twice. */
+const CROWDS = { islander: ISLANDERS, rig: RIG_CREW, sailor: SAILORS } as const;
+export type Role = keyof typeof CROWDS;
 
-/** A survivor waiting for rescue (Survivor.ls), shouting and waving. Feet at y = 0. */
-export function buildSurvivor(shirt: number, hair = 0x5a3a22, skin = 0xf2c29a, role: Role = 'islander'): Person {
-  const style: PersonStyle = { skin, top: shirt, bottom: 0x2f4fa8, shoes: 0xf7f3ea, hair, shout: true };
-  // Everybody looks different: hair, eyes and shorts follow from the hair colour.
-  const blond = hair === 0xe0b04a;
-  const dark = hair === 0x1d1a2b;
-  style.hairStyle = blond ? 'ponytail' : dark ? 'curly' : 'short';
-  style.eyes = blond ? 0x3f8fd0 : dark ? 0x4a2f1a : 0x4a8a4a;
+/** The name of the `i`th survivor; `turn` lets another one begin in each level. */
+export function whoIs(role: Role, i: number, turn: number): FigureName {
+  const crowd = CROWDS[role];
+  return crowd[(i + (role === 'islander' ? turn * 2 : 0)) % crowd.length];
+}
+
+const HAIRS = [0x5a3a22, 0x1d1a2b, 0xe0b04a];
+const SKINS = [0xf2c29a, 0xc98b5e, 0xf6d2b0];
+const SHIRTS = { islander: [0xffd23f, 0x3fb88a, 0xe8262b], rig: [0xf28c28, 0xf28c28, 0xf0b429], sailor: [0x1f3f8f, 0x27408a, 0x1f3f8f] };
+
+/** Someone put together in code, until the figure is loaded: shouting for help. */
+function standIn(i: number, role: Role): Person {
+  const k = i % 3;
+  const style: PersonStyle = { skin: SKINS[k], top: SHIRTS[role][k], bottom: 0x2f4fa8, shoes: 0xf7f3ea, hair: HAIRS[k], shout: true };
+  style.hairStyle = (['short', 'curly', 'ponytail'] as const)[k];
+  style.eyes = [0x4a8a4a, 0x4a2f1a, 0x3f8fd0][k];
   if (role === 'rig') Object.assign(style, { headgear: 'hardhat', over: 'hivis', bottom: 0x35507a, shoes: 0x6b4a2a });
   else if (role === 'sailor') Object.assign(style, { headgear: 'sailor', over: 'collar', bottom: 0xf7f3ea, shoes: 0x2a2d38 });
-  else {
-    if (!blond) style.stripe = 0xfbf6ea;
-    if (blond) style.bottom = 0x3f7fd0;
-    if (dark) Object.assign(style, { beard: false, bottom: 0xe8743b, shoes: 0x3f7fd0 });
-  }
+  else if (k < 2) style.stripe = 0xfbf6ea;
   return buildPerson(style);
 }
 
+/** A survivor waiting for rescue (Survivor.ls). Feet at y = 0. */
+export function buildSurvivor(name: FigureName, role: Role): Person {
+  return someone(name, () => standIn((CROWDS[role] as readonly FigureName[]).indexOf(name), role));
+}
+
+/** How far the cable passes before the winch man's middle, and a rope before whoever hangs on it. */
+export const CABLE = 2.5;
+
 /**
  * The winch man (CableGuy.ls): orange flight suit with reflective bands and a
- * yellow harness, white helmet, both hands up on the cable. Origin at his
- * centre, 5 px above his feet as in the sim.
+ * yellow harness, white helmet, both hands on the cable. Origin at his centre,
+ * 5 px above his feet as in the sim; the cable begins 12 px above that.
  */
 export function buildWinchMan(): { root: THREE.Group; legs: THREE.Object3D[] } {
   const root = new THREE.Group();
-  const p = buildPerson({ skin: 0xf2c29a, top: 0xf0642d, bottom: 0xf0642d, shoes: 0x2a2d38, hair: null, headgear: 'flight', suit: true, harness: 0xffd23f, eyes: 0x3f7fb0 });
+  const p = someone(
+    'winchman',
+    () => buildPerson({ skin: 0xf2c29a, top: 0xf0642d, bottom: 0xf0642d, shoes: 0x2a2d38, hair: null, headgear: 'flight', suit: true, harness: 0xffd23f, eyes: 0x3f7fb0 }),
+    (q) => {
+      q.arms[0].rotation.z = -(Math.PI - 0.35);
+      q.arms[1].rotation.z = Math.PI - 0.35;
+      for (const e of q.elbows) e.rotation.x = -0.4;
+      if (!isFigure(q)) return;
+      // One hand above the other on the cable, which runs before the face down to the ring on the chest.
+      hold(q, 0, v3(0, 16.5, CABLE), v3(-1, -0.5, 0));
+      hold(q, 1, v3(0, 17.4, CABLE), v3(1, -0.5, 0));
+      q.root.add(part(tube([[0, 17, CABLE], [0, 14, CABLE], [0, 11.6, 1.9]], 0.22, 8, 6), 0x2b2d33));
+      q.root.position.z = -CABLE;
+    },
+  );
   p.root.position.y = -5;
-  p.arms[0].rotation.z = -(Math.PI - 0.35);
-  p.arms[1].rotation.z = Math.PI - 0.35;
-  for (const e of p.elbows) e.rotation.x = -0.4;
   root.add(p.root);
-  return { root, legs: p.legs };
+  // The same object goes on when the figure takes over.
+  return { root, get legs() { return p.legs; } };
 }
 
-/** Level 9: a soldier in black, helmet and pack. */
+/** Level 8: a soldier in black, helmet and pack. */
 export function buildSoldier(): Person {
-  return buildPerson({ skin: 0xc98b5e, top: 0x2b2e3a, bottom: 0x2b2e3a, shoes: 0x15161c, hair: null, headgear: 'combat', suit: true });
+  return someone('soldier', () => buildPerson({ skin: 0xc98b5e, top: 0x2b2e3a, bottom: 0x2b2e3a, shoes: 0x15161c, hair: null, headgear: 'combat', suit: true }));
 }

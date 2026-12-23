@@ -143,18 +143,26 @@ def folds(f, lines, k=0.22):
     return g
 
 
+def _in_batches(f, p, size=200000):
+    return np.concatenate([f(p[i:i + size]) for i in range(0, len(p), size)])
+
+
 def mesh(f, lo, hi, cell):
     """The surface of a field inside a box, as vertices and triangles."""
     axes = [np.arange(a, b + cell, cell, dtype=np.float32) for a, b in zip(lo, hi)]
     shape = [len(a) for a in axes]
-    d = np.empty(shape, np.float32)
-    y, z = np.meshgrid(axes[1], axes[2], indexing='ij')
-    n = y.size
-    batch = max(1, 200000 // n)
-    for i in range(0, shape[0], batch):
-        xs = axes[0][i:i + batch]
-        p = np.stack([np.repeat(xs, n), np.tile(y.ravel(), len(xs)), np.tile(z.ravel(), len(xs))], -1)
-        d[i:i + batch] = f(p).reshape(len(xs), shape[1], shape[2])
+    # First every fourth point; the fine ones only where the surface can be near.
+    k = 4
+    rough = [a[::k] for a in axes]
+    grid = np.stack(np.meshgrid(*rough, indexing='ij'), -1).reshape(-1, 3)
+    c = _in_batches(f, grid).reshape([len(a) for a in rough])
+    for ax in range(3):
+        c = np.repeat(c, k, axis=ax)
+    # (Points past the last rough one belong to it.)
+    d = c[:shape[0], :shape[1], :shape[2]].astype(np.float32)
+    close = np.abs(d) < k * cell * 2.6
+    at = np.nonzero(close)
+    d[at] = _in_batches(f, np.stack([axes[i][at[i]] for i in range(3)], -1))
     # Closed at the edge of the box.
     for ax in range(3):
         for e in (0, -1):
