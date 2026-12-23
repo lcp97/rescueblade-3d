@@ -38,7 +38,8 @@ const FRAGMENT = /* glsl */ `
   varying float vAlong;
   void main() {
     if (vAlong > uGrow) discard;
-    float x = abs(vSide);
+    // Antialiasing can read vSide a little past the edge, where pow() below has no answer.
+    float x = min(1.0, abs(vSide));
     float core = smoothstep(0.2, 0.09, x);
     float glow = pow(1.0 - x, 3.0) * 0.55;
     // The tip of a growing channel is the brightest.
