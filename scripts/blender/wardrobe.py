@@ -169,8 +169,8 @@ def bun(h):
     return smin(d, ball, 0.05)
 
 
-def bob(h, down=-1.25):
-    """To the chin (or, with a lower `down`, the shoulders), with a fringe."""
+def bob(h, down=-1.25, fringe=True):
+    """To the chin (or, with a lower `down`, the shoulders), with a fringe or a parting."""
     d = P.skull(h, 0.17)
     x, y, z = np.abs(h[:, 0]), h[:, 1], h[:, 2]
     fall = np.sqrt((x / (1.42 + 0.06 * np.minimum(y, 0))) ** 2 + ((z + 0.28) / 1.3) ** 2) - 1
@@ -180,11 +180,13 @@ def bob(h, down=-1.25):
     d = smax(d, -np.maximum(smax(x - 1.02 - 0.05 * y, y - 0.72, 0.3), 0.25 - z), 0.1)
     d = smax(d, down - y, 0.12)
     rows = [([(x0, 1.7, 0.45), (x0 * 1.1, 1.4, 1.2 - 0.25 * abs(x0)), (x0 * 1.22 + 0.1, 0.72, 1.36 - 0.4 * abs(x0))], 0.27) for x0 in (-0.78, -0.42, -0.05, 0.32, 0.7)]
+    if not fringe:
+        rows = [([(0.22 + 0.1 * s, 1.72 - 0.14 * i, 0.35 + 0.3 * i), (0.22 + 0.55 * s, 1.5 - 0.14 * i, 0.68 + 0.24 * i), (0.05 + 1.02 * s, 0.95 - 0.1 * i, 0.72 + 0.14 * i), (1.24 * s, 0.1, 0.5 + 0.1 * i)], 0.2) for s in (-1, 1) for i in range(3)]
     return smin(d, locks(h, rows), 0.05)
 
 
 def loose(h):
-    return bob(h, -2.3)
+    return bob(h, -2.3, False)
 
 
 def under(h):
@@ -550,9 +552,9 @@ def stripes(main, other, y0=12.0, gap=0.95, half=0.24, low=0.0):
     return f
 
 
-def flowers(main, petals, heart):
+def flowers(main, petals, heart, seed=5):
     """A holiday shirt."""
-    rng = np.random.default_rng(5)
+    rng = np.random.default_rng(seed)
     at = np.array([(x, y, z) for x, y, z in zip(rng.uniform(-3.4, 3.4, 170), rng.uniform(8.9, 14.8, 170), rng.uniform(-1.8, 1.8, 170))], np.float32)
     at = onto(tee_shape, at, 14)
     keep = []

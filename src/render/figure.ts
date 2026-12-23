@@ -11,9 +11,9 @@ import { ModelMaterial } from './toon';
  * are files, loaded before they are needed, and bend at the joints instead of
  * being put together from stiff parts.
  */
-export const ISLANDERS = ['ben', 'kofi', 'anna', 'gus', 'mei', 'angus', 'rosa', 'ravi', 'zoe'] as const;
-export const RIG_CREW = ['rig1', 'rig2', 'rig3', 'rig4'] as const;
-export const SAILORS = ['sailor1', 'captain', 'sailor3', 'sailor2'] as const;
+export const ISLANDERS = ['ben', 'kofi', 'anna', 'gus', 'mei', 'angus', 'ida', 'omar', 'lena', 'ravi', 'rosa', 'kai', 'zoe'] as const;
+export const RIG_CREW = ['rig1', 'rig2', 'rig3', 'rig4', 'rig5', 'rig6', 'rig7'] as const;
+export const SAILORS = ['sailor1', 'captain', 'sailor3', 'sailor2', 'sailor5', 'sailor4'] as const;
 export type FigureName = 'mechanic' | 'winchman' | 'soldier' | 'pilot' | (typeof ISLANDERS)[number] | (typeof RIG_CREW)[number] | (typeof SAILORS)[number];
 
 /** The same handles as a Person, so the same animation moves both. */

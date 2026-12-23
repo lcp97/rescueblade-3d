@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ball, block, CHROME, ease, finish, ink, join, lathe, loft, METAL, PAINT, part, SATIN, shade, smooth, tinted, torus, tube, v3, V3 } from './kit';
 import { FigureName, hold, isFigure, ISLANDERS, RIG_CREW, SAILORS, someone } from './figure';
 import { Look } from './toon';
+import type { LevelDef } from '../sim/level';
 
 /**
  * Cartoon people, about 17 px tall like the original sprites: a big head with
@@ -535,14 +536,23 @@ export function buildPerson(style: PersonStyle): Person {
   return { root, arms, elbows, legs, knees, head, reach: 17 };
 }
 
-/** Who waits to be rescued in a level: one after the other, so that few of them meet twice. */
+/** Who waits to be rescued: as many as the fullest level needs, so that nobody is there twice. */
 const CROWDS = { islander: ISLANDERS, rig: RIG_CREW, sailor: SAILORS } as const;
 export type Role = keyof typeof CROWDS;
 
-/** The name of the `i`th survivor; `turn` lets another one begin in each level. */
-export function whoIs(role: Role, i: number, turn: number): FigureName {
-  const crowd = CROWDS[role];
-  return crowd[(i + (role === 'islander' ? turn * 2 : 0)) % crowd.length];
+/** Who hangs on the ladder of the yellow helicopter. */
+const RIDER: FigureName = 'anna';
+
+/**
+ * Who each survivor of a level is. Rig crews wear overalls and level 8 has
+ * sailors; everybody else is on holiday. Another islander begins in each level.
+ */
+export function whoWaits(level: LevelDef, survivors: readonly { carrier?: number }[]): { role: Role; look: FigureName }[] {
+  const rider = survivors.some((s) => s.carrier !== undefined);
+  const role: Role = level.sea ? 'sailor' : level.oilRigStageX !== undefined ? 'rig' : 'islander';
+  const crowd = (CROWDS[role] as readonly FigureName[]).filter((n) => !rider || n !== RIDER);
+  let next = role === 'islander' ? level.number * 2 : 0;
+  return survivors.map((s) => (s.carrier !== undefined ? { role: 'islander', look: RIDER } : { role, look: crowd[next++ % crowd.length] }));
 }
 
 const HAIRS = [0x5a3a22, 0x1d1a2b, 0xe0b04a];

@@ -3,7 +3,9 @@ import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { FigureName, hold, ISLANDERS, RIG_CREW, SAILORS } from '../figure';
-import { type Person, whoIs } from '../people';
+import { type Person, whoWaits } from '../people';
+import { Game } from '../../sim/game';
+import { MISSIONS } from '../../sim/missions';
 
 const EVERYBODY: FigureName[] = ['mechanic', 'winchman', 'soldier', 'pilot', ...ISLANDERS, ...RIG_CREW, ...SAILORS];
 const file = (name: string) => new URL(`../../../public/models/${name}`, import.meta.url);
@@ -38,13 +40,10 @@ describe.each(EVERYBODY)('%s', (name) => {
   });
 });
 
-describe('whoIs', () => {
-  it('sends everybody once before anyone comes back', () => {
-    for (const [role, crowd] of [['islander', ISLANDERS], ['rig', RIG_CREW], ['sailor', SAILORS]] as const) {
-      const first = crowd.map((_, i) => whoIs(role, i, 5));
-      expect(new Set(first).size).toBe(crowd.length);
-      expect(whoIs(role, crowd.length, 5)).toBe(first[0]);
-    }
+describe('whoWaits', () => {
+  it.each(MISSIONS)('sends nobody twice to $id, $name', (level) => {
+    const looks = whoWaits(level, new Game(level).survivors).map((w) => w.look);
+    expect(new Set(looks).size).toBe(looks.length);
   });
 });
 

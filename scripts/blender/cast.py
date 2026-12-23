@@ -137,10 +137,31 @@ def zoe():
     return Someone(Build(fat=1.15, woman=1, height=1.0, eyes=0.2, nose=0.12, cheeks=0.7)).head(BROWN, 0x3a2414, 'afro', 0x3a221c, shout=True, lip=0xb03a4c, lips=0.03, lashes=1).tee(W.stripes(0xfbf6ea, 0x24408c, gap=0.62, half=0.16)).shorts(BROWN, 0x2b4a80, 5.0).trainers(0xffb52e).arms(BROWN)
 
 
+def lena():
+    """Long red hair, and nearly as tall as the men."""
+    return Someone(Build(fat=-0.25, woman=1, height=1.04, leg=1.04, eyes=0.24, nose=0.0, long=0.08, jaw=-0.04)).head(PALE, 0x4a9a5a, 'loose', 0xa8441f, shout=True, lip=0xb8404a, lashes=0.9, freckles=True).tee(0x2f6f5a, [W.Detail(W.trunk_band(11.6, 0.2), 0xf4f1ea, 0.0), W.Detail(W.trunk_band(12.4, 0.2), 0xffb52e, 0.0)]).trousers(0x3f5f8f).trainers(0xe8743b).arms(PALE)
+
+
+def omar():
+    """Grey and thin, in a linen shirt."""
+    buttons = [W.Detail(lambda p, y=y: np.maximum(np.hypot(p[:, 0], p[:, 1] - y) - 0.1, -p[:, 2]), 0x8a6a4a, 0.06, 0.03) for y in (10.2, 11.2, 12.2, 13.2)]
+    return Someone(Build(fat=-0.55, height=1.05, leg=1.03, nose=0.4, long=0.18, chin=0.15)).head(DEEP, 0x2f1d12, 'buzz', 0xb4b0ae, 0x8a8684, beard=0.15, tache=True, age=1).tee(0xf0e2c0, [W.Detail(W.zipper(14.4, 9.1, 0.16), 0xe0cfa6, 0.04), *buttons]).trousers(0x7a5638).boots(0x4a3426).arms(DEEP)
+
+
+def ida():
+    """The smallest, under a woolly hat."""
+    return Someone(Build(fat=0.1, woman=0.9, height=0.86, leg=0.97, eyes=0.34, nose=-0.25, snub=0.9, cheeks=0.45, long=-0.1, broad=0.03)).head(FAIR, 0x4a7fc0, 'tail', 0xd8a850, 0xa87c34, shout=True, lip=0xc0505a, lashes=0.6, freckles=True).hat(W.beanie, P.plain(0xe0a02a), 420, 0).tee(0xc8364a, [W.Detail(W.patch(0, 10.2, 0.85, 0.5, 1, 0.2), 0xa82a3c, 0.07), W.Detail(W.line([(0.3, 14.4, 1.2), (0.36, 13.4, 1.5)], 0.06), 0xf4f1ea, 0.07)]).shorts(FAIR, 0x4a5a3a, 4.8, ring=0xe0a02a).trainers(0x2b4a80).arms(FAIR)
+
+
+def kai():
+    """A surfer: broad shoulders and long black hair."""
+    return Someone(Build(fat=-0.1, strong=0.95, height=1.03, jaw=0.1, nose=0.15, chin=0.2, broad=0.02)).head(OLIVE, 0x2f1d12, 'ponytail', 0x17141a, tie=0xffd23f, shout=True, stubble=True, brow_weight=0.02).tee(W.flowers(0x23283a, 0xff7f9a, 0xffe06a, 11)).shorts(OLIVE, 0xffc23f, 5.1, [W.Detail(lambda p: np.abs(p[:, 1] - 5.95) - 0.2, 0x1fa0a8, 0.0)]).trainers(0x1fa0a8).arms(OLIVE)
+
+
 # -- the crew of the rig: overalls, waistcoat, hard hat
 
-def rig(build, skin, hat, badge, glove=0x8a6a3a, suit=0xf28c28, **face):
-    return Someone(build).head(skin, **face).hat(W.hard_hat, W.hat_color(hat, badge), 420, 0.2).suit(suit, W.hi_vis(), tris=1700).boots(0x6b4a2a).arms(glove, sleeve=True)
+def rig(build, skin, hat, badge, glove=0x8a6a3a, suit=0xf28c28, vest=0xc8f03c, **face):
+    return Someone(build).head(skin, **face).hat(W.hard_hat, W.hat_color(hat, badge), 420, 0.2).suit(suit, W.hi_vis(vest), tris=1700).boots(0x6b4a2a).arms(glove, sleeve=True)
 
 
 def rig1():
@@ -157,6 +178,19 @@ def rig3():
 
 def rig4():
     return rig(Build(fat=0.3, strong=0.9, height=1.05, jaw=0.14, nose=0.3), OLIVE, 0x3f8fd0, 0xffffff, eyes=0x3a2a1a, hair='under', color=0x241c1c, beard=0.7, tache=True, age=0.6, brow_weight=0.02)
+
+
+def rig5():
+    return rig(Build(fat=0.95, woman=1, height=0.97, eyes=0.2, nose=0.05, cheeks=0.6), BROWN, 0xf0642d, 0xffffff, suit=0x2f4a78, vest=0xff8a2a, eyes=0x3a2414, hair='tail', color=0x1c1418, shout=True, lip=0xa83a4a, lips=0.025, lashes=0.9)
+
+
+def rig6():
+    """Close to his pension."""
+    return rig(Build(fat=-0.35, height=1.0, nose=0.5, long=0.15, chin=0.1), PALE, 0xf4f1ea, 0x2f9f5a, suit=0xb8432f, eyes=0x4a8fb0, hair='under', color=0xd0ccc8, tache=True, age=1, glasses=0x2a2d38)
+
+
+def rig7():
+    return rig(Build(fat=0.25, strong=0.4, height=0.93, jaw=0.08, nose=-0.05, cheeks=0.35, broad=0.05, long=-0.08), 0xe2b184, 0x3fae5a, 0xffd23f, suit=0x4a5a48, vest=0xff8a2a, eyes=0x2f1d12, hair='under', color=0x17141a, shout=True, stubble=True)
 
 
 # -- sailors of level 8
@@ -178,6 +212,15 @@ def sailor2():
 
 def sailor3():
     return sailor(Build(fat=-0.15, woman=0.95, height=0.94, eyes=0.24, nose=-0.2, snub=0.6), PALE, *ROUND, eyes=0x3f8fd0, hair='tail', color=0xd9a040, brow=0xa8762c, shout=True, lip=0xc04048, lashes=0.9)
+
+
+def sailor4():
+    """An old hand, as broad as a door."""
+    return sailor(Build(fat=0.5, strong=0.9, height=1.07, jaw=0.12, nose=0.4, cheeks=0.3), WARM, *ROUND, eyes=0x3f7fb0, hair='under', color=0xb0531f, beard=0.9, tache=True, brow_weight=0.02)
+
+
+def sailor5():
+    return sailor(Build(fat=-0.35, woman=1, height=1.03, leg=1.04, eyes=0.2, nose=0.05, long=0.05), DEEP, *ROUND, eyes=0x3a2414, hair='tail', color=0x1c1717, shout=True, lip=0xa03a48, lips=0.03, lashes=1)
 
 
 def captain():
@@ -212,7 +255,7 @@ def pilot():
     return p.suit(0x2f4fa0, [W.Detail(W.zipper(), 0x1d2f60, 0.02, 0.03), W.Detail(W.line([(0.85, 9.8, 1.4), (0.95, 12.2, 1.5), (1.0, 14.2, 0.95), (1.05, 14.9, -0.1), (0.8, 13.5, -1.3)], 0.24), 0xffd23f, 0.1), W.Detail(W.trunk_band(10.2, 0.22), 0xffd23f, 0.1)], tris=1300).boots(0x23252c).arms(0x2a2d38, grip=True, sleeve=True)
 
 
-CAST = [ben, kofi, anna, gus, mei, angus, rosa, ravi, zoe, rig1, rig2, rig3, rig4, sailor1, sailor2, sailor3, captain, winchman, soldier, pilot]
+CAST = [ben, kofi, anna, gus, mei, angus, rosa, ravi, zoe, lena, omar, ida, kai, rig1, rig2, rig3, rig4, rig5, rig6, rig7, sailor1, sailor2, sailor3, sailor4, sailor5, captain, winchman, soldier, pilot]
 
 
 @lru_cache(None)

@@ -10,7 +10,7 @@ import { ENV } from './toon';
 import { TileType } from '../sim/level';
 import { DIVE } from '../sim/missions/submarine';
 import { FigureName, hold, isFigure, loadFigures, release } from './figure';
-import { CABLE, Person, Role, whoIs } from './people';
+import { CABLE, Person, whoWaits } from './people';
 import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
 import { Effects, Surface } from './effects';
 import { dance, GaleLayer } from './gale';
@@ -242,16 +242,6 @@ export class SceneView {
     this.camInit = false;
   }
 
-  /** Rig crews wear overalls and level 8 has sailors; the one under the yellow helicopter is on holiday. */
-  private roleOf(i: number): Role {
-    const { level, survivors } = this.game;
-    return level.sea ? 'sailor' : level.oilRigStageX !== undefined && survivors[i].carrier === undefined ? 'rig' : 'islander';
-  }
-
-  private lookOf(i: number): FigureName {
-    return this.game.survivors[i].carrier !== undefined ? 'anna' : whoIs(this.roleOf(i), i, this.game.level.number);
-  }
-
   private buildPickups(): void {
     // Free the old models' geometry (their materials are shared and stay).
     const drop = (o: THREE.Object3D) => {
@@ -297,10 +287,9 @@ export class SceneView {
       this.scene.add(ladder);
       return { model, ladder, rotor: 0 };
     });
-    this.survivors = this.game.survivors.map((_, i) => {
-      const look = this.lookOf(i);
+    this.survivors = whoWaits(this.game.level, this.game.survivors).map(({ look, role }) => {
       if (!this.people.has(look)) this.people.set(look, []);
-      const m = this.people.get(look)!.pop() ?? buildSurvivor(look, this.roleOf(i));
+      const m = this.people.get(look)!.pop() ?? buildSurvivor(look, role);
       this.scene.add(m.root);
       return Object.assign(m, { look, homeTime: -1 });
     });
@@ -570,7 +559,7 @@ export class SceneView {
       return;
     }
     // Everybody who appears in this level.
-    const people: FigureName[] = ['pilot', 'winchman', ...this.game.survivors.map((_, i) => this.lookOf(i))];
+    const people: FigureName[] = ['pilot', 'winchman', ...whoWaits(this.game.level, this.game.survivors).map((w) => w.look)];
     if (this.game.bergEnemies.length) people.push('soldier');
     await loadFigures(people);
     this.cascades?.scan();

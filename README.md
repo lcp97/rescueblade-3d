@@ -108,7 +108,7 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 
 - Detailed, soft cartoon models, all built in code with rounded edges, painted colours, contact shade baked into corners and undersides, glossy paint and glass, glowing lamps and ink outlines:
   - a rescue helicopter with a sculpted fuselage, shrouded tail rotor, livery with lettering, cockpit with two pilots, hoist and floats;
-  - twenty-one people sculpted in Blender, each with a face, a weight, a height and clothes of their own: nine islanders, four rig workers, four sailors, the winch man, the soldiers, the pilots and the mechanic;
+  - thirty people sculpted in Blender, each with a face, a weight, a height and clothes of their own: thirteen islanders, seven rig workers and six sailors, enough that nobody appears twice in a level, the winch man, the soldiers, the pilots and the mechanic;
   - palms with real fronds, leafy trees, flowering bushes, mossy rocks, billowing clouds and gulls with feathered wings;
   - Rescue Control, the lighthouse, helipads, pier, boats and buoys; the oil rig, the shipwreck, the power plant, the snow cabins and radio masts, the DECON ship, submarine, icebergs and whale; and the smaller props to fetch.
 - Terrain with sand, wet sand, grass, dirt and rock blended by slope and noise, dirt footpaths from the base to the buildings and the pier, and beach decor (shells, starfish, driftwood, pebbles).
