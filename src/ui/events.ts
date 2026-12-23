@@ -87,7 +87,10 @@ export function missionEvent(e: GameEvent, { game, hud, sound, knock }: Stage): 
       hud.toast(`Down safely, ${metres(e.off)} m from the middle`);
       break;
 
-    // Bermuda Triangle, day 1.
+    // Bermuda Triangle, day 1 (Mission.ls: the cable guy says once, at the start, that this was not a good idea).
+    case 'start':
+      if (game.level.script === 'tornado') sound.play('bad-idea', CHANNEL.voice);
+      break;
     case 'debrisHit':
       sound.play('hit', CHANNEL.points);
       knock(0.6, true, e);
@@ -188,7 +191,7 @@ export function missionLoops(game: Game, sound: Sound): void {
   if (!script) return;
   const eye = 'eye' in script ? (script.eye as { x: number; y: number; z: number }) : null;
   if (eye) {
-    const near = Math.max(0, 1 - Math.hypot(eye.x - game.copter.x, eye.z - game.copter.z) / 900);
-    sound.play('tornado', CHANNEL.big, { ifFree: true, volume: 0.25 + 0.55 * near });
+    // Remake: the wind howls from the funnel, louder the closer it is.
+    sound.play('storm-wind', CHANNEL.big, { ifFree: true, volume: 0.9, pan: { x: eye.x, y: 100, z: eye.z } });
   }
 }

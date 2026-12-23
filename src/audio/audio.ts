@@ -61,7 +61,7 @@ export type SoundName =
   // From Bermuda Triangle.
   | 'eaten'
   | 'coconut'
-  | 'tornado'
+  | 'bad-idea'
   | 'open-wide'
   | 'mouth-shut'
   | 'spit-out'
@@ -150,7 +150,7 @@ const NAMES: SoundName[] = [
   'taunt',
   'eaten',
   'coconut',
-  'tornado',
+  'bad-idea',
   'open-wide',
   'mouth-shut',
   'spit-out',
