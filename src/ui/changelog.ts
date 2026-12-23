@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'everybody-anew',
+    date: '2026-12-23',
+    title: 'New people to rescue',
+    text: 'Everybody has been modelled again: islanders, rig workers and sailors, tall and short, heavy and slight, each with a face of their own. The cable guy, the soldiers and your pilots are new too, and now they really hold on to the cable, the bazooka and the controls.',
+  },
+  {
     id: 'mechanic-takes-aim',
     date: '2026-12-23',
     title: 'The mechanic gets ready to paint',

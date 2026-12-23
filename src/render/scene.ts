@@ -9,7 +9,8 @@ import { setSurfaceQuality } from './surfaces';
 import { ENV } from './toon';
 import { TileType } from '../sim/level';
 import { DIVE } from '../sim/missions/submarine';
-import type { Person } from './people';
+import { FigureName, hold, isFigure, loadFigures, release } from './figure';
+import { CABLE, Person, whoWaits } from './people';
 import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
 import { Effects, Surface } from './effects';
 import { dance, GaleLayer } from './gale';
@@ -75,9 +76,11 @@ export class SceneView {
   private winchMan: { root: THREE.Group; legs: THREE.Object3D[] };
   private cable: THREE.Mesh;
   private pickups: THREE.Group[] = [];
-  private survivors: (Person & { homeTime: number; look: string })[] = [];
+  private survivors: (Person & { homeTime: number; look: FigureName })[] = [];
   /** Survivors of earlier levels, by their looks: people take long to model. */
-  private people = new Map<string, Person[]>();
+  private people = new Map<FigureName, Person[]>();
+  private readonly grip = new THREE.Vector3();
+  private readonly pole = new THREE.Vector3();
   private rafts: THREE.Group[] = [];
   /** YellowCopter.ls aircraft, with the rope ladder their rider hangs from. */
   private traffic: { model: CopterModel; ladder: THREE.Mesh; rotor: number }[] = [];
@@ -243,7 +246,7 @@ export class SceneView {
     // Free the old models' geometry (their materials are shared and stay).
     const drop = (o: THREE.Object3D) => {
       this.scene.remove(o);
-      o.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
+      release(o);
     };
     for (const sv of this.survivors) {
       drop(sv.root);
@@ -284,33 +287,11 @@ export class SceneView {
       this.scene.add(ladder);
       return { model, ladder, rotor: 0 };
     });
-    const looks: [number, number, number][] = [
-      [0xffd23f, 0x5a3a22, 0xf2c29a],
-      [0x3fb88a, 0x1d1a2b, 0xc98b5e],
-      [0xe8262b, 0xe0b04a, 0xf6d2b0],
-    ];
-    // Rig crews wear orange overalls; the rider under the yellow helicopter is in red.
-    const crew: [number, number, number][] = [
-      [0xf28c28, 0x5a3a22, 0xf2c29a],
-      [0xf28c28, 0x1d1a2b, 0xc98b5e],
-      [0xf0b429, 0xe0b04a, 0xf6d2b0],
-    ];
-    const rig = this.game.level.oilRigStageX !== undefined;
-    // Level 8 sailors in navy blue.
-    const sailors: [number, number, number][] = [
-      [0x1f3f8f, 0x5a3a22, 0xf2c29a],
-      [0x27408a, 0x1d1a2b, 0xc98b5e],
-      [0x1f3f8f, 0xe0b04a, 0xf6d2b0],
-    ];
-    const navy = !!this.game.level.sea;
-    this.survivors = this.game.survivors.map((s, i) => {
-      const [shirt, hair, skin] = s.carrier !== undefined ? looks[2] : (navy ? sailors : rig ? crew : looks)[i % 3];
-      const role = navy ? 'sailor' : rig && s.carrier === undefined ? 'rig' : 'islander';
-      const look = `${shirt} ${hair} ${skin} ${role}`;
+    this.survivors = whoWaits(this.game.level, this.game.survivors).map(({ look, role }) => {
       if (!this.people.has(look)) this.people.set(look, []);
-      const m = this.people.get(look)!.pop() ?? buildSurvivor(shirt, hair, skin, role);
+      const m = this.people.get(look)!.pop() ?? buildSurvivor(look, role);
       this.scene.add(m.root);
-      return { ...m, look, homeTime: -1 };
+      return Object.assign(m, { look, homeTime: -1 });
     });
     for (const b of this.pickupBeacons) {
       drop(b.root);
@@ -577,6 +558,10 @@ export class SceneView {
       await Promise.race([this.garage.compile(this.renderer), new Promise((r) => setTimeout(r, 8000))]);
       return;
     }
+    // Everybody who appears in this level.
+    const people: FigureName[] = ['pilot', 'winchman', ...whoWaits(this.game.level, this.game.survivors).map((w) => w.look)];
+    if (this.game.bergEnemies.length) people.push('soldier');
+    await loadFigures(people);
     this.cascades?.scan();
     const old = this.renderer.getRenderTarget();
     // Shaders differ between the canvas and the buffer of the effects.
@@ -867,17 +852,18 @@ export class SceneView {
         v.knees[1].rotation.x = Math.max(0, -step) * 1.1;
       } else if (s.state === 'waiting' && s.carrier !== undefined) {
         // Hanging from the rope ladder under the yellow helicopter, legs kicking.
-        v.root.position.set(s.x, s.y, s.z);
+        v.root.position.set(s.x, s.y + 17 - v.reach, s.z);
         v.root.rotation.set(Math.sin(t * 1.3 + i) * 0.08, motion.of(g.traffic[s.carrier]).heading * -1, Math.sin(t * 1.7) * 0.08);
         v.arms[0].rotation.set(0, 0, -(Math.PI - 0.15));
         v.arms[1].rotation.set(0, 0, Math.PI - 0.15);
-        v.elbows[0].rotation.z = 0;
-        v.elbows[1].rotation.z = 0;
+        v.elbows[0].rotation.set(0, 0, 0);
+        v.elbows[1].rotation.set(0, 0, 0);
         const kick = Math.sin(t * 6 + i) * 0.5;
         v.legs[0].rotation.x = kick;
         v.legs[1].rotation.x = -kick;
         v.knees[0].rotation.x = 0.4;
         v.knees[1].rotation.x = 0.4;
+        this.hangOn(v, CABLE, 0);
       } else if (s.state === 'held' || (s.state === 'waiting' && s.air)) {
         // Off the ground: going round in the tornado, rising in a beam, or in the arms of the squid.
         const tumbling = s.state === 'waiting' && s.seat === undefined;
@@ -897,30 +883,33 @@ export class SceneView {
       } else if (s.state === 'waiting') {
         // Level 7: buried in a snow lump, only the waving hands show until it is blown away.
         const sunk = s.lump !== undefined ? Math.max(0, s.lump - SNOW_SURVIVOR.lumpMin) * 0.7 : 0;
-        v.root.position.set(s.x, s.y + bob - sunk, s.z);
+        v.root.position.set(s.x, s.y + bob - sunk + (sunk > 0 ? 17 - v.reach : 0), s.z);
         // Face the copter and wave both arms.
         const c = g.copter;
         v.root.rotation.set(0, Math.atan2(c.x - s.x, c.z - s.z), 0);
         const wave = Math.sin(t * 8 + i);
         v.arms[0].rotation.set(0, 0, -(2.5 + wave * 0.35));
         v.arms[1].rotation.set(0, 0, 2.5 - wave * 0.35);
-        v.elbows[0].rotation.z = -0.3 - wave * 0.3;
-        v.elbows[1].rotation.z = 0.3 - wave * 0.3;
+        v.elbows[0].rotation.set(0, 0, -0.3 - wave * 0.3);
+        v.elbows[1].rotation.set(0, 0, 0.3 - wave * 0.3);
         for (const l of v.legs) l.rotation.x = 0;
         for (const k of v.knees) k.rotation.x = 0;
         v.root.position.y += Math.max(0, Math.sin(t * 8 + i)) * 0.6;
       } else if (s.state === 'cable') {
-        v.root.position.set(this.man.x, this.man.y - WINCH.feet - 15, this.man.z);
+        v.root.position.set(this.man.x, this.man.y - WINCH.feet + 2 - v.reach, this.man.z);
         v.root.rotation.set(0, t * 0.6, Math.sin(t * 2) * 0.1);
         v.arms[0].rotation.set(0, 0, -(Math.PI - 0.2));
         v.arms[1].rotation.set(0, 0, Math.PI - 0.2);
-        v.elbows[0].rotation.z = 0;
-        v.elbows[1].rotation.z = 0;
+        v.elbows[0].rotation.set(0, 0, 0);
+        v.elbows[1].rotation.set(0, 0, 0);
         const kick = Math.sin(t * 5 + i) * 0.4;
         v.legs[0].rotation.x = kick;
         v.legs[1].rotation.x = -kick;
         v.knees[0].rotation.x = 0.3;
         v.knees[1].rotation.x = 0.3;
+        // By the ankles of the winch man, who himself hangs a little behind the cable.
+        this.hangOn(v, 2, 0.85);
+        v.root.translateZ(-CABLE);
       } else if (s.state === 'home') {
         // Survivor.ls #GOTOHQ: walk off the pad towards Rescue Control and fade.
         if (v.homeTime < 0) v.homeTime = 0;
@@ -948,6 +937,16 @@ export class SceneView {
     });
   }
 
+  /** Both hands before the face, on something `ahead` of the middle: on one rope, or `apart` to each side. */
+  private hangOn(p: Person, ahead: number, apart: number): void {
+    if (!isFigure(p)) return;
+    for (const i of [0, 1]) {
+      const s = i ? 1 : -1;
+      hold(p, i, this.grip.set(s * apart, p.reach - (apart ? 1.2 : 1 + i * 1.1), ahead), this.pole.set(s, -0.5, 0));
+    }
+    p.root.translateZ(-ahead);
+  }
+
   /** YellowCopter.ls: other helicopters lapping the island; one that was hit spins down and sinks. */
   private renderTraffic(dt: number): void {
     const g = this.game;
@@ -970,7 +969,7 @@ export class SceneView {
       v.ladder.visible = !!rider && tr.state === 'fly';
       if (rider) {
         const top = tr.y - 12;
-        const bottom = this.motion.of(rider).y + 24;
+        const bottom = this.motion.of(rider).y + 14;
         v.ladder.position.set(tr.x, top, tr.z);
         v.ladder.scale.set(1, Math.max(1, top - bottom), 1);
       }

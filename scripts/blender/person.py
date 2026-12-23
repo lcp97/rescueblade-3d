@@ -122,7 +122,8 @@ EYE = V(0.47, 0.03, 0.93)
 EYE_R = 0.355
 
 
-def bare_face(p):
+def bare_face(p, brow=1.0, adam=1.0, lips=0.0):
+    """`brow` and `adam`: how strong the ridge over the eyes and the Adam's apple are; `lips`: how full."""
     h = p - HEAD
     m = h * V(-1, 1, 1)
     a = np.where((h[:, 0] >= 0)[:, None], h, m)  # one half, mirrored
@@ -133,7 +134,7 @@ def bare_face(p):
     d = smin(d, ell(h, (0, -1.34, 0.86), (0.4, 0.27, 0.3)), 0.28)
     d = smin(d, ell(a, (0.62, -0.36, 0.86), (0.36, 0.27, 0.3)), 0.26)
     # Brow, then the hollows of the eyes and the temples.
-    d = smin(d, chain(a, [(0.12, 0.36, 1.22), (0.5, 0.5, 1.16), (0.92, 0.36, 0.78)], [0.13, 0.17, 0.12]), 0.24)
+    d = smin(d, chain(a, [(0.12, 0.36, 1.22), (0.5, 0.5, 1.16), (0.92, 0.36, 0.78)], [0.13 * brow, 0.17 * brow, 0.12 * brow]), 0.24)
     d = smax(d, -ell(a, (0.5, 0.02, 1.36), (0.36, 0.25, 0.26)), 0.2)
     d = smax(d, -ell(a, (1.3, 0.25, 0.62), (0.16, 0.4, 0.4)), 0.3)
     # Nose.
@@ -142,7 +143,7 @@ def bare_face(p):
     d = smin(d, ell(a, (0.21, -0.48, 1.42), (0.14, 0.13, 0.18)), 0.08)
     d = smax(d, -ell(a, (0.1, -0.62, 1.5), (0.07, 0.08, 0.1)), 0.06)
     # Lips and the dent under them.
-    d = smin(d, chain(a, [(0, -0.98, 1.27), (0.2, -0.95, 1.22), (0.4, -0.86, 1.08)], [0.1, 0.085, 0.03]), 0.08)
+    d = smin(d, chain(a, [(0, -0.98, 1.27), (0.2, -0.95, 1.22), (0.4, -0.86, 1.08)], [0.1 + lips, 0.085 + lips * 0.8, 0.03]), 0.08)
     d = smax(d, -chain(a, [(0, -0.87, 1.36), (0.22, -0.85, 1.31), (0.46, -0.76, 1.1)], [0.035, 0.035, 0.03]), 0.05)
     d = smax(d, -ell(h, (0, -1.14, 1.3), (0.24, 0.05, 0.1)), 0.12)
     # Lids: a shell round the eyeball, open in front.
@@ -169,11 +170,12 @@ def bare_face(p):
     # Neck with its two tendons and the Adam's apple.
     n = cap(p, (0, 14.2, -0.35), (0, 16.7, -0.12), 0.84, 0.76)
     n = smin(n, chain(np.abs(p * V(1, 0, 0)) + p * V(0, 1, 1), [(0.72, 16.5, -0.25), (0.45, 15.4, 0.3), (0.16, 14.75, 0.5)], [0.1, 0.11, 0.08]), 0.3)
-    n = smin(n, ell(p, (0, 15.55, 0.46), (0.13, 0.2, 0.12)), 0.2)
+    if adam:
+        n = smin(n, ell(p, (0, 15.55, 0.46), (0.13, 0.2, 0.12 * adam)), 0.2)
     return smin(d, n, 0.28)
 
 
-def wrinkles():
+def wrinkles(f=bare_face):
     lines = []
     for s in (-1, 1):
         at = lambda *pts: [tuple(HEAD + V(s * x, y, z)) for x, y, z in pts]
@@ -184,7 +186,7 @@ def wrinkles():
             (at((0.88, 0.03, 0.98), (0.99, 0.08, 0.88), (1.08, 0.15, 0.74)), -0.022),
             (at((0.88, -0.04, 0.98), (0.99, -0.07, 0.88), (1.08, -0.1, 0.74)), -0.022),
         ]
-    return folds(bare_face, lines, 0.06)
+    return folds(f, lines, 0.06)
 
 
 face = wrinkles()
@@ -484,14 +486,8 @@ def sleeve(q, r=0.0):
     return d
 
 
-def shirt():
-    def base(p):
-        d = torso(p) - 0.07
-        for s in (-1, 1):
-            q = arm_frame(s)[0](p)
-            d = smin(d, sleeve(q), 0.45)
-        return d
-
+def torso_lines():
+    """Folds that run from the armpits, over the chest and the back."""
     def world(s, pts):
         return [tuple(v) for v in arm_frame(s)[1](np.array(pts, np.float32))]
 
@@ -506,7 +502,18 @@ def shirt():
             ]
             lines += [(world(s, [(-0.7, -0.75, z * 0.3), (-0.2, -0.95, z * 0.8), (0.4, -0.7, z * 0.75)]), 0.12), (world(s, [(-0.75, -1.15, z * 0.1), (-0.3, -1.4, z * 0.75), (0.35, -1.45, z * 0.75)]), 0.11)]
         lines += [(world(s, [(0.5, -0.4, 0.6), (0.85, -0.75, 0), (0.6, -1.1, -0.6)]), 0.12)]
-    g = folds(base, lines, 0.26)
+    return lines
+
+
+def shirt():
+    def base(p):
+        d = torso(p) - 0.07
+        for s in (-1, 1):
+            q = arm_frame(s)[0](p)
+            d = smin(d, sleeve(q), 0.45)
+        return d
+
+    g = folds(base, torso_lines(), 0.26)
 
     def f(p):
         d = g(p)
@@ -555,21 +562,24 @@ def strap(s):
     return curve([(s * 0.88, 13.25, 1.4), (s * 1.0, 14.35, 0.95), (s * 1.02, 14.95, -0.1), (s * 0.7, 14.2, -1.2), (0, 12.75, -1.45), (-s * 0.75, 11.4, -1.35)], 8)
 
 
-def dungarees():
-    def legs(p):
-        d = None
-        for s in (-1, 1):
-            a, b, c = leg_path(s)
-            e = chain(p, [a, b, c], [1.0, 0.72, 0.66], 0.25)
-            e = smin(e, ell(p, (s * 0.86, 7.7, 0.1), (0.92, 1.6, 0.98)), 0.3)
-            e = smin(e, ell(p, (s * 1.08, 3.4, -0.22), (0.7, 1.1, 0.74)), 0.3)
-            d = e if d is None else smin(d, e, 0.3)
-        seat = ell(p, (0, 9.6, -0.08), (1.62, 1.35, 1.3))
-        a = np.abs(p * V(1, 0, 0)) + p * V(0, 1, 1)
-        seat = smin(seat, ell(a, (0.72, 8.95, -0.72), (0.78, 0.8, 0.62)), 0.35)
-        d = smin(d, seat, 0.45)
-        return smin(d, smax(torso(p) - 0.17, p[:, 1] - 11.6, 0.1), 0.25)
+def legs(p):
+    """Trousers on their wearer, up to the waist."""
+    d = None
+    for s in (-1, 1):
+        a, b, c = leg_path(s)
+        e = chain(p, [a, b, c], [1.0, 0.72, 0.66], 0.25)
+        e = smin(e, ell(p, (s * 0.86, 7.7, 0.1), (0.92, 1.6, 0.98)), 0.3)
+        e = smin(e, ell(p, (s * 1.08, 3.4, -0.22), (0.7, 1.1, 0.74)), 0.3)
+        d = e if d is None else smin(d, e, 0.3)
+    seat = ell(p, (0, 9.6, -0.08), (1.62, 1.35, 1.3))
+    a = np.abs(p * V(1, 0, 0)) + p * V(0, 1, 1)
+    seat = smin(seat, ell(a, (0.72, 8.95, -0.72), (0.78, 0.8, 0.62)), 0.35)
+    d = smin(d, seat, 0.45)
+    return smin(d, smax(torso(p) - 0.17, p[:, 1] - 11.6, 0.1), 0.25)
 
+
+def leg_lines():
+    """Folds of a pair of trousers."""
     lines = []
     for s in (-1, 1):
         for z in (1, -1):
@@ -590,7 +600,11 @@ def dungarees():
             ([(s * 1.55, 10.6, 0.7), (s * 1.7, 10.0, 0.3), (s * 1.75, 9.4, 0.5)], 0.11),
             ([(s * 0.95, 3.4, 0.9), (s * 0.7, 3.0, 0.8), (s * 0.5, 2.7, 0.5)], 0.1),
         ]
-    g = folds(legs, lines, 0.24)
+    return lines
+
+
+def dungarees():
+    g = folds(legs, leg_lines(), 0.24)
     straps = [strap(s) for s in (-1, 1)]
 
     def f(p):
@@ -807,5 +821,3 @@ def mechanic():
     parts.append(Part('watch', watch, (-0.6, -5.5, -0.65), (0.7, -4.6, 0.65), 0.02, watch_color, lambda q: arm_weights(q * V(-1, 1, 1), -1), 240, 0.2, place=arm_frame(-1)[1]))
     return parts
 
-
-PEOPLE = {'mechanic': mechanic}

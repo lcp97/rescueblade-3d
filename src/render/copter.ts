@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ball, banded, block, boxes, CHROME, finish, geometry, hoop, ink, join, lathe, latheX, loft, METAL, PAINT, part, plate, rodGeo, SATIN, smooth, tinted, torus, tube, v3, V3 } from './kit';
+import { buildFigure, hasFigure, hold, loadFigure, release, tintFigure } from './figure';
 import { Body, grown, P2, Rect, rounded, Sheet } from './skin';
 import { Look, ModelMaterial } from './toon';
 
@@ -341,6 +342,26 @@ function pilot(suit: number, helmet: number, stripe: number): THREE.BufferGeomet
   return join(parts);
 }
 
+/** A pilot at the controls (scripts/make-people.py), with a stripe in the copter's colour over the helmet. */
+function seated(z: number, stripe: number, evil: boolean): THREE.Object3D {
+  const p = buildFigure('pilot')!;
+  if (evil) tintFigure(p, 'pilot', 0x55586a);
+  p.root.rotation.y = Math.PI / 2;
+  p.root.position.set(7.6, -11.3, z);
+  for (const i of [0, 1]) {
+    const s = i ? 1 : -1;
+    p.legs[i].rotation.set(-1.4, 0, s * 0.08);
+    p.knees[i].rotation.x = 1.15;
+    hold(p, i, v3(s * 1.1, 10.2, 4.6), v3(s, -0.6, 0));
+  }
+  const arc = Array.from({ length: 9 }, (_, k) => {
+    const a = 0.5 + (k / 8) * 2.1;
+    return v3(0, 2.15 + Math.sin(a) * 1.66, 0.05 + Math.cos(a) * 1.92);
+  });
+  p.head.add(part(tube(arc, 0.34, 12, 6, { squash: 0.3 }), stripe, { gloss: 0.3 }));
+  return p.root;
+}
+
 /** Bucket seat with a headrest. */
 function seat(color: number): THREE.BufferGeometry {
   return join([
@@ -413,8 +434,19 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   add(join(cabin), 0xffffff);
   const crew = new THREE.Group();
   const evil = !!L.darkCrew;
-  for (const [z, st] of [[5, L.accent], [-5, L.stripe]] as const) {
-    add(pilot(evil ? 0x23262f : 0x2f4fa0, evil ? 0x2f333f : 0xf7f3ea, st), 0xffffff, {}, 8, -3.5, z, crew);
+  const seats = [[5, L.accent], [-5, L.stripe]] as const;
+  /** Puts the pilots in their seats, once their files are there. */
+  const board = () => {
+    const pilots = seats.map(([z, st]) => seated(z, st, evil));
+    release(crew);
+    crew.clear();
+    crew.add(...pilots);
+  };
+  const boarded = hasFigure('pilot');
+  if (!boarded) {
+    // Until then, two who are put together in code.
+    for (const [z, st] of seats) add(pilot(evil ? 0x23262f : 0x2f4fa0, evil ? 0x2f333f : 0xf7f3ea, st), 0xffffff, {}, 8, -3.5, z, crew);
+    loadFigure('pilot').then(board, () => {});
   }
   body.add(crew);
 
@@ -626,10 +658,11 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   // they are switched on and off while flying.
   const arms = rotor.children.filter((c) => c.children.length > 0);
   finish(root, { joints: [body, rotor, ...arms, tailRotor, skids, fin, crew], skip: [...strobe, beacon], cell: 1.35, shade: 0.55 });
+  if (boarded) board();
   rotorDisc.castShadow = false;
   glass.castShadow = false;
   const dispose = () => {
-    root.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    release(root);
     for (const m of [skin, inkMat, glassMat, rotorDisc.material]) (m as THREE.Material).dispose();
     // The last one to wear this livery: painted afresh if it is worn again.
     if (--sheet.users > 0) return;
