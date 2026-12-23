@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import type { Squid } from '../../sim/missions/squid';
-import { buildSquidHead, Tentacle } from '../models';
-import { toon } from '../toon';
+import { type Arm, newArm, newSquidHead } from '../animals';
+import { pickLook } from '../traits';
 import type { Frame } from './view';
 
 /** The giant squid: its head in the middle and five arms, each curled round what it holds. */
 export class SquidView {
   readonly root = new THREE.Group();
-  private readonly head = buildSquidHead();
-  private readonly arms: Tentacle[];
+  private readonly look = pickLook('squid');
+  private readonly head = newSquidHead(this.look);
+  private readonly arms: Arm[];
   private readonly points = Array.from({ length: 13 }, () => new THREE.Vector3());
   private readonly side = new THREE.Vector3();
   private readonly out = new THREE.Vector3();
@@ -16,12 +17,10 @@ export class SquidView {
 
   /** `lift`: how far its eyes are above its foot. */
   constructor(squid: Squid, private readonly lift: number) {
-    const skin = toon(0xffffff, { gloss: 0.3, tex: 'skin', painted: true });
-    const cup = toon(0xffe6da, { gloss: 0.2 });
     this.arms = squid.arms.map(() => {
-      const t = new Tentacle(skin, cup);
-      this.root.add(t.mesh, t.suckers);
-      return t;
+      const arm = newArm(this.look);
+      this.root.add(...arm.meshes);
+      return arm;
     });
     this.root.add(this.head.root);
   }
@@ -36,9 +35,8 @@ export class SquidView {
     const turn = Math.atan2(Math.sin(want - head.root.rotation.y), Math.cos(want - head.root.rotation.y));
     head.root.rotation.y += turn * Math.min(1, f.dt * 1.5);
     head.root.rotation.z = Math.sin(time * 0.7) * 0.05;
-    const breath = Math.sin(time * 1.6) * 0.035;
-    head.mantle.scale.set(1 + breath, 1 - breath * 0.6, 1 - breath * 0.6);
-    for (const p of head.pupils) p.position.y = 1.2 + Math.max(-2, Math.min(3, (at.y - y) * 0.02));
+    const hurt = Math.max(0, ...squid.arms.map((a) => (a.hurt >= 0 ? 1 - a.hurt / 90 : 0)));
+    head.live(time, Math.max(-1, Math.min(1, (at.y - y) / 130)), hurt);
 
     squid.arms.forEach((state, i) => {
       const arm = f.motion.of(state);
@@ -73,7 +71,7 @@ export class SquidView {
       }
       side.copy(out).multiplyScalar(-1);
       side.y = -0.6;
-      this.arms[i].lay(points, (t) => 8.4 * (1 - t) ** 0.8 + 1.3, side.normalize());
+      this.arms[i].lay(points, side.normalize());
     });
   }
 }

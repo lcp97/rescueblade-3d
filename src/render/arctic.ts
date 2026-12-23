@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { BLACK_COPTER } from '../sim/constants';
 import type { Game } from '../sim/game';
 import { TileType } from '../sim/level';
+import { newWhale, type Whale } from './animals';
 import { BLACK, buildCopter, CopterModel } from './copter';
 import type { Motion } from './motion';
 import type { Effects } from './effects';
-import { buildBazooka, buildClaw, buildWinchMan, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead, buildWhale } from './models';
+import { buildBazooka, buildClaw, buildWinchMan, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead } from './models';
 import { hold, release } from './figure';
 import { buildSoldier, Person } from './people';
 
@@ -37,7 +38,7 @@ export class ArcticLayer {
   private soldiers: Soldier[] = [];
   private missile: { root: THREE.Group; flame: THREE.Mesh } | null = null;
   private boomed = false;
-  private whale: { root: THREE.Group; body: THREE.Group } | null = null;
+  private whale: Whale | null = null;
   /** Level 9: the cable guy on the claw, then jumping for joy. */
   private guy: { root: THREE.Group; legs: THREE.Object3D[] } | null = null;
   private black: { model: CopterModel; claw: { root: THREE.Group; prongs: THREE.Group[] }; cable: THREE.Mesh; rotor: number } | null = null;
@@ -102,7 +103,7 @@ export class ArcticLayer {
     this.missile.root.visible = false;
     this.group.add(this.missile.root);
     if (isl.whale) {
-      this.whale = buildWhale();
+      this.whale = newWhale();
       this.whale.root.position.set(isl.whale.x, -4, isl.whale.z);
       this.whale.root.rotation.y = -isl.whale.angle;
       this.group.add(this.whale.root);
@@ -191,13 +192,14 @@ export class ArcticLayer {
     const wh = game.whale;
     const ws = isl.whale;
     if (this.whale && wh && ws) {
-      this.whale.body.rotation.x = (motion.of(wh).tilt * Math.PI) / 180;
+      this.whale.roll((motion.of(wh).tilt * Math.PI) / 180);
+      this.whale.live(time);
       this.whale.root.position.y = -4 + Math.sin(time * 0.8) * 2;
       // A blow from the spout every few seconds while it waits.
       this.spoutTime += dt;
       if (wh.state === 'wait' && this.spoutTime % 4 < 0.6) {
         const [sx, , sz] = game.whaleSpout();
-        this.fx.spout(sx, 8, sz, dt);
+        this.fx.spout(sx, this.whale.spout, sz, dt);
       }
     }
 

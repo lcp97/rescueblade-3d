@@ -3,7 +3,8 @@ import type { GameEvent } from '../../sim/game';
 import { DEBRIS_SIZE, DebrisKind, TORNADO, TornadoScript } from '../../sim/missions/tornado';
 import type { Effects } from '../effects';
 import { STYLES } from '../effects';
-import { buildBoat, buildCow, buildCrate, buildLounger, buildPalm, buildSign, buildSurfboard, buildTable, buildUmbrella } from '../models';
+import { type Cow, newCow } from '../animals';
+import { buildBoat, buildCrate, buildLounger, buildPalm, buildSign, buildSurfboard, buildTable, buildUmbrella } from '../models';
 import { own } from './view';
 import type { Frame, MissionView } from './view';
 
@@ -109,7 +110,7 @@ export class TornadoView implements MissionView {
   private readonly time = { value: 0 };
   private readonly eye = { value: new THREE.Vector3() };
   private readonly cloud: THREE.Mesh;
-  private readonly debris: { obj: THREE.Object3D; legs: THREE.Group[] }[];
+  private readonly debris: { obj: THREE.Object3D; cow: Cow | null }[];
 
   constructor(script: TornadoScript, private readonly fx: Effects) {
     // Angle in x and height in y: the shader does the rest.
@@ -156,7 +157,8 @@ export class TornadoView implements MissionView {
     let k = 0;
     this.debris = script.debris.map((d) => {
       const obj = new THREE.Group();
-      const [model, legs] = build(d.kind, k++);
+      const cow = d.kind === 'cow' ? newCow() : null;
+      const model = d.kind === 'cow' ? cow!.root : build(d.kind, k++);
       obj.add(model);
       // The pivot of the turning is the middle of the thing, at the size the simulation gives it.
       const box = new THREE.Box3().setFromObject(model);
@@ -165,7 +167,7 @@ export class TornadoView implements MissionView {
       obj.scale.setScalar((DEBRIS_SIZE[d.kind] * 2.25) / Math.max(size.x, size.y, size.z));
       obj.rotation.order = 'YXZ';
       this.root.add(obj);
-      return { obj, legs };
+      return { obj, cow };
     });
   }
 
@@ -178,14 +180,14 @@ export class TornadoView implements MissionView {
     this.cloud.position.z = eye.z;
     script.debris.forEach((state, i) => {
       const d = f.motion.of(state);
-      const { obj, legs } = this.debris[i];
+      const { obj, cow } = this.debris[i];
       const rad = Math.PI / 180;
       obj.position.set(d.x, d.y, d.z);
       obj.rotation.set(Math.sin(d.roll * rad) * 0.9, -d.angle * rad, d.roll * rad);
-      if (d.kind === 'cow') {
+      if (cow) {
         // She keeps her feet down, more or less, and her legs going.
         obj.rotation.set(Math.sin(f.time * 1.7) * 0.4, -d.phase - Math.PI / 2, Math.sin(f.time * 2.3) * 0.35);
-        legs.forEach((l, k) => (l.rotation.z = Math.sin(f.time * 9 + k * 1.9) * 0.8));
+        cow.gallop(f.time);
       }
     });
     // Dust and sand thrown up at the foot.
@@ -210,27 +212,23 @@ export class TornadoView implements MissionView {
   }
 }
 
-function build(kind: DebrisKind, i: number): [THREE.Object3D, THREE.Group[]] {
+function build(kind: Exclude<DebrisKind, 'cow'>, i: number): THREE.Object3D {
   switch (kind) {
     case 'umbrella':
-      return [buildUmbrella(i % 2 ? 0xe8262b : 0x2f6fd0), []];
+      return buildUmbrella(i % 2 ? 0xe8262b : 0x2f6fd0);
     case 'lounger':
-      return [buildLounger(), []];
+      return buildLounger();
     case 'crate':
-      return [buildCrate(16), []];
+      return buildCrate(16);
     case 'palm':
-      return [buildPalm(i + 1), []];
+      return buildPalm(i + 1);
     case 'table':
-      return [buildTable(), []];
+      return buildTable();
     case 'surfboard':
-      return [buildSurfboard(), []];
+      return buildSurfboard();
     case 'sign':
-      return [buildSign(), []];
+      return buildSign();
     case 'boat':
-      return [buildBoat(0xd8462b), []];
-    case 'cow': {
-      const cow = buildCow();
-      return [cow.root, cow.legs];
-    }
+      return buildBoat(0xd8462b);
   }
 }

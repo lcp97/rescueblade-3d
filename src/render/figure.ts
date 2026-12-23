@@ -42,7 +42,7 @@ export function loadFigure(name: FigureName): Promise<void> {
 }
 
 /** Fetches a gzipped file. Pages does not compress models by itself, and they are half the size this way. */
-async function unpack(url: string): Promise<ArrayBuffer> {
+export async function unpack(url: string): Promise<ArrayBuffer> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const data = await res.arrayBuffer();

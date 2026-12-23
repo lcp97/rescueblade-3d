@@ -8,6 +8,7 @@ import { SubmarineScript } from '../../sim/missions/submarine';
 import { TornadoScript } from '../../sim/missions/tornado';
 import { BEACON_YELLOW, Beacon, buildBeacon, placeBeacon } from '../beacon';
 import type { Effects } from '../effects';
+import { release } from '../figure';
 import { AlienView } from './aliens';
 import { CargoView } from './cargo';
 import { CoconutView } from './coconuts';
@@ -31,11 +32,10 @@ export class MissionLayer {
   build(game: Game): void {
     for (const v of this.views) {
       this.scene.remove(v.root);
+      release(v.root);
       v.root.traverse((n) => {
-        const mesh = n as THREE.Mesh;
-        mesh.geometry?.dispose();
         // Only what a view made for itself: the toon materials are shared.
-        for (const m of [mesh.material].flat()) if (m?.userData.own) m.dispose();
+        for (const m of [(n as THREE.Mesh).material].flat()) if (m?.userData.own) m.dispose();
       });
     }
     const { fx } = this;

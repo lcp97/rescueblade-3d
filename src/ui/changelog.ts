@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'wild-things',
+    date: '2026-12-23',
+    title: 'New animals and monsters',
+    text: 'Seagulls, whale, cow, marlins, reef fish, squid, alien and Bodzillas have all been modelled again and move much more naturally. No two flights meet the same ones: they come in different colours, some with a hat or sunglasses, and a few are very rare. Keep your eyes open!',
+  },
+  {
     id: 'everybody-anew',
     date: '2026-12-23',
     title: 'New people to rescue',

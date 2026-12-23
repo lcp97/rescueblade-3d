@@ -2,6 +2,7 @@ import './style.css';
 import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { Governor } from './render/governor';
+import { creaturesOf, loadCreatures } from './render/creature';
 import { loadMechanic } from './render/models/workshop';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { FeatTracker } from './sim/feats';
@@ -31,6 +32,8 @@ const loading = document.getElementById('loading')!;
 const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
 registerServiceWorker(import.meta.env.BASE_URL);
+/** How long to wait for models that are files, in ms: without them simpler ones stand in. */
+const PATIENCE = 6000;
 
 /** What is on screen besides the flight: the main menu, one of its pages, or a level. */
 type Screen = 'menu' | 'controls' | 'options' | 'news' | 'workshop' | 'daily' | 'level';
@@ -127,6 +130,8 @@ function changed(): void {
   if (quality() !== shown) getReady(applySettings);
   else applySettings();
 }
+// The animals of the first island, unless the connection is slow.
+await loadCreatures(creaturesOf(game.level), 2500);
 const view = new SceneView(canvas, game, skins.equipped);
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);
@@ -233,13 +238,17 @@ function openLevel(m: GameMode, def: LevelDef, challenge: Daily | null = null): 
     newGame(m, def, challenge);
     return;
   }
-  // A new island takes a moment to build: say so first.
+  // A new island takes a moment to build, and so do its animals: say so first.
   sound.stopAll();
   hud.hidePanel();
-  getReady(() => {
-    screen = 'level';
-    newGame(m, def, challenge);
-  });
+  loading.hidden = false;
+  busy = true;
+  void loadCreatures(creaturesOf(def), PATIENCE).then(() =>
+    getReady(() => {
+      screen = 'level';
+      newGame(m, def, challenge);
+    }),
+  );
 }
 
 /** Nothing is played or drawn while a level is built and its shaders compile. */
@@ -379,8 +388,8 @@ function toGarage(then: () => void): void {
   hud.hidePanel();
   sound.stopAll();
   // Without the mechanic's files someone else stands in: never wait long for them.
-  const mechanic = Promise.race([loadMechanic(), new Promise((r) => setTimeout(r, 6000))]);
-  void mechanic.catch(() => {}).then(() => getReady(go));
+  const mechanic = Promise.race([loadMechanic(), new Promise((r) => setTimeout(r, PATIENCE))]);
+  void Promise.all([mechanic.catch(() => {}), loadCreatures(['gull'], PATIENCE)]).then(() => getReady(go));
 }
 
 /** Another skin on the helicopter in the workshop, sprayed on by the mechanic. */

@@ -431,8 +431,7 @@ export class Garage {
     // The gull looks round, and shifts when there is a noise.
     const { gull } = this.room;
     gull.root.rotation.y = -0.9 + 0.5 * Math.sin(t * 0.7) * Math.sin(t * 0.23);
-    const flap = this.mood === 'paint' ? 0.5 * Math.abs(Math.sin(t * 15)) : 0;
-    gull.wings.forEach((g, i) => (g.rotation.x = (i ? -1 : 1) * (1.2 - flap)));
+    gull.perch(this.mood === 'paint' ? 0.5 * Math.abs(Math.sin(t * 15)) : 0, 0.6 * Math.sin(t * 0.7 + 1) * Math.sin(t * 0.31), t);
   }
 
   /** Spanner in, gun out, or the other way round: behind his hip, where nobody sees how. */

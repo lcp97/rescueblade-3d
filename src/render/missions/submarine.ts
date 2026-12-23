@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { Game, GameEvent } from '../../sim/game';
 import { DIVE, SubmarineScript } from '../../sim/missions/submarine';
 import type { Effects } from '../effects';
-import { buildAvenger, buildMarlin, buildMiniSub, MiniSub } from '../models';
+import { type Marlin, newMarlin } from '../animals';
+import { buildAvenger, buildMiniSub, MiniSub } from '../models';
 import { SquidView } from './squid';
 import { Undersea } from './undersea';
 import { own } from './view';
@@ -13,7 +14,7 @@ export class SubmarineView implements MissionView {
   readonly root = new THREE.Group();
   private readonly sea: Undersea;
   private readonly squid: SquidView;
-  private readonly marlins: ReturnType<typeof buildMarlin>[];
+  private readonly marlins: Marlin[];
   private readonly frames: THREE.Group[];
   private sub: MiniSub | null = null;
   /** The livery the submarine was painted after. */
@@ -40,7 +41,7 @@ export class SubmarineView implements MissionView {
     this.squid = new SquidView(squid, 30);
     this.root.add(this.squid.root);
     this.marlins = script.marlins.map(() => {
-      const m = buildMarlin();
+      const m = newMarlin();
       m.root.rotation.order = 'YXZ';
       this.root.add(m.root);
       return m;
@@ -99,10 +100,9 @@ export class SubmarineView implements MissionView {
       const v = this.marlins[i];
       v.root.position.set(m.x, m.y, m.z);
       const fast = state.mode === 'chase' ? 2.4 : state.mode === 'sulk' ? 1.6 : 1;
-      const beat = Math.sin(time * 7 * fast + i * 2);
-      v.root.rotation.set(0, -m.heading - beat * 0.05, m.pitch);
-      v.tail.rotation.y = beat * 0.24;
-      v.fin.rotation.y = Math.sin(time * 7 * fast + i * 2 - 0.9) * 0.45;
+      const phase = time * 7 * fast + i * 2;
+      v.root.rotation.set(0, -m.heading - Math.sin(phase) * 0.05, m.pitch);
+      v.swim(phase);
       if (state.mode === 'chase' && Math.random() < dt * 20) fx.bubbles(m.x, m.y, m.z, 4, 1, 1.4);
     });
 

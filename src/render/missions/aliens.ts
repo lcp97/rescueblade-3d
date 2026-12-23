@@ -3,7 +3,9 @@ import { WINCH } from '../../sim/constants';
 import type { Game, GameEvent } from '../../sim/game';
 import { ALIENS, AlienScript } from '../../sim/missions/aliens';
 import type { Effects } from '../effects';
-import { Alien, buildAlien, buildMotherShip, buildUfo, MotherShip, Ufo } from '../models';
+import { newAlien, type Visitor } from '../animals';
+import { buildMotherShip, buildUfo, MotherShip, Ufo } from '../models';
+import { pickLook } from '../traits';
 import { own } from './view';
 import type { Frame, MissionView } from './view';
 
@@ -18,7 +20,9 @@ export class AlienView implements MissionView {
   private readonly ufo: Ufo;
   private readonly bolt: THREE.Group;
   /** The alien on the cable, and then looking out of the copter. */
-  private readonly caught: Alien;
+  private readonly caught: Visitor;
+  /** The same one, still at the controls. */
+  private readonly pilot: Visitor;
 
   constructor(game: Game, script: AlienScript, private readonly fx: Effects) {
     this.ships = script.ships.map((s) => {
@@ -57,8 +61,13 @@ export class AlienView implements MissionView {
       return { model, beam, pool, glow };
     });
     this.ufo = buildUfo();
+    const look = pickLook('alien');
+    this.pilot = newAlien(look);
+    this.pilot.root.position.copy(this.ufo.pilot.root.position);
+    this.ufo.root.remove(this.ufo.pilot.root);
+    this.ufo.root.add(this.pilot.root);
     this.root.add(this.ufo.root);
-    this.caught = buildAlien();
+    this.caught = newAlien(look);
     this.caught.root.visible = false;
     this.root.add(this.caught.root);
     this.bolt = new THREE.Group();
@@ -100,14 +109,17 @@ export class AlienView implements MissionView {
       m.dome.visible = u.state === 'hunt';
       m.shards.visible = u.state !== 'hunt';
       m.cracks.forEach((c, i) => (c.visible = u.state === 'hunt' && u.donks > i));
-      m.pilot.root.visible = seated;
+      const { pilot } = this;
+      pilot.root.visible = seated;
       if (seated) {
         const c = game.copter;
         const at = Math.atan2(c.z - u.z, c.x - u.x);
-        m.pilot.root.rotation.y = -at;
+        pilot.root.rotation.y = -at;
         const scared = u.state === 'broken' || u.shaken < 40;
-        m.pilot.head.rotation.set(scared ? Math.sin(time * 22) * 0.12 : Math.sin(time * 1.3) * 0.08, 0, scared ? 0.1 : 0.22 * (c.y > u.y ? 1 : -0.4));
-        m.pilot.arms.forEach((a, i) => a.rotation.set((i ? -1 : 1) * (scared ? 2.4 + Math.sin(time * 16 + i) * 0.4 : 0.1), 0, scared ? 0 : 0.7 + Math.sin(time * 7 + i * 2) * 0.12));
+        pilot.head.rotation.set(scared ? Math.sin(time * 22) * 0.12 : Math.sin(time * 1.3) * 0.08, 0, scared ? 0.1 : 0.22 * (c.y > u.y ? 1 : -0.4));
+        pilot.bend(scared ? 0.5 : 0.9 + 0.2 * Math.sin(time * 7), 0);
+        pilot.live(time);
+        pilot.arms.forEach((a, i) => a.rotation.set((i ? -1 : 1) * (scared ? 2.4 + Math.sin(time * 16 + i) * 0.4 : 0.1), 0, scared ? 0 : 0.7 + Math.sin(time * 7 + i * 2) * 0.12));
       }
       m.gun.color.setHex(0x3a1020).lerp(HOT, Math.min(1, u.charge / 100));
       m.bulb.scale.setScalar(1 + u.charge * 0.008 + (u.charge ? Math.random() * 0.12 : 0));
@@ -133,6 +145,8 @@ export class AlienView implements MissionView {
       a.arms.forEach((arm, i) => arm.rotation.set((i ? -1 : 1) * 2.9, 0, 0));
       a.legs.forEach((leg, i) => (leg.rotation.z = Math.sin(time * 11 + i * Math.PI) * 0.7));
       a.head.rotation.x = Math.sin(time * 9) * 0.1;
+      a.bend(0.1 + 0.1 * Math.sin(time * 7), 0.5 + 0.4 * Math.sin(time * 11));
+      a.live(time);
     }
   }
 
