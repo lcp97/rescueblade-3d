@@ -1,6 +1,7 @@
 import { sphereContact } from './collide';
 import { GULL, LOAD, PICKUP, SNOW_SURVIVOR, SURVIVOR, WINCH, WIND } from './constants';
 import { CopterState } from './copter';
+import { INJURED, Injury } from './injured';
 import { Island, PickupSpot, SurvivorSpot } from './island';
 import { TileType } from './level';
 
@@ -36,12 +37,13 @@ export interface WinchState {
 }
 
 export interface PickupState extends PickupSpot {
-  state: 'waiting' | 'cable' | 'delivered';
+  /** 'held': in the arms of the giant squid. */
+  state: 'waiting' | 'held' | 'cable' | 'delivered';
 }
 
 export interface SurvivorState extends SurvivorSpot {
-  /** Survivor.ls: #ONGROUND, #ONCABLE, #INCOPTER, then #HOME at the base. */
-  state: 'waiting' | 'cable' | 'aboard' | 'home';
+  /** Survivor.ls: #ONGROUND, #ONCABLE, #INCOPTER, then #HOME at the base; 'held' in an arm of the giant squid. */
+  state: 'waiting' | 'held' | 'cable' | 'aboard' | 'home';
   /** Consecutive ticks the man has been on him (grabCount). */
   grab: number;
   /** Remake: running to a copter that landed nearby. */
@@ -53,6 +55,8 @@ export interface SurvivorState extends SurvivorSpot {
   pull?: number;
   /** The rotor is blowing his snow away this tick. */
   blowing?: boolean;
+  /** Remake: hurt, and getting worse (see injured.ts). */
+  injury?: Injury;
 }
 
 export interface GullState {
@@ -65,9 +69,15 @@ export interface GullState {
 
 /**
  * Held by the game, which pins the man in place until it comes free: 'rod' a level 6 fuel rod,
- * 'stuck' a level 7 researcher still frozen in, 'tower' the tip of a level 7 radio mast.
+ * 'stuck' a level 7 researcher still frozen in, 'tower' the tip of a level 7 radio mast, 'arm' an arm of
+ * the giant squid, 'mouth' the jaws of a Bodzilla. 'cargo' and 'alien' are moved by their mission.
  */
-export type CableItem = { kind: 'pickup' | 'survivor' | 'gull' | 'rod' | 'stuck' | 'tower' | 'warhead'; index: number };
+export type CableItem = {
+  kind: 'pickup' | 'survivor' | 'gull' | 'rod' | 'stuck' | 'tower' | 'warhead' | 'arm' | 'mouth' | 'cargo' | 'alien';
+  index: number;
+  /** Share of the cable's pull that the copter feels, for 'cargo' and 'alien'. */
+  weight?: number;
+};
 
 /** Everything the man can grab, and the wind he hangs in. */
 export interface WinchWorld {
@@ -77,6 +87,8 @@ export interface WinchWorld {
   wind: { x: number; z: number };
   /** Remake: seats left in the cabin; survivors are not hooked when there are none. */
   cabinFree?: number;
+  /** Holding the key with the cable out takes a photograph: letting go of it then does not wind him in. */
+  camera?: number;
 }
 
 export type WinchEvent =
@@ -122,6 +134,7 @@ function loadShare(w: WinchState, world: WinchWorld): number {
   else if (it?.kind === 'survivor') share += LOAD.survivor;
   else if (it?.kind === 'gull') share += LOAD.gull;
   else if (it?.kind === 'warhead') share += LOAD.warhead;
+  else if (it?.weight) share += it.weight;
   return share;
 }
 
@@ -143,11 +156,11 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
     w.heldTicks = held ? w.heldTicks + 1 : 0;
     w.length = Math.max(0, w.length - WINCH.speed);
   } else {
-    if (released) {
+    if (released && !(world.camera && w.heldTicks >= world.camera)) {
       w.lowering = false;
-      w.heldTicks = 0;
       ev.push({ type: 'winchUp' });
     }
+    w.heldTicks = held ? w.heldTicks + 1 : 0;
     w.length = Math.min(WINCH.maxLength, w.length + WINCH.speed);
   }
   w.prevHeld = held;
@@ -220,12 +233,12 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
       const s = survivors[i];
       if (s.state !== 'waiting' || (s.lump ?? 0) > SNOW_SURVIVOR.lumpMin) continue;
       const gap = feet - (s.y + 12);
-      if (Math.hypot(s.x - w.x, s.z - w.z) <= SURVIVOR.grabRadius && Math.abs(gap) < SURVIVOR.grabHeight) {
+      if (Math.hypot(s.x - w.x, s.z - w.z) <= (s.air ? SURVIVOR.airRadius : SURVIVOR.grabRadius) && Math.abs(gap) < SURVIVOR.grabHeight) {
         if ((world.cabinFree ?? 1) <= 0) {
           if (s.grab++ % 60 === 0) ev.push({ type: 'cabinFull' });
           continue;
         }
-        if (++s.grab >= SURVIVOR.grabTicks) {
+        if (++s.grab >= SURVIVOR.grabTicks * (s.injury && s.injury.left <= 0 ? INJURED.strap : 1)) {
           s.state = 'cable';
           w.item = { kind: s.lump !== undefined && (s.pull ?? 0) < SNOW_SURVIVOR.pullTicks ? 'stuck' : 'survivor', index: i };
           if (w.item.kind === 'survivor') ev.push({ type: 'grab', kind: 'survivor', speech: w.speech });
@@ -340,5 +353,7 @@ export function applyPickup(kind: PickupSpot['kind'] | 'survivor' | 'gull', c: C
       if (c.damage >= 100) return 0;
       c.damage = 0;
       return PICKUP.toolsPoints;
+    case 'coconuts':
+      return PICKUP.nutsPoints;
   }
 }

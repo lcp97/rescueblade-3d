@@ -98,6 +98,15 @@ export class StormLayer {
     } else if (night) {
       this.l.hemi.intensity = this.base.hemi * 0.5;
       this.l.sun.intensity = this.base.sun * 0.3;
+    } else if (game.level.underwater) {
+      this.l.hemi.color.set(0x8fdcf0);
+      this.l.hemi.groundColor.set(0x3f8f92);
+      this.l.sun.color.set(0xc8f4ff);
+      this.l.hemi.intensity = this.base.hemi * 0.95;
+      this.l.sun.intensity = this.base.sun * 0.65;
+    } else if (game.level.script === 'tornado') {
+      this.l.hemi.intensity = this.base.hemi * 0.72;
+      this.l.sun.intensity = this.base.sun * 0.5;
     } else if (!this.on) {
       this.l.hemi.intensity = this.base.hemi;
       this.l.sun.intensity = this.base.sun;

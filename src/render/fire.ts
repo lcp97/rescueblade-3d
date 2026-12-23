@@ -97,7 +97,8 @@ export class FireLayer {
     // Tilt the pipe from straight down towards the swing direction.
     this.nozzle.rotation.set(0, -Math.atan2(hose.swingZ, hose.swingX), 0);
     this.nozzle.rotateZ(ang);
-    if (hose.spraying) {
+    // Coconuts are thrown by hand (see missions/coconuts.ts).
+    if (hose.spraying && !hose.nuts) {
       const v = NOZZLE.dropSpeed * TICK_RATE;
       const side = swing > 0.01 ? (Math.sin(ang) * v) / swing : 0;
       const dir = this.muzzle.set(hose.swingX * side, -Math.cos(ang) * v, hose.swingZ * side);

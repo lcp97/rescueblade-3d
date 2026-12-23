@@ -59,6 +59,12 @@ export interface Settings {
   /** Gamepad / phone vibration and camera shake on knocks. */
   vibration: boolean;
   shake: boolean;
+  /** Remake: the throttle stays where it is set and the copter does not level itself. */
+  pro: boolean;
+  /** Remake: something goes wrong halfway through most flights. */
+  surprises: boolean;
+  /** Remake: the calls from Rescue Control. */
+  radio: boolean;
   /** Every built level open in the menu, whatever the progress. */
   unlockAll: boolean;
   bindings: Record<BindAction, string[]>;
@@ -75,6 +81,9 @@ export const DEFAULT_SETTINGS: Settings = {
   hints: true,
   vibration: true,
   shake: true,
+  pro: false,
+  surprises: true,
+  radio: true,
   unlockAll: false,
   bindings: DEFAULT_BINDINGS,
 };
@@ -113,6 +122,9 @@ export function sanitizeSettings(raw: unknown): Settings {
     hints: bool(s.hints, d.hints),
     vibration: bool(s.vibration, d.vibration),
     shake: bool(s.shake, d.shake),
+    pro: bool(s.pro, d.pro),
+    surprises: bool(s.surprises, d.surprises),
+    radio: bool(s.radio, d.radio),
     unlockAll: bool(s.unlockAll, d.unlockAll),
     bindings,
   };

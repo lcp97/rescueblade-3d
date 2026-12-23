@@ -57,7 +57,26 @@ export type SoundName =
   | 'help-me'
   | 'guy-free'
   | 'flee'
-  | 'taunt';
+  | 'taunt'
+  // From Bermuda Triangle.
+  | 'eaten'
+  | 'coconut'
+  | 'tornado'
+  | 'open-wide'
+  | 'mouth-shut'
+  | 'spit-out'
+  | `bonk-${1 | 2 | 3}`
+  | 'inhale'
+  | 'exhale'
+  | `gargle-${1 | 2}`
+  | 'dome-donk'
+  | 'dome-break'
+  | 'gun-charge'
+  | 'gun-fire'
+  | 'abducted'
+  | 'ufo-seen'
+  | 'sub-engine'
+  | 'snap';
 
 const NAMES: SoundName[] = [
   'engine',
@@ -129,6 +148,27 @@ const NAMES: SoundName[] = [
   'guy-free',
   'flee',
   'taunt',
+  'eaten',
+  'coconut',
+  'tornado',
+  'open-wide',
+  'mouth-shut',
+  'spit-out',
+  'bonk-1',
+  'bonk-2',
+  'bonk-3',
+  'inhale',
+  'exhale',
+  'gargle-1',
+  'gargle-2',
+  'dome-donk',
+  'dome-break',
+  'gun-charge',
+  'gun-fire',
+  'abducted',
+  'ufo-seen',
+  'sub-engine',
+  'snap',
 ];
 
 export class Sound {
@@ -136,7 +176,7 @@ export class Sound {
   private master: GainNode | null = null;
   private buffers = new Map<SoundName, AudioBuffer>();
   private channels = new Map<number, AudioBufferSourceNode>();
-  private engine: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private engine: { src: AudioBufferSourceNode; gain: GainNode; name: SoundName } | null = null;
   private alarm: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private gale: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private loading: Promise<void> | null = null;
@@ -281,11 +321,32 @@ export class Sound {
     this.gale.src.playbackRate.setTargetAtTime(0.85 + 0.4 * gust * strength, t, 0.2);
   }
 
-  /** Looping engine whose pitch and volume follow the rotor load. */
-  setEngine(on: boolean, load = 0): void {
+  /** Remake: the click before and after a voice on the radio, with a breath of static. */
+  radio(): void {
     const ctx = this.ctx;
-    const buf = this.buffers.get('engine');
+    if (!ctx || !this.master) return;
+    this.channels.get(RADIO_CHANNEL)?.stop();
+    const src = ctx.createBufferSource();
+    src.buffer = squelchBuffer(ctx);
+    const gain = ctx.createGain();
+    gain.gain.value = 0.16;
+    src.connect(gain).connect(this.master);
+    src.onended = () => {
+      if (this.channels.get(RADIO_CHANNEL) === src) this.channels.delete(RADIO_CHANNEL);
+    };
+    this.channels.set(RADIO_CHANNEL, src);
+    src.start();
+  }
+
+  /** Looping engine whose pitch and volume follow the rotor load; under water it is the submarine's. */
+  setEngine(on: boolean, load = 0, name: 'engine' | 'sub-engine' = 'engine'): void {
+    const ctx = this.ctx;
+    const buf = this.buffers.get(name);
     if (!ctx || !buf || !this.master) return;
+    if (this.engine && this.engine.name !== name) {
+      this.engine.src.stop();
+      this.engine = null;
+    }
     if (on && !this.engine) {
       const src = ctx.createBufferSource();
       src.buffer = buf;
@@ -294,7 +355,7 @@ export class Sound {
       gain.gain.value = 0;
       src.connect(gain).connect(this.master);
       src.start();
-      this.engine = { src, gain };
+      this.engine = { src, gain, name };
     }
     if (!this.engine) return;
     const t = ctx.currentTime;
@@ -363,6 +424,29 @@ function windLoop(ctx: AudioContext, from: AudioBuffer): AudioBuffer {
     d[i] = s[at + i] * Math.sqrt(k) + (k < 1 ? s[at + n + i] * Math.sqrt(1 - k) : 0);
   }
   wind = buf;
+  return buf;
+}
+
+const RADIO_CHANNEL = 20;
+let squelch: AudioBuffer | null = null;
+
+/** Two short beeps into a tail of static, band-limited like a small loudspeaker. */
+function squelchBuffer(ctx: AudioContext): AudioBuffer {
+  if (squelch && squelch.sampleRate === ctx.sampleRate) return squelch;
+  const rate = ctx.sampleRate;
+  const buf = ctx.createBuffer(1, Math.round(rate * 0.34), rate);
+  const d = buf.getChannelData(0);
+  let low = 0;
+  let band = 0;
+  for (let i = 0; i < d.length; i++) {
+    const t = i / rate;
+    const beep = t < 0.05 ? 1320 : t > 0.075 && t < 0.125 ? 1760 : 0;
+    low += (Math.random() * 2 - 1 - low) * 0.42;
+    band += (low - band) * 0.08;
+    const hiss = t > 0.11 ? (low - band) * 0.9 * Math.min(1, (0.34 - t) / 0.12) : 0;
+    d[i] = (beep ? Math.sin(2 * Math.PI * beep * t) * 0.6 : 0) + hiss;
+  }
+  squelch = buf;
   return buf;
 }
 

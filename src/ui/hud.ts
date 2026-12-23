@@ -1,9 +1,20 @@
-import { CABIN, MISSION, VOLCANO_COPTER } from '../sim/constants';
-import { Game, MissionStats } from '../sim/game';
+import { CABIN, MISSION, PRO, VOLCANO_COPTER } from '../sim/constants';
+import { FailReason, Game, MissionStats, TargetKind } from '../sim/game';
+import { Island } from '../sim/island';
+import { Medal } from '../sim/level';
+import { missionTag } from '../sim/missions';
+import { AlienScript } from '../sim/missions/aliens';
+import { CargoScript } from '../sim/missions/cargo';
+import { MonsterScript } from '../sim/missions/monsters';
+import { SlalomScript, MarksScript } from '../sim/missions/school';
+import { SubmarineScript } from '../sim/missions/submarine';
+import { TornadoScript } from '../sim/missions/tornado';
+import { RadioLine } from '../sim/radio';
 import { buttons, escapeHtml, sheet } from './html';
-import { icon, installIcons, medalIcon } from './icons';
+import { installIcons, medalIcon } from './icons';
 import { NewsEntry, newsDate } from './changelog';
-import { formatTicks, LevelRecord, loadRecords, NewRecords, SkinSave } from './save';
+import { bonusHtml, dailyHtml, MenuPage, menuHtml, nextMission, Today } from './menu';
+import { formatTicks, LevelRecord, NewRecords, SkinSave } from './save';
 import { BIND_LABELS, BindAction, keyLabel, Settings } from './settings';
 import { lootButton, lootHtml, markSkin, Prize, workshopHtml } from './workshop';
 
@@ -15,13 +26,25 @@ export function setHelpBindings(b: Record<BindAction, string[]>): void {
   bindings = b;
 }
 
-let unlockAll = false;
-/** The options toggle that opens every level in the menu. */
-export function setUnlockAll(on: boolean): void {
-  unlockAll = on;
-}
-import { Island } from '../sim/island';
-import { LevelDef, LEVELS, levelUnlocked, Medal } from '../sim/level';
+
+const TARGET_NAME: Record<Exclude<TargetKind, 'survivor' | 'script'>, string> = {
+  buoy: 'Bell buoy',
+  pad: 'Helipad',
+  pickup: 'Pickup',
+  base: 'Back to base',
+  injured: 'Injured survivor',
+  fire: 'Fire',
+  rod: 'Fuel rod',
+  tower: 'Radio mast',
+  warhead: 'Warhead',
+  hold: "Ship's hold",
+  claw: 'Stolen warhead',
+  black: 'Black helicopter',
+  guy: 'Cable guy',
+};
+
+/** Lines of the objectives list that a mission script fills in. */
+const SCRIPT_ROWS = 4;
 
 const MEDAL_NAME: Record<Medal, string> = { gold: 'Gold', silver: 'Silver', bronze: 'Bronze' };
 
@@ -39,6 +62,14 @@ function islandImage(island: Island, size: number, range: number): HTMLCanvasEle
       const z = ((j + 0.5) / size - 0.5) * 2 * range;
       const h = island.terrainHeight(x, z);
       let r = 24, gg = 88, b = 130, a = 235;
+      if (island.level.underwater) {
+        // Sand, darker in the hollows, with the rocks standing out.
+        const k = Math.min(1, Math.max(0, h / 60));
+        [r, gg, b] = [52 + 128 * k, 104 + 82 * k, 128 + 6 * k];
+        if (Math.hypot(x, z) > island.playRadius) a = 150;
+        img.data.set([r, gg, b, a], (j * size + i) * 4);
+        continue;
+      }
       const snow = island.level.theme === 'snow';
       if (h > 7) [r, gg, b] = snow ? (h > 120 ? [214, 222, 240] : [238, 242, 250]) : h > 120 ? [168, 156, 134] : [96, 172, 70];
       else if (h > 0) [r, gg, b] = snow ? [206, 220, 232] : [240, 214, 140];
@@ -96,6 +127,10 @@ class Dom {
 
   style(id: string, prop: 'width' | 'transform', value: string): void {
     if (this.changed(`s:${id}:${prop}`, value)) this.el(id).style[prop] = value;
+  }
+
+  icon(id: string, name: string): void {
+    if (this.changed(`i:${id}`, name)) this.el(id).setAttribute('href', `#i-${name}`);
   }
 
   cls(id: string, name: string, on: boolean): void {
@@ -157,6 +192,20 @@ export class Hud {
     $('obj-survivors-row').classList.toggle('bonus', !rescue);
     $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
     this.displayDamage = game.copter.damage;
+    if (rescue || L.goal === 'script') $('obj-base').hidden = true;
+    if (L.goal === 'script') {
+      $('obj-survivors-row').hidden = game.survivors.length === 0;
+      $('obj-survivors-row').classList.remove('bonus');
+      $('obj-survivors-label').textContent = `${L.peopleName ?? 'Survivors'} saved`;
+    }
+    for (let i = 0; i < SCRIPT_ROWS; i++) $(`obj-script-${i}-row`).hidden = !game.script?.goals()[i];
+    $('obj-nuts-row').hidden = !game.pickups.some((p) => p.kind === 'coconuts');
+    $('obj-injured-row').hidden = !game.survivors.some((s) => s.injury);
+    $('obj-bonus-row').hidden = game.bonus.goals.length === 0;
+    $('throttle-gauge').hidden = !game.copter.pro;
+    document.body.classList.toggle('pro', !!game.copter.pro);
+    $('wind-label').textContent = L.underwater ? 'Current' : 'Wind';
+    this.setRadio(null);
   }
 
   private panel(cls: string, html: string): void {
@@ -171,8 +220,14 @@ export class Hud {
   }
 
   /** `freshSkins`: skins won and not looked at in the workshop yet. */
-  showMenu(records: Record<string, LevelRecord>, freshSkins: number): void {
-    this.panel('menu', menuHtml(records, freshSkins));
+  showMenu(page: MenuPage, records: Record<string, LevelRecord>, freshSkins: number, today: Today): void {
+    // Turning from one set of missions to another keeps the focus on the tabs.
+    const turned = !$('panel').hidden && $('panel').dataset.kind === 'menu';
+    this.panel('menu', menuHtml(page, records, freshSkins, today, turned));
+  }
+
+  showDaily(today: Today): void {
+    this.panel('daily', dailyHtml(today));
   }
 
   /** Where skins are chosen; `shown` is the one on the copter. */
@@ -257,11 +312,14 @@ export class Hud {
         <div class="opts">
           ${range('volume', 'Volume', 0, 1, 0.05, pct)}
           ${range('engineVolume', 'Engine', 0, 1.5, 0.05, pct)}
+          ${check('radio', 'Radio calls from Rescue Control')}
         </div></section>
         <section><h2>Flying</h2>
         <div class="opts">
           ${range('wind', 'Wind', 0, 2, 0.1, (v) => (v === 0 ? 'calm' : pct(v)))}
           ${range('stickSensitivity', 'Stick sensitivity', 0.5, 1.5, 0.1, pct)}
+          ${check('pro', 'Pro controls: hold the throttle and the tilt yourself')}
+          ${check('surprises', 'Surprises during a mission')}
           ${check('invertClimb', 'Invert climb on the right stick')}
           ${check('vibration', 'Vibration (gamepad, phone)')}
         </div></section>
@@ -283,7 +341,8 @@ export class Hud {
     );
   }
 
-  showBriefing(text: string, record: LevelRecord): void {
+  /** `daily`: today's challenge, whose best result is kept apart. */
+  showBriefing(text: string, record: LevelRecord, daily = false): void {
     const L = this.game.level;
     const start = '<p class="start">Press <kbd>↑</kbd> <kbd>Space</kbd> or <kbd>Enter</kbd> to take off</p>';
     const actions = buttons([['takeoff', 'Take off'], ['menu', 'Back']]);
@@ -301,18 +360,22 @@ export class Hud {
       return;
     }
     const goal = (m: 'gold' | 'silver') =>
-      `<li>${medalIcon(m)}<span>${MEDAL_NAME[m]}</span><b>${formatTicks(L.medals[m].ticks)}</b><b>${L.medals[m].damage}%</b></li>`;
+      L.medalText
+        ? `<li class="words">${medalIcon(m)}<span>${L.medalText[m]}</span></li>`
+        : `<li>${medalIcon(m)}<span>${MEDAL_NAME[m]}</span><b>${formatTicks(L.medals[m].ticks)}</b><b>${L.medals[m].damage}%</b></li>`;
     this.panel(
       'briefing',
       sheet(
-        `<p class="level-number">Level ${L.number}</p><h1>${L.name}</h1>`,
-        `<p class="lead">${text.replace(/\n/g, '<br>')}</p>
+        `<p class="level-number">${daily ? 'Daily challenge' : missionTag(L)}</p><h1>${L.name}</h1>`,
+        `<p class="lead">${text.replace(/\n/g, ' <br>')}</p>
         <p>${L.briefingHint}</p>
         <ul class="medal-goals">
-          <li class="head"><span>Medals</span><span>Time</span><span>Damage</span></li>
+          <li class="head"><span>Medals</span>${L.medalText ? '' : '<span>Time</span><span>Damage</span>'}</li>
           ${goal('gold')}${goal('silver')}
-          ${record.score > 0 ? `<li class="best"><span>Your best: ${record.score} points</span><b>${record.ticks ? formatTicks(record.ticks) : '-'}</b><b>${record.damage >= 0 ? `${record.damage}%` : '-'}</b></li>` : ''}
-        </ul>`,
+          ${record.completed ? `<li class="best"><span>Your best: ${record.score} points</span><b>${record.ticks ? formatTicks(record.ticks) : '-'}</b><b>${record.damage >= 0 ? `${record.damage}%` : '-'}</b></li>` : ''}
+        </ul>
+        ${bonusHtml(this.game.bonus.goals, null, record.goals)}
+        ${this.game.copter.pro ? '<p class="note">Pro controls are on: climb and descend move the throttle, and the copter keeps the tilt you give it.</p>' : ''}`,
         start + actions,
       ),
     );
@@ -323,21 +386,22 @@ export class Hud {
     panel.dataset.kind = 'complete';
     panel.className = 'panel complete enter';
     panel.innerHTML = `<div class="banner"><h1>Mission complete</h1><p class="lead">${this.game.level.completeText}</p>
-      <p>Time bonus <b>${bonus}</b>${newBest ? '<b class="new">New hi-score</b>' : ''}</p></div>`;
+      <p>${this.game.level.timeBonus ? `Time bonus <b>${bonus}</b>` : ''}${newBest ? '<b class="new">New hi-score</b>' : ''}</p></div>`;
     panel.hidden = false;
   }
 
   /** Mission debrief: what was done, against the level's records. */
-  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords, medal: Medal, chests: number, prizes: Prize[], opened: boolean): void {
+  showDebrief(score: number, stats: MissionStats, old: LevelRecord, nr: NewRecords, medal: Medal, chests: number, prizes: Prize[], opened: boolean, daily = false): void {
     const g = this.game;
+    const words = g.level.medalText;
     const m = g.level.medals;
     const target = (t: { ticks: number; damage: number }) => `${formatTicks(t.ticks)} and ${t.damage}% damage or less`;
     const next =
       medal === 'gold'
         ? 'Top marks!'
         : medal === 'silver'
-          ? `Gold: ${target(m.gold)}.`
-          : `Silver: ${target(m.silver)} · Gold: ${target(m.gold)}.`;
+          ? `Gold: ${words?.gold ?? `${target(m.gold)}.`}`
+          : `Silver: ${words?.silver ?? target(m.silver)} · Gold: ${words?.gold ?? `${target(m.gold)}.`}`;
     const badge = (on: boolean) => (on ? ' <b class="new">New record</b>' : '');
     const rows: [string, string, string][] = [
       ['Score', String(score) + badge(nr.score), old.score ? String(old.score) : '-'],
@@ -366,14 +430,19 @@ export class Hud {
                     ['Fires put out', `${g.fires.filter((f) => f.state !== 'burning').length}/${g.fires.length}`, ''],
                     ['Radio masts up', `${g.towers.filter((t) => t.state === 'up').length}/${g.towers.length}`, ''],
                   ]
+                : g.script
+                ? g.script.goals().map((o) => [o.label, `${o.have}/${o.of}`, ''])
                 : []) as [string, string, string][]),
       ...((g.survivors.length
         ? [[`${g.level.peopleName ?? 'Survivors'} saved`, `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
         : []) as [string, string, string][]),
-      ['Treasure chests', `${chests}/${Math.max(chests, g.pickups.filter((p) => p.kind === 'treasure').length)}`, ''],
-      ['Seagulls caught / hit', `${stats.gullsCaught} / ${stats.gullsHit}`, ''],
+      ...((g.survivors.some((s) => s.injury)
+        ? [['Injured home in time', `${stats.inTime}/${g.survivors.filter((s) => s.injury).length}`, '']]
+        : []) as [string, string, string][]),
+      ...((g.level.tag && !chests ? [] : [['Treasure chests', `${chests}/${Math.max(chests, g.pickups.filter((p) => p.kind === 'treasure').length)}`, '']]) as [string, string, string][]),
+      ...((g.gulls.length ? [['Seagulls caught / hit', `${stats.gullsCaught} / ${stats.gullsHit}`, '']] : []) as [string, string, string][]),
     ];
-    const up = nextLevel(g.level.number);
+    const up = daily ? { open: null, text: '' } : nextMission(g.level);
     this.panel(
       'debrief',
       sheet(
@@ -382,10 +451,12 @@ export class Hud {
         <p class="note">${next}</p></div></div>`,
         `<table class="stats"><thead><tr><th></th><th>This flight</th><th>Record</th></tr></thead><tbody>
         ${rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).join('')}</tbody></table>
-        ${up.open ? '' : `<p class="note">${up.text}</p>`}`,
+        ${bonusHtml(g.bonus.goals, g.bonus.states)}
+        ${up.text ? `<p class="note">${up.text}</p>` : ''}`,
         buttons([
           ...((prizes.length && !opened ? [['loot', lootButton(prizes)]] : []) as [string, string][]),
-          ...((up.open ? [[`level:${up.open.id}`, `Fly level ${up.open.number}`]] : []) as [string, string][]),
+          ...((up.open ? [[`level:${up.open.id}`, up.open.tag ? `Fly ${up.open.tag.toLowerCase()}` : `Fly level ${up.open.number}`]] : []) as [string, string][]),
+          ...((daily ? [['copydaily', 'Copy result']] : []) as [string, string][]),
           ['again', 'Fly again'],
           ['menu', 'Menu'],
         ]),
@@ -393,8 +464,8 @@ export class Hud {
     );
   }
 
-  showFailed(reason: 'damage' | 'fuel' | 'water'): void {
-    const text = { damage: 'Extreme damage!', fuel: 'Out of fuel!', water: 'Ditched in the sea!' }[reason];
+  showFailed(reason: FailReason): void {
+    const text = { damage: 'Extreme damage!', fuel: 'Out of fuel!', water: 'Ditched in the sea!', missed: 'You missed the pad!' }[reason];
     this.panel(
       'failed',
       sheet(
@@ -415,7 +486,7 @@ export class Hud {
       'pause',
       sheet(
         `<h1>Paused</h1>`,
-        `${this.game.mode === 'free' ? '' : missionList()}${controlsHelp()}`,
+        `${this.game.mode === 'free' ? '' : missionList() + bonusHtml(this.game.bonus.goals, this.game.bonus.states)}${controlsHelp(!!this.game.copter.pro)}`,
         buttons([['resume', 'Resume'], ['again', 'Restart'], ['controls', 'Controls'], ['menu', 'Menu']]),
       ),
     );
@@ -423,6 +494,14 @@ export class Hud {
 
   hidePanel(): void {
     $('panel').hidden = true;
+  }
+
+  /** What Rescue Control is saying, or nothing. */
+  setRadio(line: RadioLine | null): void {
+    const box = $('radio');
+    box.classList.toggle('show', !!line);
+    box.classList.toggle('urgent', line?.weight === 2);
+    if (line) $('radio-text').textContent = line.text;
   }
 
   toast(text: string): void {
@@ -510,6 +589,31 @@ export class Hud {
     d.text('obj-cabin', `${g.cabinCount}/${CABIN.capacity}`);
     d.cls('obj-cabin-row', 'full', g.cabinFree <= 0);
 
+    g.script?.goals().forEach((o, i) => {
+      if (i >= SCRIPT_ROWS) return;
+      d.icon(`obj-script-${i}-icon`, o.icon);
+      d.text(`obj-script-${i}-label`, o.label);
+      d.text(`obj-script-${i}`, o.of > 1 ? `${o.have}/${o.of}` : '');
+      // The film is a stock that runs out, not a goal to reach.
+      d.cls(`obj-script-${i}-row`, 'done', o.icon !== 'film' && o.have >= o.of);
+      d.cls(`obj-script-${i}-row`, 'full', o.icon === 'film' && o.have <= 2);
+    });
+    d.text('obj-nuts', String(g.hose.nuts));
+    d.cls('obj-nuts-row', 'full', g.hose.nuts > 0);
+    const hurt = g.survivors.filter((s) => s.injury && s.state !== 'home' && s.injury.left > 0);
+    const soonest = Math.min(...hurt.map((s) => s.injury!.left));
+    d.text('obj-injured', hurt.length ? formatTicks(soonest) : '');
+    d.cls('obj-injured-row', 'full', hurt.length > 0 && soonest < 45 * 30);
+    d.cls('obj-injured-row', 'done', hurt.length === 0 && g.survivors.every((s) => !s.injury || s.injury.left > 0));
+    d.cls('obj-injured-row', 'lost', hurt.length === 0 && g.survivors.some((s) => s.injury && s.injury.left <= 0));
+    const lost = g.bonus.states.filter((s) => s === 'lost').length;
+    d.text('obj-bonus', `${g.bonus.states.length - lost}/${g.bonus.states.length}`);
+    if (c.pro) {
+      d.style('throttle', 'transform', `scaleX(${((c.throttle - PRO.min) / (PRO.max - PRO.min)).toFixed(3)})`);
+      d.text('throttle-value', c.throttle.toFixed(2));
+      d.cls('throttle-gauge', 'even', Math.abs(c.throttle - 1) < 0.03);
+    }
+
     // Autorotation: engine out, rotor speed and when to flare.
     const auto = c.autorotating && c.contact === 'none' && g.mission === 'running';
     d.hidden('autorot', !auto);
@@ -554,8 +658,8 @@ export class Hud {
       const rel = bearing - cameraYaw;
       d.style('compass-arrow', 'transform', `rotate(${Math.round((rel * 180) / Math.PI)}deg)`);
       const dist = Math.hypot(target.x - c.x, target.z - c.z);
-      const label = { buoy: 'Bell buoy', pad: 'Helipad', pickup: 'Pickup', base: 'Back to base', survivor: g.level.peopleName?.replace(/s$/, '') ?? 'Survivor', fire: 'Fire', rod: 'Fuel rod', tower: 'Radio mast', warhead: 'Warhead', hold: "Ship's hold", claw: 'Stolen warhead', black: 'Black helicopter', guy: 'Cable guy' }[target.kind];
-      d.text('compass-label', label);
+      const label = target.kind === 'survivor' || target.kind === 'script' ? (g.level.peopleName?.replace(/s$/, '') ?? 'Survivor') : TARGET_NAME[target.kind];
+      d.text('compass-label', target.label ?? label);
       d.text('compass-distance', `${Math.round(dist / 5)} m`);
     }
     d.hidden('compass', !showCompass);
@@ -772,7 +876,13 @@ export class Hud {
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.lineWidth = 1;
+      if (sv.injury && sv.injury.left > 0) {
+        ctx.fillStyle = '#e8262b';
+        ctx.fillRect(x - 6, y - 2, 12, 4);
+        ctx.fillRect(x - 2, y - 6, 4, 12);
+      }
     }
+    this.drawScript(ctx, toMap);
     // A ring round the target the pointer at the top leads to.
     const target = g.mission === 'running' ? g.nextTarget() : null;
     if (target) {
@@ -799,6 +909,62 @@ export class Hud {
     ctx.strokeStyle = '#0a1a36';
     ctx.stroke();
     ctx.restore();
+  }
+
+  /** What only one mission has: loads and their marks, gates, the funnel, ships in the sky, monsters. */
+  private drawScript(ctx: CanvasRenderingContext2D, toMap: (x: number, z: number) => [number, number]): void {
+    const { script: s, pickups } = this.game;
+    const px = this.mapSize / 2 / this.mapRange;
+    const dot = (x: number, z: number, r: number, fill: string, stroke: string) => {
+      const [a, b] = toMap(x, z);
+      ctx.beginPath();
+      ctx.arc(a, b, r, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    };
+    const box = (x: number, z: number, r: number, fill: string, stroke: string) => {
+      const [a, b] = toMap(x, z);
+      ctx.fillStyle = fill;
+      ctx.fillRect(a - r, b - r, r * 2, r * 2);
+      ctx.strokeStyle = stroke;
+      ctx.strokeRect(a - r, b - r, r * 2, r * 2);
+    };
+    const bar = (x: number, z: number, angle: number, half: number, width: number, colour: string) => {
+      const [x0, y0] = toMap(x - Math.cos(angle) * half, z - Math.sin(angle) * half);
+      const [x1, y1] = toMap(x + Math.cos(angle) * half, z + Math.sin(angle) * half);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineWidth = width;
+      ctx.strokeStyle = colour;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    };
+    for (const p of pickups) if (p.kind === 'coconuts' && p.state === 'waiting') dot(p.x, p.z, 3.5, '#7a4a24', '#ffffff');
+    if (s instanceof CargoScript) {
+      s.sites.forEach((p, i) => s.loads[i].state !== 'placed' && dot(p.x, p.z, 5, 'rgba(255, 200, 61, 0.35)', '#ffc83d'));
+      for (const l of s.loads) if (l.state !== 'placed') box(l.x, l.z, 3, '#c98a45', '#0a1a36');
+    } else if (s instanceof SlalomScript) {
+      s.gates.forEach((p, i) => bar(p.x, p.z, p.angle, 62, i === s.next ? 4 : 2, i < s.next ? '#5fdc93' : i === s.next ? '#ffffff' : '#ffc83d'));
+    } else if (s instanceof MarksScript) {
+      s.marks.forEach((p, i) => dot(p.x, p.z, 4, i < s.next ? '#5fdc93' : '#ffc83d', '#0a1a36'));
+    } else if (s instanceof TornadoScript) {
+      dot(s.eye.x, s.eye.z, 7, 'rgba(120, 128, 150, 0.85)', '#ffffff');
+    } else if (s instanceof AlienScript) {
+      for (const m of s.ships) dot(m.x, m.z, 98 * px, 'rgba(150, 110, 220, 0.55)', '#d9c5ff');
+      if (s.ufo.state !== 'gone') dot(s.ufo.x, s.ufo.z, 4, '#7dff6a', '#0a1a36');
+    } else if (s instanceof MonsterScript) {
+      for (const h of s.ships) bar(h.x, h.z, h.angle, h.kind === 'liner' ? 150 : 50, h.kind === 'liner' ? 6 : 5, '#f0f2f6');
+      for (const b of s.bodzillas) if (b.mode !== 'gone') dot(b.x, b.z, 4.5, '#3fae4a', '#0a1a36');
+      dot(s.squid.x, s.squid.z, 4, '#c0508e', '#ffffff');
+    } else if (s instanceof SubmarineScript) {
+      for (const p of s.planes) bar(p.x, p.z, p.angle, 50, 4, p.done ? '#5fdc93' : '#ffc83d');
+      dot(s.squid.x, s.squid.z, 4, '#c0508e', '#ffffff');
+      for (const m of s.marlins) if (m.mode === 'chase') dot(m.x, m.z, 3, '#ff4d4d', '#ffffff');
+      for (const p of pickups) if (p.kind === 'treasure' && p.state === 'waiting') box(p.x, p.z, 3, '#ffc83d', '#0a1a36');
+    }
   }
 
   private updateFloating(dt: number, project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean }): void {
@@ -838,61 +1004,6 @@ function focusFirst(panel: HTMLElement): void {
   el?.focus({ preventScroll: true });
 }
 
-/** The nine RescueBlade levels, as in the original menu (ChooseLevelButtons.ls). */
-const LEVEL_NAMES = [
-  'Helipads and bell buoys',
-  'The cable guy',
-  'Fire fighting',
-  'Oil rig',
-  'Storm rescue',
-  'Fuel rods',
-  'Snow fields',
-  'Warheads',
-  'The volcano',
-];
-
-/** The level after `number` if it can be flown now, or a line on what opens it. */
-function nextLevel(number: number): { open: LevelDef | null; text: string } {
-  const next = LEVELS.find((l) => l.number > number);
-  if (!next) return { open: null, text: 'That was the last level.' };
-  const records = loadRecords();
-  if (levelUnlocked(next.number, (id) => (records[id]?.score ?? 0) > 0, unlockAll)) return { open: next, text: '' };
-  return { open: null, text: `Complete levels 1 to ${Math.floor((next.number - 1) / 3) * 3} to open level ${next.number}.` };
-}
-
-function menuHtml(records: Record<string, LevelRecord>, freshSkins: number): string {
-  const total = Object.values(records).reduce((sum, r) => sum + r.score, 0);
-  const scored = (id: string) => (records[id]?.score ?? 0) > 0;
-  const levels = LEVEL_NAMES.map((name, i) => {
-    const id = `rb${i + 1}`;
-    return { id, n: i + 1, name, rec: records[id], open: LEVELS.some((l) => l.number === i + 1) && levelUnlocked(i + 1, scored, unlockAll) };
-  });
-  // The first level still to complete gets the focus.
-  const first = levels.find((l) => l.open && !scored(l.id)) ?? levels[0];
-  const cards = levels
-    .map(({ id, n, name, rec, open }) => {
-      // As in the original, levels open three at a time (Mission.ls gLockOut).
-      const from = Math.floor((n - 1) / 3) * 3;
-      const foot = !open
-        ? `${icon('lock')}Complete ${from - 2} to ${from}`
-        : rec?.score
-          ? `<span class="points">${rec.score}</span>`
-          : 'Not flown yet';
-      return `<button class="level" data-action="level:${id}" ${open ? '' : 'disabled'}${id === first.id ? ' data-first' : ''}>
-        <img src="${import.meta.env.BASE_URL}shots/${id}.webp" alt="" width="480" height="270">
-        <span class="num">${n}</span>${rec?.medal ? medalIcon(rec.medal) : ''}
-        <span class="text"><span class="name">${name}</span><span class="foot">${foot}</span></span></button>`;
-    })
-    .join('');
-  return `<div class="sheet">
-      <header><h1 class="logo"><img src="${import.meta.env.BASE_URL}logo.webp" alt="RescueBlade 3D" width="480" height="480"></h1></header>
-      <nav><button class="btn" data-action="free">Free flight</button><button class="btn" data-action="workshop">Workshop${freshSkins ? `<b class="new" aria-label="${freshSkins} new">${freshSkins}</b>` : ''}</button><button class="btn" data-action="options">Options</button><button
-        class="btn" data-action="controls">Controls</button><button class="btn" data-action="news">What's new</button></nav>
-      <p class="total">Total score <b>${total}</b>${unlockAll ? '<small>All levels are unlocked in Options</small>' : ''}</p>
-    </div>
-    <div class="levels">${cards}</div>`;
-}
-
 const GAMEPAD_HELP = `<ul class="pad-help">${[
   ['Left stick', 'fly'],
   ['Right stick', 'turn and climb'],
@@ -912,13 +1023,13 @@ function keys(a: BindAction, fallback: string[]): string {
   return list.length ? list.map((c) => `<kbd>${keyLabel(c)}</kbd>`).join('') : '<kbd>-</kbd>';
 }
 
-function controlsHelp(): string {
+function controlsHelp(pro: boolean): string {
   const k = (a: BindAction) => keys(a, []);
   const rows: [string, string][] = [
     [k('forward') + k('back'), 'fly forward / back'],
     [k('left') + k('right'), 'slide left / right'],
     [k('turnLeft') + k('turnRight'), 'turn'],
-    [k('climb') + k('descend'), 'climb / descend'],
+    [k('climb') + k('descend'), pro ? 'throttle up / down' : 'climb / descend'],
     [k('winch'), 'winch: tap to lower / wind in'],
     [k('brake'), 'brake'],
     [k('camera'), 'change camera'],

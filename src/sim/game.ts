@@ -2,12 +2,31 @@ import { solidsOf, sphereVsBox, sphereVsSolid } from './collide';
 import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, COPTER, ICEBERG, MISSILE, VOLCANO, VOLCANO_COPTER, VOLCANO_GUY, VOLCANO_MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { Island } from './island';
+import { DIVE } from './missions/submarine';
 import { GALE, Gale, galeAt } from './gale';
+import { BonusState, BonusTracker } from './bonus';
+import { injure, INJURED } from './injured';
 import { LevelDef } from './level';
+import { aimNut, NUTS } from './missions/nuts';
+import type { MissionScript, ScriptTarget } from './script';
+import { createScript } from './scripts';
+import { SurpriseKind, Surprises, SURPRISE } from './surprises';
 import { applyPickup, createWinch, GullState, hookPoint, PickupState, stepWinch, SurvivorState, WinchEvent, WinchState } from './winch';
 
 /** 'mission' plays the level; 'free' is free flight: no goals, no fuel use, no time bonus. */
 export type GameMode = 'mission' | 'free';
+
+/** What makes one flight of a level differ from another. With none of it, every flight is the same. */
+export interface GameOptions {
+  /** Draws who is hurt and what goes wrong: the same seed gives the same flight. */
+  seed?: number;
+  /** Things that go wrong halfway (see surprises.ts); needs a seed. */
+  surprises?: boolean;
+  /** The pilot works the throttle and holds the tilt himself, as in the original's Pro controls. */
+  pro?: boolean;
+  /** Turns the wind of the whole flight, radians. */
+  windAngle?: number;
+}
 
 /** Figures shown on the end-of-mission summary. */
 export interface MissionStats {
@@ -19,9 +38,20 @@ export interface MissionStats {
   gullsHit: number;
   gullsCaught: number;
   treasures: number;
+  /** Lowest the tank got, percent. */
+  minFuel: number;
+  /** Times a transformer arced, a missile or a laser hit and the claw stole a warhead. */
+  arcs: number;
+  missileHits: number;
+  stolen: number;
+  /** Injured survivors brought home in time. */
+  inTime: number;
+  /** Loads broken or lost, and bites of a marlin. */
+  broken: number;
+  bites: number;
 }
 
-export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod' | 'tower' | 'warhead' | 'hold' | 'claw' | 'black' | 'guy';
+export type TargetKind = 'buoy' | 'pad' | 'base' | 'pickup' | 'survivor' | 'fire' | 'rod' | 'tower' | 'warhead' | 'hold' | 'claw' | 'black' | 'guy' | 'injured' | 'script';
 
 /** Flames.ls: #FLAME, then #DOWSED while the embers shrink, then #NULL. */
 export interface FireState {
@@ -149,6 +179,8 @@ export interface DropState {
   vz: number;
   /** Ticks since it left the nozzle (the sprite grows as it falls). */
   age: number;
+  /** A coconut, not a drop of water. */
+  nut?: boolean;
 }
 
 /** FuelRod.ls: #NULL in its pod, #GRABBED on the cable, #UP pulled out and glowing, #COOLED. */
@@ -214,6 +246,8 @@ export interface HoseState {
   drops: DropState[];
   /** Where drops hit the ground or the sea this tick. */
   splashes: { x: number; y: number; z: number }[];
+  /** Coconuts left to throw: they go before the water (gCoconuts). */
+  nuts: number;
 }
 
 /** YellowCopter.ls: #FLY, then #HIT, falling into the sea and sinking. */
@@ -231,7 +265,7 @@ export interface TrafficState {
 }
 
 export type MissionState = 'briefing' | 'running' | 'complete' | 'failed';
-export type FailReason = 'damage' | 'fuel' | 'water';
+export type FailReason = 'damage' | 'fuel' | 'water' | 'missed';
 
 export interface BuoyState {
   /** Current position: the mooring plus how far a bump pushed it. */
@@ -300,6 +334,40 @@ export type GameEvent =
   | { type: 'guyDropped' }
   | { type: 'guyFree'; x: number; y: number; z: number }
   | { type: 'lava' }
+  | { type: 'surprise'; kind: SurpriseKind }
+  | { type: 'surpriseOver'; kind: SurpriseKind }
+  | { type: 'cough'; x: number; y: number; z: number }
+  | { type: 'fainted'; index: number }
+  | { type: 'injuredHome'; index: number; bonus: number }
+  | { type: 'bonusGoal'; index: number; state: BonusState }
+  /** A line for the radio, from a mission script. */
+  | { type: 'say'; text: string; weight: 1 | 2 }
+  | { type: 'cargoHooked'; index: number }
+  | { type: 'cargoBump'; index: number; hard: boolean }
+  | { type: 'cargoLost'; index: number; x: number; y: number; z: number; wet: boolean }
+  | { type: 'cargoPlaced'; index: number; x: number; z: number }
+  | { type: 'gate'; index: number; left: number }
+  | { type: 'tooHigh' }
+  | { type: 'marked'; off: number; left: number }
+  | { type: 'glided'; off: number; left: number }
+  /** The copter was put somewhere else at once: nothing to draw in between. */
+  | { type: 'moved' }
+  | { type: 'debrisHit'; index: number; x: number; y: number; z: number }
+  | { type: 'abducted'; x: number; y: number; z: number }
+  | { type: 'ufoSeen' }
+  | { type: 'ufoCharge'; x: number; y: number; z: number }
+  | { type: 'laser'; x: number; y: number; z: number }
+  | { type: 'dome'; broken: boolean; x: number; y: number; z: number }
+  | { type: 'alienHooked' }
+  | { type: 'alienCaught' }
+  | { type: 'shotHit'; by: 'laser' | 'fire'; damage: number; x: number; y: number; z: number }
+  | { type: 'monster'; what: 'inhale' | 'fire' | 'gargle' | 'bonk' | 'open' | 'shut' | 'spit' | 'gone'; index: number; x: number; y: number; z: number; scale: number }
+  | { type: 'squid'; what: 'hook' | 'free'; x: number; y: number; z: number }
+  | { type: 'photo'; good: boolean; points: number; left: number; x: number; y: number; z: number }
+  | { type: 'noFilm' }
+  | { type: 'newFilm' }
+  | { type: 'marlin'; what: 'chase' | 'bite'; x: number; y: number; z: number }
+  | { type: 'nutThrow'; left: number }
   | { type: 'whaleSlap'; x: number; y: number; z: number; voice: number }
   | WinchEvent;
 
@@ -360,9 +428,13 @@ export class Game {
   private strandedTicks = 0;
   /** The skids rest on top of a buoy this tick. */
   private onBuoy = false;
-  stats: MissionStats = { ticks: 0, damageTaken: 0, survivors: 0, gullsHit: 0, gullsCaught: 0, treasures: 0 };
+  stats: MissionStats = { ticks: 0, damageTaken: 0, survivors: 0, gullsHit: 0, gullsCaught: 0, treasures: 0, minFuel: 100, arcs: 0, missileHits: 0, stolen: 0, inTime: 0, broken: 0, bites: 0 };
+  /** The rules of a mission that is not one of the nine levels. */
+  readonly script: MissionScript | null;
+  readonly bonus: BonusTracker;
+  readonly surprises: Surprises | null;
 
-  constructor(readonly level: LevelDef, bestScore = 0, readonly mode: GameMode = 'mission') {
+  constructor(readonly level: LevelDef, bestScore = 0, readonly mode: GameMode = 'mission', readonly options: GameOptions = {}) {
     this.island = new Island(level);
     this.copter = createCopter(this.island);
     this.buoys = this.island.buoys.map((b, i) => ({
@@ -398,6 +470,7 @@ export class Game {
       dropDelay: NOZZLE.dropEvery,
       drops: Array.from({ length: NOZZLE.pool }, () => ({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0 })),
       splashes: [],
+      nuts: 0,
     };
     this.rods = this.island.rods.map((r) => ({ ...r, startY: r.y, state: 'in', glow: 50, glowPtr: 1 }));
     this.valves = this.island.valves.map(() => ({ state: 'steam', angle: STEAM_VALVE.rest, vel: 0, shutTicks: 0, scalding: false }));
@@ -425,6 +498,11 @@ export class Game {
       this.volcanoGuy = { state: 'claw', x: b.x, y: b.y - BLACK_COPTER.clawDrop - 10, z: b.z, vy: 0, jump: 0, jumpVel: VOLCANO_GUY.jump };
     }
     this.wreck = this.island.wreck ? { bob: 0, spray: 1, sprayAlong: -100, bobPtr: 37, sprayPtr: 1 } : null;
+    if (options.pro) this.copter.pro = true;
+    this.script = createScript(level.script, this);
+    if (options.seed !== undefined) injure(this, options.seed);
+    this.surprises = options.surprises && options.seed !== undefined && mode === 'mission' ? new Surprises(this, options.seed) : null;
+    this.bonus = new BonusTracker(this);
     this.stepWind();
     this.timeBonus = level.timeBonus;
     // Level 2 only asks to land back at the base once every pickup is on board;
@@ -432,7 +510,7 @@ export class Game {
     this.padsToVisit =
       level.goal === 'pickups'
         ? [this.island.baseTile]
-        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant' || level.goal === 'snow' || level.goal === 'warheads' || level.goal === 'volcano'
+        : level.goal === 'rescue' || level.goal === 'fires' || level.goal === 'plant' || level.goal === 'snow' || level.goal === 'warheads' || level.goal === 'volcano' || level.goal === 'script'
           ? []
           : this.island.helipads.map((p) => p.tile);
     if (mode === 'mission') this.copter.damage = level.startDamage;
@@ -461,14 +539,23 @@ export class Game {
     this.stepBuoys(events);
     this.stepArctic(events);
     this.stepVolcano(events);
+    this.script?.drift(events);
     if (this.mission === 'briefing') return events;
+    if (this.mission === 'running') this.surprises?.step(events);
 
     const c = this.copter;
     if (this.mode === 'free') c.fuel = 100;
     const damageBefore = c.damage;
     // Remake: spraying with the brake held, the stick only aims the jet and the copter holds still.
     const aimOnly = !!this.level.hose && this.hose.spraying && input.brake;
-    const ev = stepCopter(c, aimOnly ? { ...input, pitch: 0, roll: 0 } : input, this.island);
+    // Remake: an engine that misses a beat drops the copter a little.
+    const cough = !!this.surprises?.cough && c.contact === 'none' && c.fuel > 0;
+    if (cough) {
+      c.vy -= SURPRISE.coughSink;
+      if (this.tick % 6 === 0) events.push({ type: 'cough', x: c.x, y: c.y, z: c.z });
+    }
+    const flown = aimOnly ? { ...input, pitch: 0, roll: 0 } : cough ? { ...input, lift: Math.min(0, input.lift) } : input;
+    const ev = stepCopter(c, flown, this.island);
     if (this.mode === 'free') c.fuel = 100;
     if (ev.splash) events.push({ type: 'splash' });
     if (ev.hit) events.push({ type: 'hit' });
@@ -491,17 +578,27 @@ export class Game {
     this.stepFires(events);
     this.meltSnowball(events);
     this.stepPlant(events);
+    this.script?.step(input, events);
+    this.stepInjured(events);
     this.runToCopter(events);
     this.landSurvivors(events);
     if (this.mission === 'running') {
       this.stats.ticks++;
       if (c.damage > damageBefore) this.stats.damageTaken += c.damage - damageBefore;
+      this.stats.minFuel = Math.min(this.stats.minFuel, c.fuel);
+      for (const e of events) {
+        if (e.type === 'arc' && e.on) this.stats.arcs++;
+        else if (e.type === 'missileHit' || e.type === 'shotHit') this.stats.missileHits++;
+        else if (e.type === 'warheadStolen') this.stats.stolen++;
+        else if (e.type === 'cargoLost') this.stats.broken++;
+        else if (e.type === 'marlin' && e.what === 'bite') this.stats.bites++;
+      }
     }
 
     if (this.mission === 'running') {
       this.stepMission(events);
       // Score&Bars.ls beeps every 4 ticks with low fuel or high damage.
-      if (c.fuel < MISSION.lowFuelPercent || c.damage > MISSION.highDamagePercent) {
+      if ((c.fuel < MISSION.lowFuelPercent && this.level.script !== 'glide') || c.damage > MISSION.highDamagePercent) {
         if (++this.warnDelay >= 4) {
           this.warnDelay = 0;
           events.push({ type: 'warning' });
@@ -510,7 +607,17 @@ export class Game {
     } else {
       this.endTicks++;
     }
+    for (const b of this.bonus.step(this)) events.push({ type: 'bonusGoal', ...b });
     return events;
+  }
+
+  /** Remake: the injured get worse until they are home (see injured.ts). */
+  private stepInjured(events: GameEvent[]): void {
+    if (this.mission !== 'running') return;
+    this.survivors.forEach((s, index) => {
+      if (!s.injury || s.state === 'home' || s.injury.left <= 0) return;
+      if (--s.injury.left <= 0) events.push({ type: 'fainted', index });
+    });
   }
 
   private stepWinch(input: Controls, events: GameEvent[]): void {
@@ -520,7 +627,7 @@ export class Game {
     const gale = this.gale();
     const blow = (GALE.onCable / WIND.onCable) * gale.strength * (0.4 + 0.6 * gale.gust);
     const wind = { x: this.wind.x + gale.x * blow, z: this.wind.z + gale.z * blow };
-    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind, cabinFree: this.cabinFree };
+    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind, cabinFree: this.cabinFree, camera: this.level.underwater ? DIVE.hold : 0 };
     // Level 9: the cable guy is in the black helicopter's claw, so there is no winch.
     const held = alive && !!input.winch && !this.level.volcano;
     for (const e of stepWinch(this.winch, c, held, this.island, world)) {
@@ -528,6 +635,7 @@ export class Game {
       if (e.type === 'deliver' && this.mission === 'running') {
         if (e.kind === 'gull') this.stats.gullsCaught++;
         if (e.kind === 'treasure') this.stats.treasures++;
+        if (e.kind === 'coconuts') this.hose.nuts += NUTS.sack;
       }
       if (e.type === 'deliver') {
         const pts = applyPickup(e.kind, c);
@@ -544,11 +652,11 @@ export class Game {
   /** Remake: a breeze that slowly turns, with gusts every so often. */
   private stepWind(): void {
     const t = this.tick / TICK_RATE;
-    const angle = 0.8 + 0.9 * Math.sin(t * 0.05) + 0.3 * Math.sin(t * 0.17 + 2);
+    const angle = 0.8 + 0.9 * Math.sin(t * 0.05) + 0.3 * Math.sin(t * 0.17 + 2) + (this.options.windAngle ?? 0) + (this.surprises?.windTurn ?? 0);
     const gust = Math.max(0, Math.sin(t * 0.4) * Math.sin(t * 0.13 + 1));
-    const accel = (WIND.base + WIND.gust * gust) * this.windScale;
+    const accel = (WIND.base + WIND.gust * gust) * this.windScale * (this.surprises?.windBoost ?? 1);
     this.wind.angle = angle;
-    this.wind.strength = accel / (WIND.base + WIND.gust);
+    this.wind.strength = Math.min(2, accel / (WIND.base + WIND.gust));
     this.wind.x = Math.cos(angle) * accel;
     this.wind.z = Math.sin(angle) * accel;
   }
@@ -580,7 +688,10 @@ export class Game {
     if (w && isl.wreck) {
       // swellListPointer + 2 over a 180-step list of 15 * cos(2 deg * i).
       w.bobPtr = (w.bobPtr + 2) % 180;
-      w.bob = WRECK.bobAmplitude * Math.cos((w.bobPtr * WRECK.bobStep * Math.PI) / 360);
+      const sunk = this.surprises?.sunk ?? 0;
+      w.bob = WRECK.bobAmplitude * Math.cos((w.bobPtr * WRECK.bobStep * Math.PI) / 360) * Math.max(0, 1 - sunk / SURPRISE.sinkDepth) - sunk;
+      const hull = isl.obstacles.find((o) => o.kind === 'wreck');
+      if (hull) hull.top = WRECK.deck - sunk;
       w.sprayPtr = (w.sprayPtr + 1) % 180;
       w.sprayAlong += 2;
       const h = WRECK.sprayMax * Math.cos((w.sprayPtr * WRECK.sprayStep * Math.PI) / 180);
@@ -599,7 +710,8 @@ export class Game {
         const [x, z] = isl.wreckPoint(s.wreckSeat[0], s.wreckSeat[1]);
         s.x = x;
         s.z = z;
-        s.y = s.wreckSeat[2] + w.bob;
+        // Remake: once the deck is under, their life jackets keep them afloat.
+        s.y = Math.max(s.wreckSeat[2] + w.bob, sunk > 0 ? isl.swellAt(x, z) - 7 : -Infinity);
       }
     }
     if (this.level.storm) {
@@ -663,7 +775,8 @@ export class Game {
       h.swingX = (h.swingX + dx * NOZZLE.swingStep) * NOZZLE.swingDecay;
       h.swingZ = (h.swingZ + dz * NOZZLE.swingStep) * NOZZLE.swingDecay;
       if (h.spraying) {
-        if (++h.dropDelay >= NOZZLE.dropEvery) {
+        const nut = h.nuts > 0;
+        if (++h.dropDelay >= (nut ? NUTS.every : NOZZLE.dropEvery)) {
           h.dropDelay = 0;
           const d = h.drops.find((dd) => !dd.active);
           if (d) {
@@ -679,11 +792,17 @@ export class Game {
               vy: -NOZZLE.dropSpeed * Math.cos(a),
               vz: (side * h.swingZ) / n,
               age: 0,
+              nut,
             });
+            if (nut) {
+              h.nuts--;
+              aimNut(d, this.script?.nutTargets() ?? [], NOZZLE.gravity);
+              events.push({ type: 'nutThrow', left: h.nuts });
+            }
           }
         }
       } else {
-        h.dropDelay = NOZZLE.dropEvery;
+        h.dropDelay = NUTS.every;
       }
     }
     // WaterPlosh.ls: the drops fly on even after the hose stops.
@@ -700,7 +819,8 @@ export class Game {
       const ground = this.island.surfaceAt(d.x, d.z).height;
       if (d.y <= ground) {
         d.active = false;
-        h.splashes.push({ x: d.x, y: ground, z: d.z });
+        // A coconut puts no fire out.
+        if (!d.nut) h.splashes.push({ x: d.x, y: ground, z: d.z });
       }
     }
   }
@@ -868,7 +988,7 @@ export class Game {
   }
 
   /** Pins the man to (x, y, z) and makes the copter pull against it; returns how far the cable is stretched. */
-  private anchorCable(x: number, y: number, z: number): { over: number; up: number; dx: number; dz: number } {
+  anchorCable(x: number, y: number, z: number): { over: number; up: number; dx: number; dz: number } {
     const c = this.copter;
     const w = this.winch;
     const [hx, hy, hz] = hookPoint(c);
@@ -1572,7 +1692,7 @@ export class Game {
     const landed = (c.contact === 'ground' || c.contact === 'pad') && Math.abs(c.vy) < 1;
     let free = this.cabinFree;
     const near = this.survivors
-      .filter((s) => s.state === 'waiting' && !s.raft && s.carrier === undefined && !s.wreckSeat && !s.roof && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
+      .filter((s) => s.state === 'waiting' && !s.raft && s.carrier === undefined && !s.wreckSeat && !s.roof && !s.air && Math.hypot(s.x - c.x, s.z - c.z) < CABIN.callRadius)
       .sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
     for (const s of this.survivors) if (!near.includes(s)) s.running = false;
     for (const s of near) {
@@ -1593,7 +1713,7 @@ export class Game {
         continue;
       }
       // Remake: walk around trunks, rocks and buildings instead of through them.
-      const step = this.freeStep(s, dx / d, dz / d, CABIN.runSpeed);
+      const step = this.freeStep(s, dx / d, dz / d, CABIN.runSpeed * (s.injury ? INJURED.limp : 1));
       if (!step) {
         s.running = false;
         continue;
@@ -1648,7 +1768,8 @@ export class Game {
    */
   private landSurvivors(events: GameEvent[]): void {
     const c = this.copter;
-    const aboard = this.survivors.filter((s) => s.state === 'aboard');
+    // The injured get out first.
+    const aboard = this.survivors.filter((s) => s.state === 'aboard').sort((a, b) => (b.injury ? 1 : 0) - (a.injury ? 1 : 0));
     if (c.pad < 0 || !this.island.helipads[c.pad].isBase || aboard.length === 0) {
       this.unloadDelay = 0;
       return;
@@ -1663,7 +1784,13 @@ export class Game {
     s.z = pad.z;
     if (this.mission === 'running') {
       this.stats.survivors++;
-      this.addPoints(SURVIVOR.homePoints, pad.x, pad.top + 20, pad.z, events);
+      const { injury } = s;
+      const saved = injury && injury.left > 0 ? Math.round(INJURED.points + (INJURED.sooner * injury.left) / injury.total) : 0;
+      this.addPoints(SURVIVOR.homePoints + saved, pad.x, pad.top + 20, pad.z, events);
+      if (saved) {
+        this.stats.inTime++;
+        events.push({ type: 'injuredHome', index: this.survivors.indexOf(s), bonus: saved });
+      }
     }
     events.push({ type: 'survivorsHome', count: 1, x: pad.x, z: pad.z });
   }
@@ -1711,7 +1838,7 @@ export class Game {
     }
     if (c.ditched) this.fail('water', events);
     else if (c.damage >= 100) this.fail('damage', events);
-    else if (this.stranded()) this.fail('fuel', events);
+    else if (this.stranded()) this.fail(this.level.script === 'glide' ? 'missed' : 'fuel', events);
   }
 
   /**
@@ -1727,14 +1854,14 @@ export class Game {
     return this.strandedTicks >= AUTOROTATION.strandedTicks;
   }
 
-  private fail(reason: FailReason, events: GameEvent[]): void {
+  fail(reason: FailReason, events: GameEvent[]): void {
     this.mission = 'failed';
     this.failReason = reason;
     this.endTicks = 0;
     events.push({ type: 'failed', reason });
   }
 
-  private addPoints(amount: number, x: number, y: number, z: number, events: GameEvent[]): void {
+  addPoints(amount: number, x: number, y: number, z: number, events: GameEvent[]): void {
     this.score = Math.min(MISSION.maxScore, this.score + amount);
     events.push({ type: 'points', amount, x, y, z });
   }
@@ -1876,7 +2003,23 @@ export class Game {
     if (this.level.goal === 'snow') return this.snowDone >= this.hazardTarget;
     if (this.level.goal === 'warheads') return this.rescued >= this.rescueTarget && this.warheadsHome >= this.hazardTarget;
     if (this.level.goal === 'volcano') return this.volcanoGuy?.state === 'free';
+    if (this.level.goal === 'script') return !!this.script?.done;
     return this.allBuoysRung;
+  }
+
+  /** For the mission scripts: who to fetch next, or the way home once the cabin is full or there is nobody left. */
+  rescueTargetPoint(label: string): ScriptTarget | null {
+    const c = this.copter;
+    const aboard = this.survivors.filter((s) => s.state === 'aboard').length;
+    if (this.rescued >= this.rescueTarget) return null;
+    if (!this.winch.item && this.cabinFree > 0 && this.rescued + aboard < this.rescueTarget) {
+      const near = this.survivors
+        .filter((s) => s.state === 'waiting' || s.state === 'held')
+        .sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z))[0];
+      if (near) return { x: near.x, z: near.z, label };
+    }
+    const base = this.island.helipads.find((p) => p.isBase);
+    return base && aboard > 0 ? { x: base.x, z: base.z, label: 'Back to base' } : null;
   }
 
   /** True when the base is the last goal: everything else done. */
@@ -1885,8 +2028,12 @@ export class Game {
   }
 
   /** Target the compass should point at: nearest buoy or pad still needed. */
-  nextTarget(): { x: number; z: number; kind: TargetKind } | null {
+  nextTarget(): { x: number; z: number; kind: TargetKind; label?: string } | null {
     if (this.mode === 'free') return null;
+    if (this.script) {
+      const t = this.script.target();
+      return t && { ...t, kind: 'script' };
+    }
     const c = this.copter;
     const options: { x: number; z: number; kind: TargetKind }[] = [];
     for (const b of this.buoys) if (!b.rung) options.push({ x: b.x, z: b.z, kind: 'buoy' });
@@ -1932,7 +2079,10 @@ export class Game {
       const aboard = this.survivors.filter((s) => s.state === 'aboard').length;
       const enough = this.rescued + aboard >= this.rescueTarget;
       if (!this.winch.item && this.cabinFree > 0 && !enough) {
-        for (const s of this.survivors) if (s.state === 'waiting') options.push({ x: s.x, z: s.z, kind: 'survivor' });
+        // Remake: the injured first, while they can still be brought home in time.
+        const waiting = this.survivors.filter((s) => s.state === 'waiting');
+        const hurt = waiting.filter((s) => s.injury && s.injury.left > 0);
+        for (const s of hurt.length ? hurt : waiting) options.push({ x: s.x, z: s.z, kind: hurt.length ? 'injured' : 'survivor' });
       }
       if (options.length === 0 && aboard > 0) {
         const base = this.island.helipads.find((p) => p.isBase);

@@ -7,16 +7,22 @@ import { SceneView, snapshot, Snapshot } from './render/scene';
 import { FeatTracker } from './sim/feats';
 import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
-import { LEVEL1, LEVELS, LevelDef, Medal, medalFor } from './sim/level';
+import { betterOf, Daily, dailyFor, DailyResult, shareText, today } from './sim/daily';
+import { LEVEL1, LevelDef, Medal, medalFor } from './sim/level';
+import { missionById } from './sim/missions';
+import { Radio } from './sim/radio';
 import { openChest, skinById } from './sim/skins';
 import { CHANGELOG, unseenNews } from './ui/changelog';
+import { missionEvent, missionLoops } from './ui/events';
 import { Hints } from './ui/hints';
 import { Hud } from './ui/hud';
+import { isMenuPage, MenuPage, pageOf, setUnlockAll } from './ui/menu';
 import {
-  canWear, LevelRecord, levelRecord, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, sanitizeSkins, saveCompleted, saveSeenNews, saveSkins, winSkin,
+  canWear, EMPTY_RECORD, LevelRecord, levelRecord, loadDaily, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, sanitizeSkins, saveCompleted, saveDaily,
+  saveSeenNews, saveSkins, winSkin,
 } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
-import { rangeFill, setHelpBindings, setUnlockAll } from './ui/hud';
+import { rangeFill, setHelpBindings } from './ui/hud';
 import { Prize } from './ui/workshop';
 import { registerServiceWorker } from './pwa';
 
@@ -27,11 +33,19 @@ const sound = new Sound(import.meta.env.BASE_URL);
 registerServiceWorker(import.meta.env.BASE_URL);
 
 /** What is on screen besides the flight: the main menu, one of its pages, or a level. */
-type Screen = 'menu' | 'controls' | 'options' | 'news' | 'workshop' | 'level';
+type Screen = 'menu' | 'controls' | 'options' | 'news' | 'workshop' | 'daily' | 'level';
 let screen: Screen = 'menu';
 let mode: GameMode = 'mission';
 let level: LevelDef = LEVEL1;
 let game = new Game(level, levelRecord(level.id).score, mode);
+/** Rescue Control, and how many of its lines were shown. */
+let radio = new Radio(game);
+let aired = 0;
+let onAir: Radio['line'] = null;
+/** The challenge being flown, when the flight is today's. */
+let daily: Daily | null = null;
+/** The set of missions the main menu shows. */
+let menuPage: MenuPage = 'levels';
 const hints = new Hints();
 const settings = loadSettings();
 let skins = loadSkins();
@@ -96,7 +110,7 @@ function applySettings(): void {
   hints.enabled = settings.hints && !input.touch.enabled;
   input.rumbleEnabled = settings.vibration;
   view.shakeEnabled = settings.shake;
-  game.windScale = settings.wind;
+  if (!daily) game.windScale = settings.wind;
   shown = quality();
   view.setQuality(shown);
   setHelpBindings(settings.bindings);
@@ -142,6 +156,7 @@ const GRAB_TEXT = {
   treasure: 'Treasure hooked! Wind it in',
   fuel: 'Fuel can hooked!',
   tools: 'Toolbox hooked!',
+  coconuts: 'A sack of coconuts!',
   survivor: 'Survivor on the cable! Wind him in',
   gull: 'Caught a seagull!',
 } as const;
@@ -149,6 +164,7 @@ const DELIVER_TEXT = {
   treasure: 'Treasure on board!',
   fuel: 'Tank refilled!',
   tools: 'Copter repaired!',
+  coconuts: 'Coconuts on board: hold the winch key to throw',
   survivor: 'Survivor on board: land at the base',
   gull: 'Seagull on board!',
 } as const;
@@ -156,14 +172,45 @@ const DELIVER_SOUND = {
   treasure: 'get-treasure',
   fuel: 'get-fuel',
   tools: 'get-tools',
+  coconuts: 'get-tools',
   survivor: 'points',
   gull: 'grab-gull',
 } as const;
 
 function showMenu(): void {
   screen = 'menu';
-  if (game.mission !== 'briefing' || game.mode !== 'mission') newGame('mission', level);
-  hud.showMenu(loadRecords(), skins.fresh.length);
+  if (game.mission !== 'briefing' || game.mode !== 'mission' || daily) newGame('mission', level);
+  hud.showMenu(menuPage, loadRecords(), skins.fresh.length, todayInfo());
+}
+
+/** Today's challenge and the best result in it. */
+function todayInfo(): { daily: Daily; best?: DailyResult } {
+  const date = today();
+  return { daily: dailyFor(date), best: loadDaily(date) };
+}
+
+function showDaily(): void {
+  screen = 'daily';
+  hud.showDaily(todayInfo());
+}
+
+/** Puts the day's result on the clipboard, or in a box to copy it from where the browser does not allow that. */
+async function copyDaily(): Promise<void> {
+  const info = todayInfo();
+  if (!info.best) return;
+  const text = shareText(info.daily, info.best, new URL(import.meta.env.BASE_URL, location.href).href);
+  try {
+    await navigator.clipboard.writeText(text);
+    hud.toast('Result copied: paste it in a chat');
+  } catch {
+    const box = document.createElement('textarea');
+    box.value = text;
+    box.readOnly = true;
+    box.className = 'copy-box';
+    document.querySelector('#panel .body')?.append(box);
+    box.select();
+    hud.toast('Copy the text from the box');
+  }
 }
 
 /** At the start: what was published since this player's last visit, if anything, before the menu. */
@@ -180,10 +227,10 @@ function markNewsSeen(): void {
   saveSeenNews(CHANGELOG.map((e) => e.id));
 }
 
-function openLevel(m: GameMode, def: LevelDef): void {
+function openLevel(m: GameMode, def: LevelDef, challenge: Daily | null = null): void {
   if (def.id === level.id) {
     screen = 'level';
-    newGame(m, def);
+    newGame(m, def, challenge);
     return;
   }
   // A new island takes a moment to build: say so first.
@@ -191,7 +238,7 @@ function openLevel(m: GameMode, def: LevelDef): void {
   hud.hidePanel();
   getReady(() => {
     screen = 'level';
-    newGame(m, def);
+    newGame(m, def, challenge);
   });
 }
 
@@ -237,7 +284,19 @@ function runWork(): void {
 
 function onAction(action: string): void {
   sound.unlock();
-  if (action.startsWith('level:')) openLevel('mission', LEVELS.find((l) => l.id === action.slice(6)) ?? LEVEL1);
+  if (action.startsWith('level:')) {
+    const def = missionById(action.slice(6)) ?? LEVEL1;
+    menuPage = pageOf(def);
+    openLevel('mission', def);
+  } else if (action.startsWith('page:')) {
+    const page = action.slice(5);
+    if (isMenuPage(page)) menuPage = page;
+    hud.showMenu(menuPage, loadRecords(), skins.fresh.length, todayInfo());
+  } else if (action === 'daily') showDaily();
+  else if (action === 'flydaily') {
+    const info = todayInfo().daily;
+    openLevel('mission', info.level, info);
+  } else if (action === 'copydaily') void copyDaily();
   else if (action === 'free') openLevel('free', LEVEL1);
   else if (action === 'controls') {
     controlsFrom = screen === 'level' ? 'pause' : screen;
@@ -349,11 +408,11 @@ function wearSkin(id: string): void {
 
 /** Opens the mission's chests and what its deeds earned. Saved at once, shown later. */
 function collectPrizes(chests: number): void {
-  const golds = Object.values(loadRecords()).filter((r) => r.medal === 'gold').length;
+  const golds = Object.entries(loadRecords()).filter(([id, r]) => /^rb[1-9]$/.test(id) && r.medal === 'gold').length;
   const found = [
     ...Array.from({ length: chests }, () => ({ skin: openChest(level.number, Math.random), from: 'chest' as const })),
     // A deed is news only the first time.
-    ...feats.earned(game, golds).map((id) => ({ skin: skinById(id)!, from: 'secret' as const })).filter((p) => !skins.owned.includes(p.skin.id)),
+    ...(level.id.startsWith('s') ? [] : feats.earned(game, golds)).map((id) => ({ skin: skinById(id)!, from: 'secret' as const })).filter((p) => !skins.owned.includes(p.skin.id)),
   ];
   prizes = found.map((p) => ({ ...p, isNew: winSkin(skins, p.skin.id) }));
   if (prizes.length) saveSkins(skins);
@@ -391,7 +450,7 @@ function leaveGarage(): void {
 
 function showDebrief(): void {
   if (!debrief) return;
-  hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal, debrief.chests, prizes, prizeAt >= 0);
+  hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal, debrief.chests, prizes, prizeAt >= 0, !!daily);
 }
 
 function back(): void {
@@ -525,18 +584,28 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) autoPause();
 });
 
-function newGame(m: GameMode, def: LevelDef = level): void {
+function newGame(m: GameMode, def: LevelDef = level, challenge: Daily | null = null): void {
   mode = m;
   level = def;
+  daily = challenge;
   sound.setPaused(false);
   sound.stopAll();
   restartArmedAt = -Infinity;
   hud.dispose();
-  game = new Game(level, levelRecord(level.id).score, m);
+  // A new flight, a new draw of who is hurt and what goes wrong; the challenge is the same for everyone.
+  game = new Game(level, daily ? (loadDaily(daily.date)?.score ?? 0) : levelRecord(level.id).score, m, {
+    seed: daily?.seed ?? Math.floor(Math.random() * 2 ** 31),
+    surprises: !!daily || settings.surprises,
+    pro: settings.pro,
+    windAngle: daily?.windAngle,
+  });
+  radio = new Radio(game);
+  aired = 0;
+  onAir = null;
   view.setGame(game);
   hud = new Hud(game);
   document.getElementById('hud')!.classList.toggle('free', m === 'free');
-  game.windScale = settings.wind;
+  game.windScale = daily?.windScale ?? settings.wind;
   prev = cur = snapshot(game);
   paused = false;
   completeShownNext = false;
@@ -548,12 +617,12 @@ function newGame(m: GameMode, def: LevelDef = level): void {
   leaveGarage();
   failShown = false;
   nextFlames = Infinity;
-  if (screen === 'level') hud.showBriefing(level.missionText, levelRecord(level.id));
+  if (screen === 'level') hud.showBriefing(level.missionText, daily ? { ...EMPTY_RECORD, ...loadDaily(daily.date) } : levelRecord(level.id), !!daily);
 }
 
 function restart(): void {
   screen = 'level';
-  newGame(mode);
+  newGame(mode, level, daily);
 }
 
 /** Camera shake, sparks and vibration for a knock (0 nudge .. 1 crash). */
@@ -563,8 +632,24 @@ function knock(strength: number, sparks = true, at?: { x: number; y: number; z: 
   input.rumble(strength);
 }
 
+/** What Rescue Control has to say about it, shown and heard as each line comes on the air. */
+function callIn(events: GameEvent[]): void {
+  radio.step(events);
+  if (!settings.radio) return;
+  if (radio.count !== aired) {
+    aired = radio.count;
+    sound.radio();
+  }
+  if (radio.line !== onAir) {
+    onAir = radio.line;
+    hud.setRadio(onAir);
+  }
+}
+
 function handle(events: GameEvent[]): void {
   for (const e of events) {
+    missionEvent(e, { game, hud, sound, knock });
+    view.missionEvent(e);
     switch (e.type) {
       case 'sprayStart':
         sound.play('hose', 8);
@@ -682,6 +767,7 @@ function handle(events: GameEvent[]): void {
         break;
       case 'start':
         if (game.level.volcano) sound.play('help-me', 4);
+        callIn([e]);
         hud.hidePanel();
         (document.activeElement as HTMLElement | null)?.blur();
         break;
@@ -774,9 +860,19 @@ function handle(events: GameEvent[]): void {
         sound.play('mission-complete', 1);
         hud.showComplete(e.bonus, e.newBest);
         // Save right away: closing the page during the fanfare must not lose the record.
-        const old = levelRecord(level.id);
-        const medal = medalFor(level, game.stats.ticks, game.stats.damageTaken);
-        const nr = saveCompleted(level.id, game.score, game.stats, medal);
+        const medal = game.script?.medal() ?? medalFor(level, game.stats.ticks, game.stats.damageTaken);
+        const goals = game.bonus.bits;
+        let old = levelRecord(level.id);
+        let nr: NewRecords;
+        if (daily) {
+          // The challenge has its own weather and its own table: it leaves the records alone.
+          const before = loadDaily(daily.date);
+          const result: DailyResult = { score: game.score, ticks: game.stats.ticks, damage: Math.round(game.stats.damageTaken), medal, goals, tries: 1 };
+          saveDaily(daily.date, betterOf(before, result));
+          old = before ? { ...EMPTY_RECORD, ...before, completed: true } : EMPTY_RECORD;
+          const best = !before || result.score > before.score;
+          nr = { score: best, ticks: false, damage: false, survivors: false, medal: best, goals: 0 };
+        } else nr = saveCompleted(level.id, game.score, game.stats, medal, goals, settings.pro);
         const chests = game.stats.treasures + (level.gift ?? 0);
         debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal, chests };
         collectPrizes(chests);
@@ -847,7 +943,7 @@ function frame(now: number): void {
 
   if (screen === 'menu') {
     // Main menu over the idle copter.
-  } else if (screen === 'controls' || screen === 'options' || screen === 'news' || screen === 'workshop') {
+  } else if (screen === 'controls' || screen === 'options' || screen === 'news' || screen === 'workshop' || screen === 'daily') {
     if (a.back && !input.capture) back();
   } else if (game.mission === 'briefing') {
     if (a.start && !a.confirm) handle(game.start());
@@ -889,14 +985,17 @@ function frame(now: number): void {
       const events = game.step(input.controls());
       feats.watch(game, events);
       handle(events);
+      callIn(events);
       cur = snapshot(game);
+      // Put somewhere else at once: nothing to draw in between.
+      if (events.some((e) => e.type === 'moved')) prev = cur;
     }
   }
 
   const c = game.copter;
   // Remake: a siren while the damage is critical.
   sound.setAlarm(screen === 'level' && game.mission === 'running' && c.damage >= MISSION.highDamagePercent && c.damage < 100);
-  sound.setEngine(!view.garage && game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12));
+  sound.setEngine(!view.garage && game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12), game.level.underwater ? 'sub-engine' : 'engine');
   // Remake: the gale at the end of the map howls, and each gust shakes the gamepad or the phone.
   const gale = game.gale();
   const blown = screen === 'level' && !view.garage && game.mission !== 'briefing';
@@ -926,6 +1025,7 @@ function frame(now: number): void {
     // A rod on the cable strains (HEAVEP_1 while #GRABBED).
     const strain = game.winch.item?.kind;
     if (strain === 'warhead' && game.warheads[game.winch.item!.index].state === 'stuck') sound.play('unscrew', 4, { ifFree: true });
+    missionLoops(game, sound);
     if (strain === 'rod' || strain === 'stuck' || strain === 'tower') sound.play('heave', 4, { ifFree: true, volume: 0.8 });
     if (near && Math.hypot(near.x - c.x, near.z - c.z) < 700) {
       sound.play('flames', 7, { ifFree: true, volume: 0.8, pan: { x: near.x, y: near.y + 40, z: near.z } });

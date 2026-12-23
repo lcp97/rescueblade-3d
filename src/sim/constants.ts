@@ -18,6 +18,7 @@ export const COPTER = {
   tiltStep: 1.2,
   /** Maximum tilt on each axis, in degrees. */
   maxTilt: 30,
+  maxTiltSub: 20,
   /** Fixed throttle used by the "Simplified" controls. */
   throttle: 0.95,
   /** Direct vertical thrust per tick for up/down in Simplified mode. */
@@ -55,6 +56,21 @@ export const COPTER = {
   waterDamage: 1,
   /** The copter smokes above this damage. */
   smokeDamage: 70,
+} as const;
+
+/**
+ * Copter.ls with the Pro controls: up and down set the throttle, which stays
+ * where it is left, gravity pulls all the time and the tilt does not go back
+ * to level by itself.
+ */
+export const PRO = {
+  start: 0.95,
+  step: 0.01,
+  min: 0.5,
+  max: 2,
+  /** Near the ceiling the throttle is held down to this. */
+  ceilingMax: 1.5,
+  gravity: 1,
 } as const;
 
 /**
@@ -158,6 +174,7 @@ export const PICKUP = {
   treasurePoints: 1234,
   fuelPoints: 10,
   toolsPoints: 10,
+  nutsPoints: 10,
 } as const;
 
 /** Remake: what hangs on the cable pulls the copter (share of the cable's pull). */
@@ -167,6 +184,7 @@ export const LOAD = {
   fuel: 0.12,
   tools: 0.12,
   survivor: 0.18,
+  coconuts: 0.12,
   gull: 0.02,
   /** A fuel rod stuck in its pod: heavy, it holds the copter back. */
   rod: 0.6,
@@ -212,6 +230,8 @@ export const GULL = {
 export const SURVIVOR = {
   grabRadius: 14,
   grabHeight: 22,
+  /** Remake: someone flying about in the air reaches out for him. */
+  airRadius: 26,
   /** Ticks the man must stay on him before he grabs on (two checks 5 ticks apart). */
   grabTicks: 6,
   pickupPoints: 500,

@@ -21,6 +21,8 @@ const only = process.argv[3]?.split(',');
  * the island's centre out through the subject, and looks `look` above it and
  * `pan` to its right. The copter hovers in front of the camera: `copter` is
  * its distance, then how far right and up of the middle of the picture.
+ * `ground` sets the height of the subject where the land does not give it, and
+ * `each` runs before every step.
  */
 const SHOTS = {
   rb1: { at: 'g.island.helipads.find((p) => p.isBase)', turn: 30, dist: 330, up: 120, look: 45, pan: 40, copter: [170, 38, 22] },
@@ -32,7 +34,18 @@ const SHOTS = {
   rb7: { at: 'g.island.towers[0]', turn: 80, dist: 260, up: 80, look: 50, pan: 40, copter: [170, 45, 20] },
   rb8: { at: 'g.warheads[0]', turn: 100, dist: 230, up: 70, look: 35, pan: 40, copter: [170, 42, 22] },
   rb9: { at: '({ x: 0, z: 0 })', turn: 0, dist: 560, up: 330, look: 170, pan: 60, copter: [170, 42, 18] },
+  b1: { at: 'g.script.eye', turn: 20, dist: 520, up: 170, look: 200, pan: 50, copter: [190, 48, -14] },
+  b2: { at: 'g.script.ships[0]', turn: 35, dist: 430, up: 120, look: 160, pan: 60, copter: [170, 45, 2] },
+  b3: { at: 'g.script.bodzillas[0]', turn: 25, dist: 330, up: 90, look: 80, pan: 70, copter: [170, 45, 18], each: "g.script.bodzillas[0].mode = 'exhale'; g.script.bodzillas[0].age = 20" },
+  b4: { at: 'g.script.squid', turn: 120, dist: 250, up: 80, look: 45, pan: 60, copter: [170, 48, 8] },
+  c1: { at: "g.script.sites[g.script.loads.findIndex((l) => l.kind === 'bridge')]", turn: 40, dist: 260, up: 110, look: 25, pan: 40, copter: [170, 42, 26] },
+  s1: { at: 'g.script.gates[1]', turn: 60, dist: 300, up: 80, look: 45, pan: 40, copter: [165, 42, 16] },
+  s2: { at: 'g.script.marks[0]', turn: 30, dist: 230, up: 110, look: 15, pan: 30, copter: [165, 36, 26] },
+  s3: { at: 'g.script.loads[0]', turn: 30, dist: 150, up: 70, look: 18, pan: 34, copter: [165, 40, 24] },
+  s4: { at: 'g.island.helipads.find((p) => p.isBase)', turn: 60, dist: 360, up: 150, look: 60, pan: 45, copter: [170, 42, 24] },
 };
+/** The menu page that shows a level. */
+const pageOf = (id) => (id.startsWith('rb') ? 'levels' : id.startsWith('b') ? 'bermuda' : 'extra');
 
 const out = new URL('../public/shots/', import.meta.url).pathname;
 mkdirSync(out, { recursive: true });
@@ -66,13 +79,25 @@ for (const [id, shot] of Object.entries(SHOTS)) {
   await page.goto(`${url}/?touch=0`);
   await page.waitForFunction(() => window.rb3d);
   await loaded();
-  await page.evaluate((i) => document.querySelector(`[data-action="level:${i}"]`).click(), id);
+  await page.evaluate(
+    ([i, tab]) => {
+      const press = (action) => {
+        document.querySelector(`[data-action="${action}"]`)?.click();
+        window.__step(2);
+      };
+      press('back'); // from the news
+      press(`page:${tab}`);
+      press(`level:${i}`);
+    },
+    [id, pageOf(id)],
+  );
   await loaded();
   await page.evaluate(() => document.querySelector('[data-action="takeoff"]').click());
   await page.evaluate((s) => {
     const { game: g, view } = window.rb3d;
     const t = new Function('g', `return ${s.at}`)(g);
-    const ground = Math.max(0, g.island.terrainHeight(t.x, t.z));
+    const ground = s.ground ?? Math.max(0, g.island.terrainHeight(t.x, t.z));
+    const each = new Function('g', s.each ?? '');
     const a = Math.atan2(t.z, t.x) + (s.turn * Math.PI) / 180;
     const right = [Math.sin(a), -Math.cos(a)];
     const eye = { x: t.x + Math.cos(a) * s.dist, z: t.z + Math.sin(a) * s.dist };
@@ -96,6 +121,7 @@ for (const [id, shot] of Object.entries(SHOTS)) {
     view.render = (...args) => window.__draw && render(...args);
     for (let i = 0; i < 34; i++) {
       Object.assign(g.copter, pose);
+      each(g);
       window.__draw = i > 28;
       window.__step(1);
     }

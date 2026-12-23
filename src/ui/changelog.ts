@@ -25,6 +25,42 @@ export const CHANGELOG: NewsEntry[] = [
     text: 'The man who paints your helicopter has been modelled again from head to toe, with real hands, folds in his dungarees and arms and legs that bend. He waves better, too.',
   },
   {
+    id: 'bermuda-triangle',
+    date: '2026-12-23',
+    title: 'Four days in the Bermuda Triangle',
+    text: 'A new page of missions in the menu: pluck holiday guests out of a tornado, fight off UFOs with coconuts, face fire-breathing Bodzillas and explore the sea bed in a submarine.',
+  },
+  {
+    id: 'flying-school',
+    date: '2026-12-23',
+    title: 'Flying school and air lift',
+    text: 'Four short lessons teach buoy slalom, precise landings, a swinging load and gliding down with the engine off. Then carry medicine, a generator and a whole bridge section on the cable. You find them under More flying.',
+  },
+  {
+    id: 'daily-challenge',
+    date: '2026-12-23',
+    title: 'Challenge of the day',
+    text: 'Every day one mission is the same for everybody, wind and surprises included. Fly it as often as you like and copy your result to send it to a friend.',
+  },
+  {
+    id: 'mission-surprises',
+    date: '2026-12-23',
+    title: 'Missions that never go quite the same',
+    text: 'The wind can turn, a life raft can break loose, the wreck can sink and the engine can cough, so no two flights are the same. Rescue Control tells you on the radio. You can turn both off in Options.',
+  },
+  {
+    id: 'bonus-goals',
+    date: '2026-12-23',
+    title: 'Three bonus goals in every mission',
+    text: 'Outside the flying school, every mission now has three stars to earn on top of its medal. Some survivors are hurt as well: bring them home in time for extra points.',
+  },
+  {
+    id: 'pro-controls',
+    date: '2026-12-23',
+    title: 'Pro controls',
+    text: 'For those who want the real thing: hold the throttle and the tilt yourself, with nobody levelling the helicopter for you. Turn it on in Options.',
+  },
+  {
     id: 'sea-lanes',
     date: '2026-12-22',
     title: 'A livelier sea on every level',

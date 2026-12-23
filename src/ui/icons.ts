@@ -29,6 +29,17 @@ const SHAPES = {
   wind: '<path d="M22 12L10 19v-4.500H2v-5h8V5z"/>',
   chest: '<path fill-rule="evenodd" d="M7 3h10a5 5 0 0 1 5 5v3h-7.5V9.500h-5V11H2V8a5 5 0 0 1 5-5zM2 12.500h7.500v3h5v-3H22V21H2zM11 11h2v3h-2z"/>',
   engine: '<path fill-rule="evenodd" d="M12 2l11 19.500H1zm-1.500 7v6.500h3V9zm0 8v2.500h3V17z"/>',
+  crate: '<path fill-rule="evenodd" d="M2 3h20v18H2zm3 3v2.200L8.2 6zm5.7 0L5 11.300V18h.600L19 6.700V6zM19 9.800L8.9 18H19zM5 14.300V11z"/>',
+  gate: '<path d="M5 2.500h2.200v2.300l4.3 1.7-4.3 1.700V15h1.300l1.5 4H2.200l1.5-4H5zM16.8 2.500H19v2.300V15h1.300l1.5 4H14l1.5-4h1.300V8.200l-4.3-1.7 4.3-1.700zM1.5 20h21v2h-21z"/>',
+  coconut: '<path fill-rule="evenodd" d="M12 2.500a9.7 9.7 0 1 1 0 19.4 9.7 9.7 0 0 1 0-19.400zM9.3 6.200a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.200zm5.4 0a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.200zM12 10.400a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.200z"/>',
+  ufo: '<path d="M12 3a5.8 5.8 0 0 1 5.8 5.600c3 .7 4.9 1.9 4.9 3.4 0 2.5-4.8 4.4-10.7 4.400S1.3 14.5 1.3 12c0-1.5 1.9-2.7 4.9-3.400A5.8 5.8 0 0 1 12 3zM5 17l2.5.800L6 21.500H3.500zM11 18.200h2V22h-2zM19 17l1.5 4.500H18l-1.5-3.700z"/>',
+  monster: '<path fill-rule="evenodd" d="M3 21.500V10l2.5-6.500L8 6.5 12 2l4 4.5 2.5-3L21 10v11.500h-2.600v-3.300l-2.1 3.3-2.1-3.3-2.2 3.3-2.2-3.3-2.1 3.3-2.1-3.300v3.300zM8 9.500a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.800zm8 0a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.800z"/>',
+  film: '<path fill-rule="evenodd" d="M2 4h20v16H2zm2 2v2.500h2.500V6zm0 4.800v2.400h2.500v-2.400zm0 4.700V18h2.500v-2.500zM17.5 6v2.500H20V6zm0 4.800v2.400H20v-2.400zm0 4.700V18H20v-2.500zM8.5 6v12h7V6z"/>',
+  star: '<path d="M12 1.500l3.2 7 7.6.900-5.6 5.2 1.5 7.500L12 18.300l-6.7 3.8 1.5-7.500L1.2 9.400l7.6-.900z"/>',
+  cross: '<path fill-rule="evenodd" d="M12 1.500a10.5 10.5 0 1 1 0 21 10.5 10.5 0 0 1 0-21zM9.8 5.500v4.300H5.500v4.400h4.300v4.300h4.400v-4.300h4.300V9.800h-4.300V5.500z"/>',
+  radio: '<path fill-rule="evenodd" d="M15.5 1.500H18V7h1v15.500H5V7h10.500zM7.5 9.500v3.500h9V9.500zm0 6v1.700h9v-1.700zm0 3.200v1.700h9v-1.700z"/>',
+  throttle: '<path fill-rule="evenodd" d="M12 3a10.5 10.5 0 0 1 8.7 16.400h-3.300a7.7 7.7 0 1 0-10.8 0H3.300A10.5 10.5 0 0 1 12 3zm5 5.500L14 15a2.3 2.3 0 1 1-2.5-2.300z"/>',
+  calendar: '<path fill-rule="evenodd" d="M6 1.500h2.800V4h6.400V1.500H18V4h3.500v18h-19V4H6zM5.2 9.500v9.800h13.600V9.500zM12 10.600l1.2 2.6 2.8.3-2.1 1.9.6 2.8-2.5-1.4-2.5 1.4.6-2.800L8 13.500l2.8-.3z"/>',
 } as const;
 
 export type IconName = keyof typeof SHAPES;
@@ -51,6 +62,6 @@ export function icon(name: IconName): string {
 export function medalIcon(medal: 'gold' | 'silver' | 'bronze'): string {
   return `<svg class="medal ${medal}" viewBox="0 0 48 64" role="img" aria-label="${medal} medal">
     <path class="ribbon" d="M8 0h12l8 26H16z"/><path class="ribbon-2" d="M40 0H28l-8 26h12z"/>
-    <circle class="rim" cx="24" cy="42" r="20"/><circle class="face" cx="24" cy="42" r="15.500"/>
-    <path class="star" d="M24 31l3.300 7 7.700 1-5.600 5.300 1.400 7.700-6.800-3.700-6.800 3.700 1.400-7.700L13 39l7.700-1z"/></svg>`;
+    <circle class="rim" cx="24" cy="42" r="20"/><circle class="face" cx="24" cy="42" r="15.5"/>
+    <path class="star" d="M24 31l3.3 7 7.7 1-5.6 5.3 1.4 7.7-6.8-3.7-6.8 3.7 1.4-7.700L13 39l7.7-1z"/></svg>`;
 }
