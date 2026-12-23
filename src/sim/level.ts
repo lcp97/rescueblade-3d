@@ -23,6 +23,8 @@ export enum Scenery {
   RodLab = 10,
   /** Level 7 research hut in the snow (member 188, SNOWCA_1). */
   SnowCabin = 11,
+  /** Remake: a sack of coconuts (Bermuda Triangle, days 2 and 3). */
+  Coconuts = 40,
 }
 
 export interface LevelMap {
@@ -45,7 +47,13 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 }
 
 /** What a level asks for (Mission.ls, one branch per level). */
-export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow' | 'warheads' | 'volcano';
+export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow' | 'warheads' | 'volcano' | 'script';
+
+/** Missions with rules of their own (see script.ts). */
+export type ScriptName = 'cargo' | 'tornado' | 'aliens' | 'monsters' | 'submarine' | 'slalom' | 'marks' | 'load' | 'glide';
+
+/** What hangs from the hook on the air lift. */
+export type CargoKind = 'crate' | 'medicine' | 'generator' | 'bridge';
 
 /** A life raft with people on board (LifeRaft.ls, with the Survivor sprites that target it). */
 export interface RaftDef {
@@ -114,7 +122,7 @@ export interface LevelDef {
   /** ShipWreck.ls, with the survivors on it (Survivor sprites targeting the wreck: offsets from its centre). */
   wreck?: { stageX: number; people: [number, number][] };
   /** Look of the island: grass and palms, or a power plant on scrub and concrete. */
-  theme?: 'tropical' | 'industrial' | 'snow' | 'volcanic';
+  theme?: 'tropical' | 'industrial' | 'snow' | 'volcanic' | 'seabed';
   /** Night sky with a red moon (the REDMOON backdrop of level 6). */
   night?: boolean;
   /** Remake: how tall the hill in the middle of the island is (1 = as on levels 1-5). */
@@ -155,6 +163,24 @@ export interface LevelDef {
    * the copter has no winch.
    */
   volcano?: { blackCopter: number };
+  /** 'cargo' and 'load': what to carry, from where to where (strip position in tiles, share of the way to the coast). */
+  cargo?: { kind: CargoKind; from: [number, number]; to: [number, number] }[];
+  /** 'slalom': strip position and distance from the shallows of each gate. */
+  gates?: [number, number][];
+  /** 'marks': strip position and share of the way to the coast of each landing mark. */
+  marks?: [number, number][];
+  /** Bermuda day 4: the whole level is on the sea bed, and the copter is a submarine. */
+  underwater?: boolean;
+  /** What the menu and the briefing call it instead of "Level 1". */
+  tag?: string;
+  /** Said instead of time and damage, where the medal goes by something else. */
+  medalText?: { gold: string; silver: string };
+  /** 'script' goal: which rules. */
+  script?: ScriptName;
+  /** Remake: how many of the people waiting are hurt and get worse with time (see injured.ts). */
+  injured?: number;
+  /** What Rescue Control says at take-off, on the levels that radio.ts does not know. */
+  call?: string;
   /** 'plant' goal (Mission.ls level 6): fires out plus fuel rods cooled needed (gRescueCount). */
   hazardTarget?: number;
 }
@@ -306,6 +332,7 @@ export const LEVEL5: LevelDef = {
   buoyStageX: [1600, 2600, 3000],
   copterStageX: 257,
   rescueTarget: 12,
+  injured: 3,
   rafts: [
     { stageX: 3350, people: 3 },
     { stageX: 4400, people: 2 },
@@ -343,6 +370,7 @@ export const LEVEL4: LevelDef = {
   buoyStageX: [],
   copterStageX: 257,
   rescueTarget: 7,
+  injured: 2,
   // score.json frame 26: LifeRaft sprites 63, 68 and 73 with the Survivor sprites that target them.
   rafts: [
     { stageX: 2750, people: 2 },
@@ -367,7 +395,7 @@ export const LEVEL6_MAP_TEXT = `1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
  * holds four, so it adds the base pad and Rescue Control in the middle of the
  * strip, where the HQ sprite of score frame 30 stands (the tools on tile 15 go).
  */
-function withBase(map: LevelMap): LevelMap {
+export function withBase(map: LevelMap): LevelMap {
   const base = baseTileIndex(map);
   // Level 7 snow tiles (type 6) and level 9 rock (types 7 and 8) are ground.
   const types = map.types.map((t) => (t >= 6 ? TileType.Ground : t));
@@ -403,6 +431,7 @@ export const LEVEL6: LevelDef = {
   copterStageX: 256,
   rescueTarget: 8,
   hazardTarget: 7,
+  injured: 2,
   peopleName: 'Workers',
   hose: true,
   theme: 'industrial',
@@ -493,6 +522,7 @@ export const LEVEL8: LevelDef = {
   copterStageX: 256,
   rescueTarget: 6,
   hazardTarget: 3,
+  injured: 1,
   peopleName: 'Sailors',
   theme: 'snow',
   swell: 5,

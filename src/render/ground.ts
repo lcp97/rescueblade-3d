@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { CAUSTIC } from './missions/undersea';
+import { HAZE } from './sky';
 import { Layer, layerIndex, TEX } from './surfaces';
 
 /**
@@ -25,6 +27,7 @@ const THEMES: Record<string, GroundLayer[]> = {
   green: [g('sand', 78, 0xfff6dc, 0.55, 0.7, 0.55), g('grass', 84, 0xd9ee7c, 0.3, 0.75, 0.7), ROCKY, g('dirt', 58, 0xe2cba2, 0.6, 0.9, 0.7), g('gravel', 40, 0xe6e0d2, 0.5, 0.8, 0.8)],
   industrial: [g('sand', 78, 0xfff6dc, 0.55, 0.7, 0.55), g('grass', 84, 0xc9c884, 0.35, 0.75, 0.75), ROCKY, g('asphalt', 62, 0x8d8d8f, 0.3, 0.6, 1), g('concrete', 74, 0x5f5a4e, 0.5, 0.7, 0.8)],
   snow: [g('ice', 120, 0xf4fbff, 0.7, 0.7, 0.8), g('snow', 110, 0x9fbfe6, 0.5, 0.9, 0.55), g('rock', 95, 0xf2f6fb, 0.9, 1, 0.85), g('snow', 48, 0x8fadd2, 0.5, 0.9, 0.7), g('gravel', 40, 0xf2f6fb, 0.6, 0.8, 0.8)],
+  seabed: [g('sand', 78, 0xfff6dc, 0.5, 0.9, 0.6), g('grass', 70, 0xb8e08a, 0.35, 0.8, 0.75), g('rock', 95, 0x7fae8c, 0.5, 1, 0.9), g('dirt', 58, 0xd8c8a0, 0.5, 0.9, 0.7), g('gravel', 40, 0xf0e6d2, 0.6, 0.9, 0.8)],
   volcanic: [g('sand', 78, 0x8a8078, 0.45, 0.7, 0.8), g('dirt', 66, 0x9b8f86, 0.4, 0.9, 0.8), g('rock', 95, 0x6b3a2a, 0.5, 1, 0.9), g('basalt', 100, 0x120e0e, 0.6, 1, 0.9), g('gravel', 40, 0x8d827a, 0.5, 0.8, 0.8)],
 };
 
@@ -52,6 +55,7 @@ const f = (v: number) => v.toFixed(4);
 export function groundMaterial(theme: string): THREE.Material {
   const layers = THEMES[theme] ?? THEMES.green;
   const lava = theme === 'volcanic';
+  const deep = theme === 'seabed';
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   // One block per layer, each skipped where it does not show.
   const code = layers.map((l, i) => {
@@ -71,7 +75,7 @@ export function groundMaterial(theme: string): THREE.Material {
       }`;
   });
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uTex: TEX.uTex, uTexMode: TEX.uTexMode });
+    Object.assign(shader.uniforms, { uTex: TEX.uTex, uTexMode: TEX.uTexMode, uHazeTime: HAZE.uHazeTime });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 ground;\nvarying vec4 vGround;\nvarying vec3 vWorld;\nvarying vec3 vWorldN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = ground;\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWorldN = normal;');
@@ -81,6 +85,7 @@ export function groundMaterial(theme: string): THREE.Material {
         `#include <common>
         uniform sampler2DArray uTex;
         uniform vec2 uTexMode;
+        ${deep ? `uniform float uHazeTime;\n${CAUSTIC}` : ''}
         varying vec4 vGround;
         varying vec3 vWorld;
         varying vec3 vWorldN;
@@ -170,7 +175,11 @@ export function groundMaterial(theme: string): THREE.Material {
           float hot = smoothstep(260.0, 90.0, length(vWorld.xz) + vnoise(vWorld.xz * 0.03) * 90.0) * smoothstep(25.0, 80.0, vWorld.y);
           totalEmissiveRadiance += mix(vec3(0.85, 0.10, 0.01), vec3(1.0, 0.55, 0.12), groundCrack * hot) * groundCrack * hot * 1.6;
         }`
-          : '#include <emissivemap_fragment>',
+          : deep
+            ? `#include <emissivemap_fragment>
+        // The net of light under the waves, on whatever faces up.
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.75, 1.0, 1.0) * caustic(vWorld.xz * 0.0068, uHazeTime * 0.8) * 0.95 * smoothstep(0.3, 0.9, normalize(vWorldN).y);`
+            : '#include <emissivemap_fragment>',
       );
   };
   mat.customProgramCacheKey = () => `ground|${theme}`;

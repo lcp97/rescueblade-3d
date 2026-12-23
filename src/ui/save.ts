@@ -1,3 +1,4 @@
+import type { DailyResult } from '../sim/daily';
 import { MissionStats } from '../sim/game';
 import { Medal } from '../sim/level';
 import { DEFAULT_SKIN, skinById, SKINS } from '../sim/skins';
@@ -14,12 +15,17 @@ export interface LevelRecord {
   survivors: number;
   completed: boolean;
   medal?: Medal;
+  /** Bonus goals reached so far, one bit each. */
+  goals?: number;
+  /** Completed with the Pro controls. */
+  pro?: boolean;
 }
 
 const RECORDS_KEY = 'rb3d_records';
 const OLD_BEST_KEY = 'rb3d_best_rb1';
 const FLAGS_KEY = 'rb3d_flags';
 const NEWS_KEY = 'rb3d_news';
+const DAILY_KEY = 'rb3d_daily';
 const SKINS_KEY = 'rb3d_skins';
 
 function read<T>(key: string, fallback: T): T {
@@ -61,6 +67,9 @@ export function sanitizeRecords(raw: unknown): Record<string, LevelRecord> {
       completed: r.completed === true,
     };
     if (r.medal === 'gold' || r.medal === 'silver' || r.medal === 'bronze') rec.medal = r.medal;
+    const goals = int(r.goals, 0, 0) & 7;
+    if (goals) rec.goals = goals;
+    if (r.pro === true) rec.pro = true;
     out[id] = rec;
   }
   return out;
@@ -92,10 +101,12 @@ export interface NewRecords {
   damage: boolean;
   survivors: boolean;
   medal: boolean;
+  /** Bonus goals reached for the first time, one bit each. */
+  goals: number;
 }
 
-/** Saves a completed mission; returns which records it broke. */
-export function saveCompleted(id: string, score: number, stats: MissionStats, medal: Medal): NewRecords {
+/** Saves a completed mission; returns which records it broke. `goals`: the bonus goals reached, one bit each. */
+export function saveCompleted(id: string, score: number, stats: MissionStats, medal: Medal, goals = 0, pro = false): NewRecords {
   const all = loadRecords();
   const old = { ...EMPTY_RECORD, ...all[id] };
   const damage = Math.round(stats.damageTaken);
@@ -105,6 +116,7 @@ export function saveCompleted(id: string, score: number, stats: MissionStats, me
     damage: old.damage < 0 || damage < old.damage,
     survivors: stats.survivors > old.survivors,
     medal: !old.medal || MEDAL_RANK[medal] > MEDAL_RANK[old.medal],
+    goals: goals & ~(old.goals ?? 0),
   };
   all[id] = {
     score: Math.max(old.score, score),
@@ -113,9 +125,27 @@ export function saveCompleted(id: string, score: number, stats: MissionStats, me
     survivors: Math.max(old.survivors, stats.survivors),
     completed: true,
     medal: nr.medal ? medal : old.medal,
+    goals: (old.goals ?? 0) | goals,
+    pro: old.pro || pro,
   };
   write(RECORDS_KEY, all);
   return nr;
+}
+
+/** The player's best result in the challenge of `date`; an older one is forgotten. */
+export function loadDaily(date: string): DailyResult | undefined {
+  return sanitizeDaily(read<Record<string, unknown>>(DAILY_KEY, {}), date);
+}
+
+export function sanitizeDaily(raw: Record<string, unknown>, date: string): DailyResult | undefined {
+  const { score, ticks, damage, medal, goals, tries } = raw;
+  const ok = [score, ticks, damage, goals, tries].every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+  if (raw.date !== date || !ok || !(medal === 'gold' || medal === 'silver' || medal === 'bronze')) return undefined;
+  return { score, ticks, damage, medal, goals, tries } as DailyResult;
+}
+
+export function saveDaily(date: string, r: DailyResult): void {
+  write(DAILY_KEY, { date, ...r });
 }
 
 /** One-off flags, such as the first-flight hints already shown. */

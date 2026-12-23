@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { Game } from '../sim/game';
+import { Game, GameEvent } from '../sim/game';
 import { galeAt } from '../sim/gale';
 import { solidsOf, sphereVsBox, sphereVsSolid } from '../sim/collide';
-import { buildBuoy, buildChest, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan } from './models';
+import { buildBuoy, buildChest, buildCoconutSack, buildFuelCan, buildRaft, buildSurvivor, buildToolbox, buildWeatherBalloon, buildWinchMan } from './models';
 import { buildCopter, CopterModel, YELLOW } from './copter';
 import { Sky } from './sky';
 import { setSurfaceQuality } from './surfaces';
 import { ENV } from './toon';
 import { TileType } from '../sim/level';
+import { DIVE } from '../sim/missions/submarine';
 import type { Person } from './people';
 import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
 import { Effects, Surface } from './effects';
@@ -25,42 +26,8 @@ import { Garage } from './garage';
 import { liveryOf } from './liveries';
 import { Wreck, WreckKind } from './wreck';
 import { Cascades, PostFx } from './post';
-
-/** Light beam and floating marker over a goal still to reach. */
-interface Beacon {
-  root: THREE.Group;
-  beam: THREE.Mesh;
-  marker: THREE.Mesh;
-}
-
-const BEACON_YELLOW = 0xffd23f;
-const BEACON_BASE = 0xf0642d;
-const BEAM_HEIGHT = 700;
-
-function buildBeacon(color: number): Beacon {
-  const root = new THREE.Group();
-  const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(7, 16, BEAM_HEIGHT, 16, 1, true).translate(0, BEAM_HEIGHT / 2, 0),
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.3,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      fog: false,
-    }),
-  );
-  beam.renderOrder = 2;
-  // A chevron pointing down, floating above the goal.
-  const marker = new THREE.Mesh(
-    new THREE.ConeGeometry(9, 16, 4).rotateX(Math.PI),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, fog: false }),
-  );
-  root.add(beam, marker);
-  root.visible = false;
-  return { root, beam, marker };
-}
+import { BEACON_BASE, BEACON_YELLOW, Beacon, buildBeacon, placeBeacon } from './beacon';
+import { MissionLayer } from './missions/layer';
 
 export type CameraMode = 'chase' | 'high' | 'side';
 const CAMERA_MODES: CameraMode[] = ['chase', 'high', 'side'];
@@ -151,6 +118,7 @@ export class SceneView {
   private snow: SnowLayer;
   private arctic: ArcticLayer;
   private volcano: VolcanoLayer;
+  private mission: MissionLayer;
   /** Camera heading when the copter was destroyed; the camera then circles the wreck. */
   private wreckHeading = 0;
   private lastHeading = 0;
@@ -213,6 +181,7 @@ export class SceneView {
     this.snow = new SnowLayer(this.scene, this.fx);
     this.arctic = new ArcticLayer(this.scene, this.fx);
     this.volcano = new VolcanoLayer(this.scene, this.fx);
+    this.mission = new MissionLayer(this.scene, this.fx);
     this.buildPickups();
 
     // Rotor wash on land: a ring of flattened grass, sand or snow that ripples outwards.
@@ -286,6 +255,7 @@ export class SceneView {
     this.snow.build(this.game);
     this.arctic.build(this.game);
     this.volcano.build(this.game);
+    this.mission.build(this.game);
     for (const t of this.traffic) {
       drop(t.model.root);
       drop(t.ladder);
@@ -351,7 +321,7 @@ export class SceneView {
     for (const b of this.pickupBeacons) this.scene.add(b.root);
     for (const p of this.pickups) drop(p);
     this.pickups = this.game.pickups.map((p, i) => {
-      const m = p.kind === 'treasure' ? buildChest() : p.kind === 'fuel' ? buildFuelCan() : buildToolbox();
+      const m = p.kind === 'treasure' ? buildChest() : p.kind === 'fuel' ? buildFuelCan() : p.kind === 'coconuts' ? buildCoconutSack() : buildToolbox();
       m.rotation.y = i * 2.3 + 0.7;
       this.scene.add(m);
       return m;
@@ -404,7 +374,7 @@ export class SceneView {
     }
     this.levelId = game.level.id;
     this.storm.setLevel(game);
-    if (game.level.storm || game.level.night || game.level.volcano) {
+    if (game.level.storm || game.level.night || game.level.volcano || game.level.script === 'tornado') {
       // A darker sea, and lower clouds in the colours of those on the horizon.
       world.sea.setStorm(true);
       world.clouds.traverse((n) => {
@@ -448,7 +418,12 @@ export class SceneView {
     this.gale.clear();
     this.resetGulls();
     this.wreck.reset();
-    this.copter.root.visible = true;
+    this.copter.root.visible = this.copter.body.visible = this.copter.skids.visible = true;
+  }
+
+  /** Something happened that only the missions beside the nine levels have. */
+  missionEvent(e: GameEvent): void {
+    this.mission.event(e, this.game);
   }
 
   /** The copter is destroyed: it blows up, or (in the sea) breaks up and sinks. */
@@ -456,6 +431,12 @@ export class SceneView {
     if (this.wreck.active) return;
     this.wreckHeading = this.lastHeading;
     const c = this.game.copter;
+    if (this.game.level.underwater) {
+      // The submarine springs a leak and settles on the sea bed.
+      this.impact(1);
+      this.fx.bubbles(c.x, c.y, c.z, 26, 60, 5);
+      return;
+    }
     // Velocity in units per second (the sim moves per 30 Hz tick).
     const vel = new THREE.Vector3(c.vx, c.vy, c.vz).multiplyScalar(TICK_RATE);
     if (kind === 'ditch') vel.y = 0;
@@ -613,6 +594,8 @@ export class SceneView {
       return;
     }
     const g = this.game;
+    /** In the submarine: bubbles instead of smoke (see missions/submarine.ts). */
+    const deep = !!g.level.underwater;
     this.time += dt;
     const { motion } = this;
     motion.set(prev.moving, alpha);
@@ -682,8 +665,8 @@ export class SceneView {
     // Smoke: thin grey wisps from 40% damage, then the thick black smoke of
     // Smoke.ls above 70%; at 80% (critical) it pours out of both exhausts,
     // with flames.
-    if (c.damage > 40 && !this.wreck.active) {
-      const critical = c.damage >= 80 && g.mission !== 'briefing';
+    if (c.damage > 40 && !this.wreck.active && !deep) {
+      const critical = c.damage >= 80 && !deep && g.mission !== 'briefing';
       m.root.updateMatrixWorld(true);
       const back = new THREE.Vector3(-1, 0.15, 0).transformDirection(m.body.matrixWorld);
       // Half the copter's own speed: the air drags the smoke behind.
@@ -731,6 +714,7 @@ export class SceneView {
     this.snow.update(g, new THREE.Vector3(x, y, z), motion, dt);
     this.arctic.update(g, motion, this.time, dt);
     this.volcano.update(g, this.time, dt);
+    this.mission.update({ game: g, motion, at: m.root.position, body: m, man: this.man, camera: this.camera, time: this.time, dt, tick: swellTick });
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
     this.world.clouds.position.x = Math.sin(this.time * (g.level.storm ? 0.2 : 0.02)) * 200;
@@ -761,7 +745,7 @@ export class SceneView {
         at: m.root.position,
         camera: this.camera,
         floor: (px, pz) => Math.max(g.island.swellAt(px, pz, swellTick), g.island.terrainHeight(px, pz)),
-        kind: g.level.theme === 'snow' ? 'snow' : g.level.theme === 'volcanic' ? 'ash' : 'water',
+        kind: g.level.theme === 'snow' || deep ? 'snow' : g.level.theme === 'volcanic' ? 'ash' : 'water',
         light: THREE.MathUtils.clamp(0.25 + (hemi.intensity + this.sun.intensity) * 0.25, 0.4, 1),
       },
       dt,
@@ -786,17 +770,8 @@ export class SceneView {
     const g = this.game;
     const show = g.mode === 'mission' && (g.mission === 'running' || g.mission === 'briefing');
     const place = (b: Beacon, active: boolean, x: number, y: number, z: number, height: number, phase: number) => {
-      b.root.visible = show && active;
-      if (!b.root.visible) return;
-      b.root.position.set(x, y, z);
-      const d = Math.hypot(x - cx, z - cz, (y - cy) * 0.5);
-      const near = THREE.MathUtils.smoothstep(d, 60, 260);
-      const pulse = 0.75 + 0.25 * Math.sin(this.time * 3 + phase);
-      (b.beam.material as THREE.MeshBasicMaterial).opacity = 0.3 * near * pulse;
-      b.beam.visible = near > 0.01;
-      b.marker.position.y = height + 8 * Math.sin(this.time * 2.5 + phase);
-      b.marker.rotation.y = this.time * 1.5;
-      (b.marker.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.6 * near;
+      if (show && active) placeBeacon(b, x, y, z, height, { x: cx, y: cy, z: cz }, this.time, phase);
+      else b.root.visible = false;
     };
     g.buoys.forEach((state, i) => {
       const b = this.motion.of(state);
@@ -866,6 +841,8 @@ export class SceneView {
     // On the ship they walk to the bridge.
     const hq = g.island.obstacles.find((o) => o.kind === 'hq' || o.kind === 'shipPart');
     this.rafts.forEach((r, k) => {
+      r.position.x = g.island.rafts[k].x;
+      r.position.z = g.island.rafts[k].z;
       r.position.y = g.island.swellAt(r.position.x, r.position.z, swellTick) + Math.sin(t * 1.6 + k) * 1.2;
       r.rotation.z = Math.sin(t * 1.1 + k) * 0.06;
     });
@@ -901,6 +878,22 @@ export class SceneView {
         v.legs[1].rotation.x = -kick;
         v.knees[0].rotation.x = 0.4;
         v.knees[1].rotation.x = 0.4;
+      } else if (s.state === 'held' || (s.state === 'waiting' && s.air)) {
+        // Off the ground: going round in the tornado, rising in a beam, or in the arms of the squid.
+        const tumbling = s.state === 'waiting' && s.seat === undefined;
+        const spin = tumbling ? t * 0.8 + i * 2 : 0;
+        v.root.position.set(s.x, s.y + (tumbling ? 0 : 4), s.z);
+        v.root.rotation.set(tumbling ? Math.sin(spin) * 0.7 : Math.sin(t * 1.3 + i) * 0.12, tumbling ? spin * 0.7 : t * 0.5 + i, tumbling ? Math.cos(spin * 0.8) * 0.6 : Math.sin(t * 1.7 + i) * 0.16);
+        const flap = Math.sin(t * 9 + i * 1.7);
+        const kick = Math.sin(t * 7 + i) * 0.7;
+        v.arms[0].rotation.set(0, 0, -(1.9 + flap * 0.6));
+        v.arms[1].rotation.set(0, 0, 1.9 - flap * 0.6);
+        v.elbows[0].rotation.set(0, 0, -0.5);
+        v.elbows[1].rotation.set(0, 0, 0.5);
+        v.legs[0].rotation.x = kick;
+        v.legs[1].rotation.x = -kick;
+        v.knees[0].rotation.x = 0.5 + kick * 0.4;
+        v.knees[1].rotation.x = 0.5 - kick * 0.4;
       } else if (s.state === 'waiting') {
         // Level 7: buried in a snow lump, only the waving hands show until it is blown away.
         const sunk = s.lump !== undefined ? Math.max(0, s.lump - SNOW_SURVIVOR.lumpMin) * 0.7 : 0;
@@ -1009,7 +1002,7 @@ export class SceneView {
     const sand = onLand && (surf.height < 9 || snowy || ashy);
     const grassy = onLand && !sand && theme !== 'industrial';
     // The ring lies on the ground, tilted with the slope.
-    const ringOn = engineOn && onLand && agl < 120;
+    const ringOn = engineOn && onLand && agl < 120 && !g.level.underwater;
     this.washRing.visible = ringOn;
     if (ringOn) {
       const isl = g.island;
@@ -1202,6 +1195,7 @@ export class SceneView {
     }
     const ground = this.game.island.terrainHeight(want.x, want.z);
     want.y = Math.max(want.y, Math.max(ground, 0) + 25);
+    if (this.game.level.underwater) want.y = Math.min(want.y, DIVE.surface - 14);
     // Remake: hills, buildings and rocks between the copter and the camera
     // pull the camera in (foliage is dithered away instead, see SWAY).
     const pulled = this.unblock(x, y + 6, z, want);

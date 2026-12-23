@@ -35,6 +35,8 @@ const SPINDRIFT: Style = { ...MIST, life: [0.7, 1.3], size: [7, 22], alpha: 0.34
 const STREAK: Style = { ...FOAM, life: [0.9, 1.8], size: [3, 7], tall: 6, alpha: 0.5, fadeIn: 0.25 };
 const DRIVEN: Style = { ...DROPLET, life: [0.5, 1], size: [0.85, 0.6], alpha: 0.8, fadeIn: 0.1, gravity: 60, drag: 0.05, stretch: 0.035 };
 const BUBBLE: Style = { sprite: SPRITE.drop, life: [0.4, 0.9], size: [0.8, 2.6], color: [0xeafaff], alpha: 0.8, fadeIn: 0.1, fadeOut: 0.15, soft: 0.5, lit: 0.7 };
+/** Air under water: it wobbles its way up. */
+const RISING: Style = { sprite: SPRITE.ring, life: [1.6, 3.2], size: [0.7, 1.7], color: [0xeafcff], alpha: 0.95, fadeIn: 0.08, fadeOut: 0.15, soft: 0.5, lit: 0.4, gravity: -46, drag: 1.1, flutter: true };
 /** The jet of the hose falls like the drops of the simulation (NOZZLE). */
 const JET: Style = { sprite: SPRITE.streak, life: [1, 1.6], size: [2, 3.4], color: [0xffffff, 0xd6f1ff], alpha: 0.85, fadeIn: 0, fadeOut: 0.3, soft: 0.45, lit: 0.6, gravity: 720, drag: 0.61, dragUp: 1.54, stretch: 0.045 };
 const JET_SPRAY: Style = { sprite: SPRITE.spatter, life: [0.5, 1], size: [1.6, 11], color: [0xf4fcff, 0xdcf2fc], alpha: 0.6, fadeIn: 0.05, fadeOut: 0.5, erode: [0, 0.55], soft: 0.35, lit: 0.75, gravity: 640, drag: 0.8, dragUp: 1.7, stretch: 0.02 };
@@ -356,6 +358,11 @@ export class Effects {
     for (let n = p.count(26 * k, dt); n > 0; n--) put(DRIVEN, 130, 190, (y) => max(y + 5, at.y + r1() * 55), 1.4, 12, { color: thrown, size: 1.2 });
     const bits = kind === 'snow' ? [0xffffff] : kind === 'ash' ? [0x3a3330, 0x5d534f] : [0x5fae45, 0x8cc152, 0xc9a24a];
     for (let n = p.count(9 * k, dt); n > 0; n--) put(TORN, 110, 200, (y) => max(y + 8, at.y + r1() * 45), 1.1, 24, { color: bits[Math.floor(random() * bits.length)], size: kind === 'snow' || kind === 'ash' ? 0.6 : 1 });
+  }
+
+  /** `n` bubbles of air rising under water, from a spot `r` wide. */
+  bubbles(x: number, y: number, z: number, r: number, n: number, size = 1): void {
+    for (let k = 0; k < n; k++) this.p.emit(RISING, x + r1() * r, y + r1() * r * 0.5, z + r1() * r, r1() * 12, 10 + random() * 20, r1() * 12, { size: size * (0.5 + random() * 0.8) });
   }
 
   bubble(x: number, z: number, r: number): void {

@@ -27,7 +27,7 @@ export interface Helipad {
 
 export interface Obstacle {
   /** 'rigPart': a taller block on the rig (derrick, quarters), solid but drawn with the rig. */
-  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck' | 'cooling' | 'reactor' | 'rodLab' | 'stack' | 'transformer' | 'valve' | 'rodPod' | 'cabin' | 'mastFoot' | 'ship' | 'shipPart' | 'sub' | 'subTower' | 'berg';
+  kind: 'hq' | 'lighthouse' | 'oilrig' | 'rigPart' | 'wreck' | 'cooling' | 'reactor' | 'rodLab' | 'stack' | 'transformer' | 'valve' | 'rodPod' | 'cabin' | 'mastFoot' | 'ship' | 'shipPart' | 'sub' | 'subTower' | 'berg' | 'liner' | 'catamaran';
   x: number;
   z: number;
   halfWidth: number;
@@ -66,7 +66,7 @@ export const SCENERY_FOOTPRINT: Record<SceneryItem['kind'], number> = {
 
 /** Something the winch man can hook (Pickups.ls kinds). */
 export interface PickupSpot {
-  kind: 'treasure' | 'fuel' | 'tools';
+  kind: 'treasure' | 'fuel' | 'tools' | 'coconuts';
   x: number;
   z: number;
   /** Ground height, or 0 for one floating in the sea. */
@@ -91,6 +91,10 @@ export interface SurvivorSpot {
   roof?: boolean;
   /** Level 7 (SnowSurvivor.ls): buried under a lump of snow, then stuck until pulled free. */
   buried?: boolean;
+  /** Bermuda Triangle: up in the air (a tornado, a beam, the arm of a squid). */
+  air?: boolean;
+  /** Day 2: which place in which beam. */
+  seat?: number;
 }
 
 /** CommTower.ls: a radio mast standing at (x, z), leaning towards `lean` (radians, world). */
@@ -338,6 +342,15 @@ export class Island {
   /** Start position and heading (radians, see Copter) of the copter. */
   readonly start: { x: number; z: number; y: number; heading: number };
 
+  /** Takes trees, rocks and the like away from round a point. For missions that put something there. */
+  clear(x: number, z: number, r: number): void {
+    for (let i = this.scenery.length - 1; i >= 0; i--) {
+      const s = this.scenery[i];
+      const small = s.kind === 'grass' || s.kind === 'flower';
+      if (Math.hypot(s.x - x, s.z - z) < (small ? r * 0.5 : r + SCENERY_FOOTPRINT[s.kind] * s.scale)) this.scenery.splice(i, 1);
+    }
+  }
+
   private readonly reach: number[];
   private readonly landHeight: number[];
 
@@ -396,7 +409,7 @@ export class Island {
     }
 
     // Pier: first ground tile after the base whose coast is open sea.
-    for (let k = 2; k < 8; k++) {
+    for (let k = 2; k < 8 && !level.underwater; k++) {
       const i = (this.baseTile + k) % this.count;
       if (types[i] !== TileType.Ground) continue;
       const t = i + 0.5;
@@ -440,7 +453,7 @@ export class Island {
     this.placeBonusChest();
 
     const grand = rng(99);
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < (level.underwater ? 0 : 9); i++) {
       const a = grand() * Math.PI * 2;
       const r = this.radius * (0.7 + grand() * 0.6);
       this.gulls.push({
@@ -503,6 +516,7 @@ export class Island {
     if (this.level.sea) return -150 + valueNoise(x, z, 90, 7) * 8;
     const r = Math.hypot(x, z);
     const t = this.stripAt(x, z);
+    if (this.level.underwater) return this.seaBed(x, z, r, t);
     const rc = this.coastRadius(t);
     const u = r / rc;
     if (u > 1) {
@@ -523,6 +537,15 @@ export class Island {
     const w = smoothstep(0.8, 0.35, u);
     const bumps = valueNoise(x, z, 45, 11) * 3 * smoothstep(0.98, 0.85, u);
     return lerp(coast, hill, w) + bumps;
+  }
+
+  /** Bermuda day 4: the sea bed, solid ground everywhere, with the strip's heights on a ridge round the middle. */
+  private seaBed(x: number, z: number, r: number, t: number): number {
+    const u = r / this.radius;
+    const ridge = this.sampleTiles(this.landHeight, t) * smoothstep(0.45, 0.8, u) * smoothstep(1.7, 1.05, u);
+    const reef = 46 * smoothstep(0.42, 0.1, u);
+    const dunes = valueNoise(x, z, 210, 3) * 12 + valueNoise(x, z, 70, 5) * 5 + valueNoise(x, z, 30, 11) * 1.5;
+    return Math.max(5, 22 + ridge + reef + dunes);
   }
 
   /** Terrain height (no buildings), with helipads flattened in. */
@@ -914,7 +937,7 @@ export class Island {
     for (const w of this.survivors) placed.push({ x: w.x, z: w.z, r: 16 });
     const industrial = this.level.theme === 'industrial';
     // Level 9 lava rock is as bare as the snow: rocks only.
-    const snowy = this.level.theme === 'snow' || this.level.theme === 'volcanic';
+    const snowy = this.level.theme === 'snow' || this.level.theme === 'volcanic' || this.level.theme === 'seabed';
     const fits = (x: number, z: number, r: number): boolean => placed.every((p) => Math.hypot(x - p.x, z - p.z) >= r + p.r);
     const add = (kind: SceneryItem['kind'], x: number, z: number, y: number, scale: number): boolean => {
       const r = SCENERY_FOOTPRINT[kind] * scale;
@@ -1052,7 +1075,7 @@ export class Island {
     placed: { x: number; z: number; r: number }[],
   ): void {
     const { types, scenery } = this.level.map;
-    const KIND: Record<number, PickupSpot['kind']> = { 4: 'treasure', 5: 'fuel', 6: 'tools' };
+    const KIND: Record<number, PickupSpot['kind']> = { 4: 'treasure', 5: 'fuel', 6: 'tools', [Scenery.Coconuts]: 'coconuts' };
     const rand = rng(31);
     scenery.forEach((s, i) => {
       const kind = KIND[s];
