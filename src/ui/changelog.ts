@@ -25,6 +25,12 @@ export const CHANGELOG: NewsEntry[] = [
     text: 'While you spray, the helicopter now hovers on the spot and the direction controls only move the jet, as in the original game. The camera moves aside to show the fire, and a ring marks where the water lands, green when it is on target.',
   },
   {
+    id: 'tornado-voice-once',
+    date: '2026-12-23',
+    title: 'The cable guy calms down',
+    text: 'In Tornado of terror he now complains only once, at the start, instead of over and over. In its place you hear the wind of the tornado, louder as you get closer.',
+  },
+  {
     id: 'bermuda-triangle',
     date: '2026-12-23',
     title: 'Four days in the Bermuda Triangle',
