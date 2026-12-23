@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { LEVELS } from '../../sim/level';
 import { missionById } from '../../sim/missions';
@@ -8,8 +9,8 @@ import { pickLook, SHOALS, WARDROBE } from '../traits';
 const file = (name: string) => new URL(`../../../public/models/${name}`, import.meta.url);
 
 /** The description at the start of a .glb file. */
-function describeGlb(name: string) {
-  const raw = readFileSync(file(name));
+function describeGlb(name: CreatureName) {
+  const raw = gunzipSync(readFileSync(file(`${name}.glb.gz`)));
   expect(raw.toString('latin1', 0, 4)).toBe('glTF');
   expect(raw.readUInt32LE(8)).toBe(raw.length);
   return JSON.parse(raw.toString('utf8', 20, 20 + raw.readUInt32LE(12)));
@@ -30,8 +31,8 @@ const EXPECTED: Record<CreatureName, { bones: string[]; triangles: number }> = {
   starfish: { bones: [], triangles: 2600 },
 };
 
-describe.each(Object.keys(EXPECTED) as CreatureName[])('%s.glb', (name) => {
-  const doc = describeGlb(`${name}.glb`);
+describe.each(Object.keys(EXPECTED) as CreatureName[])('%s', (name) => {
+  const doc = describeGlb(name);
 
   it('has the bones that the game moves, all unturned', () => {
     for (const n of EXPECTED[name].bones) {

@@ -3,6 +3,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import type { LevelDef } from '../sim/level';
+import { unpack } from './figure';
 import { ModelMaterial } from './toon';
 import { type Look, pickLook, WARDROBE } from './traits';
 
@@ -94,7 +95,11 @@ async function fetchCreature(name: CreatureName): Promise<void> {
     return t;
   };
   const names = textures === 'none' ? [] : WARDROBE[name].coats.map(([coat]) => coat);
-  const [gltf, normalMap, ...maps] = await Promise.all([new GLTFLoader().loadAsync(`${base}.glb`) as Promise<GLTF>, textures === 'relief' ? texture('normal') : null, ...names.map(texture)]);
+  const [gltf, normalMap, ...maps] = await Promise.all([
+    unpack(`${base}.glb.gz`).then((data) => new GLTFLoader().parseAsync(data, '')) as Promise<GLTF>,
+    textures === 'relief' ? texture('normal') : null,
+    ...names.map(texture),
+  ]);
   const coats = new Map<string, ModelMaterial>();
   names.forEach((coat, i) => {
     maps[i].colorSpace = THREE.SRGBColorSpace;

@@ -1,16 +1,18 @@
 """
-Makes the people of the game with Blender: public/models/<name>.glb (body, skeleton and skin weights)
+Makes the people of the game with Blender: public/models/<name>.glb.gz (body, skeleton and skin weights)
 and its painted textures <name>.webp (colour) and <name>-normal.webp (folds, seams, wrinkles).
 
 Blender runs as a Python module, no application needed (Python 3.13):
 
   python -m venv venv && venv/bin/pip install bpy numpy pillow scipy scikit-image xatlas
-  venv/bin/python scripts/make-people.py [mechanic] [--save-blend out.blend] [--draft]
+  venv/bin/python scripts/make-people.py [names] [--save-blend out.blend] [--draft]
 
-The sculpt is in scripts/blender/person.py. Every part becomes a fine mesh, Blender reduces it to
+Who there is, is in scripts/blender/cast.py; the sculpt itself in person.py (the body), build.py (what
+makes people differ) and wardrobe.py (hair and clothes). Every part becomes a fine mesh, Blender reduces it to
 few triangles and bakes the soft shade; what the reduction loses is painted into the
 textures from the sculpt itself.
 """
+import gzip
 import json
 import struct
 import sys
@@ -20,20 +22,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / 'blender'))
 import numpy as np
 
+import cast
 import person
 from sdf import V, length, mesh, normal
 
-SIZE = 1024
 DRAFT = '--draft' in sys.argv  # quicker and coarser, to try things out
 SS = 1 if DRAFT else 2  # painted at twice the size, then reduced
 OUT = Path(__file__).parent.parent / 'public' / 'models'
 # Texture detail per part: faces are looked at, soles are not.
-DENSITY = {'face': 2.0, 'eyes': 3.0, 'cap': 1.6, 'peak': 1.1, 'moustache': 1.4, 'brows': 1.4, 'hair': 1.1, 'arm0': 1.25, 'arm1': 1.25, 'watch': 1.7, 'buckles': 1.1, 'boots': 1.0, 'dungarees': 1.0, 'shirt': 0.95, 'rag': 0.9}
+DENSITY = {'face': 2.0, 'eyes': 3.0, 'cap': 1.6, 'peak': 1.1, 'moustache': 1.4, 'brows': 1.4, 'hair': 1.1, 'arm0': 1.25, 'arm1': 1.25, 'watch': 1.7, 'buckles': 1.1, 'boots': 1.0, 'dungarees': 1.0, 'shirt': 0.95, 'rag': 0.9, 'suit': 0.9, 'hat': 1.0, 'legs': 0.6, 'pack': 0.6, 'glasses': 0.5, 'visor': 0.4}
 
 
 def sculpt(args):
     who, i = args
-    p = person.PEOPLE[who]()[i]
+    p = cast.someone(who)[0][i]
     return mesh(p.field, p.lo, p.hi, p.cell)
 
 
@@ -94,7 +96,7 @@ def seen(q, f):
     return near[f].any(1)
 
 
-def unwrap(v, f):
+def unwrap(v, f, size):
     """UVs per corner (v upwards), in few large islands on one square. Each part's scale in `v` sets its detail."""
     import xatlas
     atlas = xatlas.Atlas()
@@ -105,10 +107,10 @@ def unwrap(v, f):
     c.normal_seam_weight = 0.5
     c.roundness_weight = 0.01
     c.straightness_weight = 3.0
-    c.max_cost = 6.0
+    c.max_cost = 6.0 if size > 512 else 14.0
     p = xatlas.PackOptions()
-    p.resolution = SIZE
-    p.padding = 4
+    p.resolution = size
+    p.padding = 4 if size > 512 else 2
     p.bilinear = True
     p.bruteForce = True
     atlas.generate(c, p)
@@ -132,14 +134,14 @@ def assemble(bpy, v, f, uv):
     return ob
 
 
-def bake_shade(bpy, ob):
+def bake_shade(bpy, ob, size):
     """Soft contact shade from Cycles, as an image of 0 .. 1."""
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
     sc.cycles.samples = 8 if DRAFT else 64
     sc.world = bpy.data.worlds.new('w')
     sc.world.light_settings.distance = 1.6
-    im = bpy.data.images.new('shade', SIZE, SIZE, float_buffer=True)
+    im = bpy.data.images.new('shade', size, size, float_buffer=True)
     im.colorspace_settings.name = 'Non-Color'
     mat = bpy.data.materials.new('person')
     mat.use_nodes = True
@@ -148,9 +150,9 @@ def bake_shade(bpy, ob):
     mat.node_tree.nodes.active = node
     ob.data.materials.append(mat)
     bpy.ops.object.bake(type='AO', margin=6, use_clear=True)
-    px = np.empty(SIZE * SIZE * 4, np.float32)
+    px = np.empty(size * size * 4, np.float32)
     im.pixels.foreach_get(px)
-    return px.reshape(SIZE, SIZE, 4)[::-1, :, 0]  # row 0 at the top
+    return px.reshape(size, size, 4)[::-1, :, 0]  # row 0 at the top
 
 
 def raster(tri_uv, size):
@@ -192,7 +194,7 @@ def unit(a):
 def paint_part(args):
     """Colour and surface direction of texels of one part, read off the sculpt."""
     who, i, p, reach = args
-    part = person.PEOPLE[who]()[i]
+    part = cast.someone(who)[0][i]
     q = p.copy()
     for _ in range(2):
         d = part.field(q)
@@ -203,8 +205,8 @@ def paint_part(args):
     return np.clip(part.color(q, n), 0, 1), n, far
 
 
-def skeleton(bpy):
-    """The bones, each pointing straight up in the pose with hanging arms: turned to zero, the person stands at ease."""
+def skeleton(bpy, place):
+    """The bones (`place` moves the joints of the standing body to this person's), each pointing straight up in the pose with hanging arms: turned to zero, the person stands at ease."""
     from mathutils import Matrix
     arm = bpy.data.armatures.new('bones')
     ob = bpy.data.objects.new('bones', arm)
@@ -220,7 +222,7 @@ def skeleton(bpy):
         b.tail = (0, 0, 0.6)
         b.roll = 0
         # Blender's bone runs along its y; the game's y is Blender's z.
-        x, y, z = at
+        x, y, z = place(np.array([at], np.float32))[0].tolist()
         turn = Matrix.Rotation(-tilt, 4, 'Y')
         b.matrix = Matrix.Translation((x, -z, y)) @ turn @ Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
         b.length = 0.6
@@ -244,12 +246,17 @@ def skeleton(bpy):
     return ob
 
 
-def shrink(path):
-    """Smaller numbers in the .glb: 16 bits for normals and UVs, 8 for weights and looks."""
+def shrink(path, small_people=False):
+    """
+    Smaller numbers in the .glb: 16 bits for normals and UVs, 8 for weights and looks. For the many small
+    people of the levels also 16 bits for the points, in thousandths (figure.ts divides them), and 8 for normals.
+    """
     raw = path.read_bytes()
     n = struct.unpack('<I', raw[12:16])[0]
     doc, data = json.loads(raw[20:20 + n]), raw[28 + n:]
     kinds = {'NORMAL': (5122, np.int16, 32767), 'TEXCOORD_0': (5123, np.uint16, 65535), 'WEIGHTS_0': (5121, np.uint8, 255), 'COLOR_0': (5121, np.uint8, 255)}
+    if small_people:
+        kinds |= {'NORMAL': (5120, np.int8, 127), 'POSITION': (5122, np.int16, 1000)}
     small = {}
     for m in doc['meshes']:
         for p in m['primitives']:
@@ -269,7 +276,9 @@ def shrink(path):
             x = np.frombuffer(block, source).reshape(-1, w).astype(np.float64)
             if source is not np.float32:
                 x /= np.iinfo(source).max
-            x = np.round(np.clip(x, -1 if kind is np.int16 else 0, 1) * top)
+            if top != 1000:
+                x = np.clip(x, -1 if top in (127, 32767) else 0, 1)
+            x = np.round(x * top)
             if top == 255 and np.allclose(x.sum(1), 255, atol=4):
                 x[np.arange(len(x)), x.argmax(1)] += 255 - x.sum(1)
             x = x.astype(kind)
@@ -277,8 +286,11 @@ def shrink(path):
                 # Vertex data stays aligned to four bytes.
                 x = np.concatenate([x, np.zeros((len(x), 1), kind)], 1)
                 extra = {'byteStride': x.dtype.itemsize * 4}
-            a.update(componentType=code, normalized=True)
-            a.pop('min', None), a.pop('max', None)
+            a.update(componentType=code, normalized=top != 1000)
+            if top == 1000:
+                a.update(min=x[:, :3].min(0).tolist(), max=x[:, :3].max(0).tolist())
+            else:
+                a.pop('min', None), a.pop('max', None)
             block = x.tobytes()
         out += b'\0' * (-len(out) % 4)
         views.append({'buffer': 0, 'byteOffset': len(out), 'byteLength': len(block), **extra, **({'target': view['target']} if 'target' in view else {})})
@@ -292,11 +304,17 @@ def shrink(path):
     path.write_bytes(struct.pack('<4sII', b'glTF', 2, 28 + len(head) + len(out)) + struct.pack('<I4s', len(head), b'JSON') + head + struct.pack('<I4s', len(out), b'BIN\0') + out)
 
 
+def pack(path):
+    """Gzips a file: the server would send it as it is, twice the size."""
+    Path(f'{path}.gz').write_bytes(gzip.compress(path.read_bytes(), 9, mtime=0))
+    path.unlink()
+
+
 def make(who, blend=None):
     import bpy
     from PIL import Image
 
-    parts = person.PEOPLE[who]()
+    parts, place, SIZE = cast.someone(who)
     with ProcessPoolExecutor() as pool:
         fine = list(pool.map(sculpt, [(who, i) for i in range(len(parts))]))
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -322,9 +340,9 @@ def make(who, blend=None):
         ok = seen(q, f)
         print(f'{(~ok).sum()} hidden triangles dropped')
         f, owner = f[ok], owner[ok]
-        uv = unwrap(sized, f)
+        uv = unwrap(sized, f, SIZE)
         ob = assemble(bpy, q, f, uv)
-        shade = bake_shade(bpy, ob)
+        shade = bake_shade(bpy, ob, SIZE)
 
         # Smooth normals as the game will have them.
         me = ob.data
@@ -387,11 +405,14 @@ def make(who, blend=None):
     col = col * (dark + (1 - dark) * ao)
     nor = unit(image(local)) * 0.5 + 0.5
     OUT.mkdir(parents=True, exist_ok=True)
-    Image.fromarray((np.clip(col, 0, 1) * 255 + 0.5).astype(np.uint8)).save(OUT / f'{who}.webp', quality=88, method=6)
-    Image.fromarray((np.clip(nor, 0, 1) * 255 + 0.5).astype(np.uint8)).save(OUT / f'{who}-normal.webp', quality=88, method=6)
+    Image.fromarray((np.clip(col, 0, 1) * 255 + 0.5).astype(np.uint8)).save(OUT / f'{who}.webp', quality=88 if SIZE > 512 else 84, method=6)
+    relief = Image.fromarray((np.clip(nor, 0, 1) * 255 + 0.5).astype(np.uint8))
+    if SIZE <= 512:
+        relief = relief.resize((SIZE // 2, SIZE // 2), Image.BOX)
+    relief.save(OUT / f'{who}-normal.webp', quality=88, method=6)
 
     # Skeleton and weights; gloss and outline of each part travel as a vertex colour.
-    bones = skeleton(bpy)
+    bones = skeleton(bpy, place)
     names = [b.name for b in bones.data.bones]
     groups = {n: ob.vertex_groups.new(name=n) for n in names}
     base = 0
@@ -413,8 +434,9 @@ def make(who, blend=None):
     if blend:
         bpy.ops.wm.save_as_mainfile(filepath=str(Path(blend).resolve()))
     bpy.ops.export_scene.gltf(filepath=str(OUT / f'{who}.glb'), use_selection=True, export_yup=True, export_animations=False, export_materials='NONE', export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_def_bones=False, export_skins=True, export_influence_nb=4)
-    shrink(OUT / f'{who}.glb')
-    print(who, len(f), 'triangles', *(f'{x.name} {x.stat().st_size // 1024} KB' for x in sorted(OUT.glob(who + '*'))))
+    shrink(OUT / f'{who}.glb', SIZE <= 512)
+    pack(OUT / f'{who}.glb')
+    print(who, len(f), 'triangles', *(f'{x.name} {x.stat().st_size // 1024} KB' for x in sorted(OUT.glob(who + '[.-]*'))))
 
 
 if __name__ == '__main__':
@@ -424,5 +446,5 @@ if __name__ == '__main__':
         i = args.index('--save-blend')
         blend = args[i + 1]
         del args[i:i + 2]
-    for name in args or person.PEOPLE:
+    for name in args or cast.NAMES:
         make(name, blend)

@@ -7,6 +7,7 @@ import { BLACK, buildCopter, CopterModel } from './copter';
 import type { Motion } from './motion';
 import type { Effects } from './effects';
 import { buildBazooka, buildClaw, buildWinchMan, buildDeconShip, buildIceberg, buildMissile, buildSubmarine, buildWarhead } from './models';
+import { hold, release } from './figure';
 import { buildSoldier, Person } from './people';
 
 /**
@@ -16,18 +17,25 @@ import { buildSoldier, Person } from './people';
  * helicopter with its claw (BlackCopter.ls).
  */
 
+/** A soldier, and the bazooka on the shoulder of a gunner. */
+type Soldier = { person: Person; gun: THREE.Group | null };
+
 /** Arms of a soldier with a bazooka on his shoulder. */
-function aim(p: Person): void {
+function aim({ person: p, gun }: Soldier): void {
+  if (!gun) return;
   p.arms[0].rotation.set(-1.55, 0, -0.1);
   p.arms[1].rotation.set(-1.75, -0.6, 0);
   for (const e of p.elbows) e.rotation.x = -0.9;
+  gun.updateMatrix();
+  hold(p, 0, new THREE.Vector3(1.1, -2.6, 0).applyMatrix4(gun.matrix), new THREE.Vector3(-0.7, -1, 0));
+  hold(p, 1, new THREE.Vector3(3.9, -2.3, 0).applyMatrix4(gun.matrix), new THREE.Vector3(0.6, -1, 0));
 }
 
 export class ArcticLayer {
   private group = new THREE.Group();
   private warheads: THREE.Group[] = [];
   private bergs: THREE.Group[] = [];
-  private soldiers: Person[] = [];
+  private soldiers: Soldier[] = [];
   private missile: { root: THREE.Group; flame: THREE.Mesh } | null = null;
   private boomed = false;
   private whale: Whale | null = null;
@@ -42,10 +50,7 @@ export class ArcticLayer {
 
   build(game: Game): void {
     this.scene.remove(this.group);
-    this.group.traverse((n) => {
-      (n as THREE.Mesh).geometry?.dispose();
-      if (n instanceof THREE.SkinnedMesh) n.skeleton.dispose();
-    });
+    release(this.group);
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.warheads = [];
@@ -84,16 +89,15 @@ export class ArcticLayer {
     });
     this.soldiers = isl.bergEnemies.map((e) => {
       const p = buildSoldier();
-      if (e.gunner) {
-        const gun = buildBazooka();
+      const gun = e.gunner ? buildBazooka() : null;
+      if (gun) {
         // On his right shoulder, aimed up at the copter, both hands on the grips.
-        gun.position.set(-3.7, 15.2, 2.2);
+        gun.position.set(-3.2, 15.3, 2.2);
         gun.rotation.set(-0.35, -Math.PI / 2, 0);
         p.root.add(gun);
-        aim(p);
       }
       this.group.add(p.root);
-      return p;
+      return { person: p, gun };
     });
     this.missile = buildMissile();
     this.missile.root.visible = false;
@@ -148,7 +152,7 @@ export class ArcticLayer {
     const c = motion.of(game.copter);
     game.bergEnemies.forEach((state, i) => {
       const e = motion.of(state);
-      const p = this.soldiers[i];
+      const p = this.soldiers[i].person;
       p.root.visible = e.state !== 'sunk';
       p.root.position.set(e.x, e.y, e.z);
       p.root.rotation.set(0, Math.atan2(c.x - e.x, c.z - e.z), 0);
@@ -157,8 +161,8 @@ export class ArcticLayer {
         p.arms[0].rotation.set(0, 0, -2.6);
         p.arms[1].rotation.set(0, 0, 2.6);
         p.root.rotation.x = 0.6;
-      } else if (game.island.bergEnemies[i]?.gunner) {
-        aim(p);
+      } else if (this.soldiers[i].gun) {
+        aim(this.soldiers[i]);
       } else {
         const sway = Math.sin(time * 3 + i) * 0.15;
         p.arms[0].rotation.set(0, 0, -0.3 - sway);

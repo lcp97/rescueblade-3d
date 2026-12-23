@@ -1,5 +1,5 @@
 """
-Makes the animals and monsters of the game with Blender: public/models/<name>.glb (body, skeleton, skin
+Makes the animals and monsters of the game with Blender: public/models/<name>.glb.gz (body, skeleton, skin
 weights and what it may wear), one painted texture per coat <name>-<coat>.webp and the relief <name>-normal.webp.
 
 Needs the same Python as make-people.py, whose tools it uses:
@@ -116,7 +116,6 @@ def make(name):
     start = time.time()
     c = creature(name)
     parts, size, S = c.parts, c.texture, c.size
-    tools.SIZE = size or 512
     names = list(dict.fromkeys(p.group for p in parts))
     group = np.array([names.index(p.group) for p in parts])
     with ProcessPoolExecutor(4) as pool:
@@ -145,7 +144,7 @@ def make(name):
             ok[m[mine]] |= tools.seen(v / S, f[m])[mine]
         print(f'{(~ok).sum()} hidden triangles dropped')
         f, owner = f[ok], owner[ok]
-        uv = tools.unwrap(sized, f) if size else np.zeros((len(f), 3, 2), np.float32)
+        uv = tools.unwrap(sized, f, size) if size else np.zeros((len(f), 3, 2), np.float32)
 
         objects = []
         for g in range(len(names)):
@@ -256,6 +255,7 @@ def make(name):
     bones.select_set(True)
     bpy.ops.export_scene.gltf(filepath=str(OUT / f'{name}.glb'), use_selection=True, export_yup=True, export_animations=False, export_materials='NONE', export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_def_bones=False, export_skins=True, export_influence_nb=4, export_texcoords=bool(size))
     tools.shrink(OUT / f'{name}.glb')
+    tools.pack(OUT / f'{name}.glb')
     for (ob, _, m), n in zip(objects, names):
         print(f'  {n or name}: {m.sum()} triangles')
     print(name, len(f), 'triangles', f'{time.time() - start:.0f} s', *(f'{x.name} {x.stat().st_size // 1024} KB' for x in sorted(OUT.glob(f'{name}[.-]*'))))
