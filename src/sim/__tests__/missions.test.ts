@@ -128,7 +128,10 @@ describe('missions of their own can be completed with the player\'s controls', (
     const s = g.script as MonsterScript;
     b.step(b.stick(g.copter.x, 200, g.copter.z));
     const z = s.bodzillas[2];
-    b.follow(() => ({ x: z.x, y: 0, z: z.z }), 150, () => z.mode === 'gone', 3000, (near) => (near ? { winch: true } : undefined));
+    b.follow(() => ({ x: z.x, y: 0, z: z.z }), 150, () => z.mode === 'gone', 3000, (near) => {
+      const [mx, , mz] = s.mouth(z);
+      return near ? b.spray(mx, mz) : undefined;
+    });
     expect(z.mode).toBe('gone');
   });
 
@@ -163,11 +166,11 @@ function fires(b: Bot): void {
   const { g } = b;
   for (const f of g.fires) {
     b.refuel(60);
-    // Stay 92 px short of it, on the side the copter comes from: the jet reaches 100, the heat 80.
+    // Stay 130 px short of it, on the side the copter comes from, out of the heat (80), and swing the jet onto it.
     const d = Math.hypot(g.copter.x - f.x, g.copter.z - f.z) || 1;
-    const x = f.x + ((g.copter.x - f.x) / d) * 92;
-    const z = f.z + ((g.copter.z - f.z) / d) * 92;
-    b.follow(() => ({ x, y: 0, z }), 190, () => f.state !== 'burning', 2400, (near) => ({ winch: near }));
+    const x = f.x + ((g.copter.x - f.x) / d) * 130;
+    const z = f.z + ((g.copter.z - f.z) / d) * 130;
+    b.follow(() => ({ x, y: 0, z }), 190, () => f.state !== 'burning', 2400, (near) => (near ? b.spray(f.x, f.z) : undefined));
   }
 }
 

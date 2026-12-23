@@ -289,7 +289,7 @@ export const LEVEL3: LevelDef = {
   completeText: 'Great fire fighting!',
   briefingHint:
     'Five palm trees are on fire. <b>Hold the winch key</b> to spray water from the hose under the copter, ' +
-    'and push the stick to swing the jet towards the flames (hold the brake too to stay put while you aim). ' +
+    'and the helicopter hovers on the spot while the stick swings the jet: put the ring where the water lands on the flames. ' +
     'Keep your distance: flying near a fire fans it ' +
     'and burns the copter. Tap the winch key as usual to lower the cable guy for fuel and tools.',
   mapPickups: true,

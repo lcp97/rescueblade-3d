@@ -5,6 +5,7 @@ import { BERG_ENEMY, COMM_TOWER, COPTER, FIRE, FUEL_ROD, MISSILE, SNOW_SURVIVOR,
 const FIRE_MAX = FIRE.maxHeight;
 import { Controls, NO_CONTROLS } from '../copter';
 import { Game, GameEvent } from '../game';
+import { hoseLanding } from '../hose';
 import { SCENERY_FOOTPRINT } from '../island';
 import { hookPoint } from '../winch';
 import { LEVEL1, LEVEL1_MAP_TEXT, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7, LEVEL8, LEVEL9, LEVELS, levelUnlocked, medalFor, parseMap, stripPosition } from '../level';
@@ -1050,16 +1051,60 @@ describe('level 3: fire fighting', () => {
     expect(c.damage).toBe(0);
   });
 
-  test('with the brake held while spraying, the stick aims the jet but the copter stays put', () => {
+  test('while spraying the copter stops and hovers, and the stick only aims the jet (gWaterFlow in Copter.ls)', () => {
     const g = new Game(LEVEL3);
     g.start();
     const c = g.copter;
     c.y = 200;
     c.heading = 0;
-    const x0 = c.x;
-    run(g, 60, (gg) => ({ ...NO_CONTROLS, winch: true, brake: gg.hose.spraying, pitch: gg.hose.spraying ? 1 : 0, lift: clamp((200 - gg.copter.y) * 0.08 - gg.copter.vy * 0.6) }));
+    // Arrive at speed, then hold the winch key with the stick still pushed.
+    run(g, 30, { ...NO_CONTROLS, pitch: 1 });
+    expect(Math.hypot(c.vx, c.vz)).toBeGreaterThan(3);
+    run(g, 60, { ...NO_CONTROLS, pitch: 1, winch: true });
+    expect(g.hose.spraying).toBe(true);
+    const from = { x: c.x, y: c.y, z: c.z };
+    run(g, 150, { ...NO_CONTROLS, pitch: 1, roll: 1, winch: true });
+    expect(Math.hypot(c.x - from.x, c.z - from.z)).toBeLessThan(2);
+    expect(Math.abs(c.y - from.y)).toBeLessThan(2);
+    // Two directions at once swing it as far as one, not up over the copter.
     expect(g.hose.swingX).toBeGreaterThan(60);
-    expect(Math.abs(c.x - x0)).toBeLessThan(5);
+    expect(g.hose.swingZ).toBeGreaterThan(60);
+    expect(Math.hypot(g.hose.swingX, g.hose.swingZ)).toBeLessThan(115);
+    // Climbing still works, and letting go gives the stick back.
+    run(g, 20, { ...NO_CONTROLS, lift: 1, winch: true });
+    expect(c.y).toBeGreaterThan(from.y + 10);
+    run(g, 30, { ...NO_CONTROLS, pitch: 1 });
+    expect(Math.hypot(c.vx, c.vz)).toBeGreaterThan(3);
+  });
+
+  test('the aim ring is where the drops land', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    g.copter.y = 200;
+    const input = { ...NO_CONTROLS, pitch: 1, winch: true };
+    run(g, 150, input);
+    const c = g.copter;
+    const at = hoseLanding(g.island, c.x, c.y, c.z, g.hose.swingX, g.hose.swingZ);
+    let hits = 0;
+    for (let i = 0; i < 30; i++) {
+      g.step(input);
+      for (const s of g.hose.splashes) {
+        hits++;
+        expect(Math.hypot(s.x - at.x, s.z - at.z)).toBeLessThan(12);
+      }
+    }
+    expect(hits).toBeGreaterThan(5);
+  });
+
+  test('a player flies up to a fire, holds the key and pushes the stick: it goes out', () => {
+    const g = new Game(LEVEL3);
+    g.start();
+    const f = g.fires[0];
+    const c = g.copter;
+    Object.assign(c, { x: f.x - 170, z: f.z, y: f.y + 170, heading: 0, vx: 0, vy: 0, vz: 0 });
+    const ev = run(g, 300, { ...NO_CONTROLS, winch: true, pitch: 1 });
+    expect(ev.some((e) => e.type === 'fireOut')).toBe(true);
+    expect(c.damage).toBe(0);
   });
 
   test('flying low over a fire fans it and burns the copter (1% per tick)', () => {

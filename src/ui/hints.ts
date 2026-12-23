@@ -48,6 +48,12 @@ const HINTS: Hint[] = [
     done: (g) => g.winch.item !== null,
   },
   {
+    id: 'hose',
+    text: 'Hold <kbd>F</kbd> near the fire: you hover on the spot and <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> aim the water. The ring turns green on target',
+    when: (g) => !!g.level.hose && g.fires.some((f) => f.state === 'burning' && near(g, f.x, f.z, 260)),
+    done: (g) => g.fires.some((f) => f.state !== 'burning'),
+  },
+  {
     id: 'fuel',
     text: 'Low on fuel: land on any helipad to refuel',
     when: (g) => g.copter.fuel < 40,

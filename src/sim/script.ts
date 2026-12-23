@@ -1,3 +1,4 @@
+import type { Drop } from './hose';
 import type { Controls } from './copter';
 import type { Game, GameEvent } from './game';
 import type { Medal } from './level';
@@ -43,6 +44,11 @@ export abstract class MissionScript {
   /** What a coconut may be thrown at. */
   nutTargets(): NutTarget[] {
     return [];
+  }
+
+  /** Whether a drop of the hose in flight does some good here, besides where it lands (see Game.hoseAim). */
+  wantsWater(_drop: Drop): boolean {
+    return false;
   }
 
   /** What the renderer draws between two ticks. */

@@ -1,5 +1,5 @@
 import { copterPoint, rotorProbes, sphereContact } from './collide';
-import { AUTOROTATION, COLLISION, COPTER, ETL, GROUND_EFFECT, PRO, REMAKE, SLOPE } from './constants';
+import { AUTOROTATION, COLLISION, COPTER, ETL, GROUND_EFFECT, NOZZLE, PRO, REMAKE, SLOPE } from './constants';
 import { galePush } from './gale';
 import { Island } from './island';
 import { TileType } from './level';
@@ -125,14 +125,19 @@ function tiltTowards(angle: number, input: number, hold: boolean, max: number): 
 /**
  * One 30 Hz tick of Copter.ls (doKeys, DoFly, doGroundHeight) in Simplified
  * controls, extended from one horizontal axis to two.
+ *
+ * `hover` is the original's gWaterFlow: while the hose sprays, the stick no
+ * longer flies the copter, which stops and hangs where it is. Climbing,
+ * descending and turning still work.
  */
-export function stepCopter(c: CopterState, input: Controls, island: Island): CopterEvents {
+export function stepCopter(c: CopterState, input: Controls, island: Island, hover = false): CopterEvents {
   const ev: CopterEvents = { splash: false, hit: false, refuel: false };
 
   // doKeys. Remake: a destroyed copter no longer answers the controls (the
   // original stopped reading the keys once the mission had failed).
   const wrecked = c.damage >= 100;
   if (wrecked) input = NO_CONTROLS;
+  else if (hover) input = { ...input, pitch: 0, roll: 0, brake: false };
   c.heading += input.yaw * REMAKE.yawStep * RAD;
   // Submarine.ls: 20 degrees at most, against the copter's 30.
   const maxTilt = island.level.underwater ? COPTER.maxTiltSub : COPTER.maxTilt;
@@ -143,6 +148,12 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
     c.vz *= COPTER.brake;
     c.pitch *= COPTER.brake;
     c.roll *= COPTER.brake;
+  }
+  if (hover) {
+    c.vx *= NOZZLE.hover;
+    c.vz *= NOZZLE.hover;
+    c.pitch *= NOZZLE.hover;
+    c.roll *= NOZZLE.hover;
   }
 
   const alive = c.fuel > 0 && c.damage < 100;
@@ -157,6 +168,9 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
   // Holding a hover well above the ground (not climbing): no ground cushion, no clean air.
   const highHover = c.contact === 'none' && agl0 > GROUND_EFFECT.height && (c.pro || input.lift <= 0) ? 1 - c.etl : 0;
   c.autorotating = !alive && c.damage < 100;
+  // Remake: it also keeps its height while spraying, instead of slowly sinking.
+  const keepHeight = hover && !c.pro && input.lift === 0 && c.contact === 'none';
+  const vy0 = c.vy;
   if (alive) {
     c.rotor += (1 - c.rotor) * 0.1;
     if (c.pro) {
@@ -167,6 +181,7 @@ export function stepCopter(c: CopterState, input: Controls, island: Island): Cop
     }
     // Remake: translational lift, and the cost of hovering high.
     c.vy += ETL.lift * c.etl - ETL.hoverSink * highHover;
+    if (keepHeight) c.vy = vy0 * NOZZLE.hover;
   } else if (c.autorotating) {
     // Remake: autorotation instead of a fall like a stone.
     if (c.contact === 'none') {
