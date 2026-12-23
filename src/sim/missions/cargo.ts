@@ -66,6 +66,19 @@ export interface SiteSpot {
   angle: number;
 }
 
+/** Where the stream under the bridge and the two roads up to it run. */
+export function bridgeLines(s: SiteSpot): { stream: [number, number][]; roads: [number, number][][] } {
+  const a = (s.angle * Math.PI) / 180;
+  const c = Math.cos(a);
+  const n = Math.sin(a);
+  /** `d` along the bridge and `off` across it. */
+  const at = (d: number, off: number): [number, number] => [s.x + c * d - n * off, s.z + n * d + c * off];
+  return {
+    stream: ([[-230, 30], [-120, -14], [-40, 4], [40, -4], [120, 12], [230, -26]] as const).map(([d, off]) => at(off, d)),
+    roads: [-1, 1].map((side) => ([[48, 0], [80, 4], [125, -5], [180, 6]] as const).map(([d, off]) => at(side * d, off))),
+  };
+}
+
 export class CargoScript extends MissionScript {
   readonly loads: LoadState[] = [];
   readonly depots: SiteSpot[] = [];
@@ -84,6 +97,15 @@ export class CargoScript extends MissionScript {
       isl.clear(from.x, from.z, 48);
       isl.clear(...there, def.kind === 'bridge' ? 80 : 48);
       const to = spot(def.to, def.kind === 'bridge' ? 16 : 0);
+      if (def.kind === 'bridge') {
+        const { stream, roads } = bridgeLines(to);
+        for (const line of [stream, ...roads]) {
+          line.forEach(([x, z], k) => {
+            const [px, pz] = line[Math.max(0, k - 1)];
+            for (let t = 0; t < 1; t += 0.2) isl.clear(px + (x - px) * t, pz + (z - pz) * t, 30);
+          });
+        }
+      }
       this.depots.push(from);
       this.sites.push(to);
       this.loads.push({ kind: def.kind, state: 'depot', x: from.x, y: from.y, z: from.z, vy: 0, angle: from.angle, whole: 100, age: 0, grab: 0, down: true });

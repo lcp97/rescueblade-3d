@@ -173,6 +173,8 @@ export interface LevelDef {
   underwater?: boolean;
   /** What the menu and the briefing call it instead of "Level 1". */
   tag?: string;
+  /** Said instead of time and damage, where the medal goes by something else. */
+  medalText?: { gold: string; silver: string };
   /** 'script' goal: which rules. */
   script?: ScriptName;
   /** Remake: how many of the people waiting are hurt and get worse with time (see injured.ts). */

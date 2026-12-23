@@ -205,6 +205,7 @@ export const SCHOOL_MARKS: LevelDef = {
     'Set the copter down on each painted mark, as close to the <b>middle</b> as you can, and stand still for a second. ' +
     'Come in slowly, hover above it, then sink. The last landing is the base pad. The medal goes by <b>distance</b>, not by time.',
   medals: { gold: { ticks: 1e9, damage: 5 }, silver: { ticks: 1e9, damage: 20 } },
+  medalText: { gold: 'Two metres from the middle on average, and hardly a scratch.', silver: 'Five metres, with less than 20% damage.' },
   map: parseMap(LEVEL1_MAP_TEXT),
   missionText: 'Land in the middle of every mark.',
   timeBonus: 0,
@@ -248,6 +249,7 @@ export const SCHOOL_GLIDE: LevelDef = {
     '<b>Nose down</b> to keep your speed, so that the air keeps the rotor turning, then <b>pull up</b> just above the pad to ' +
     'trade that spin for a soft landing. Pull too early and there is nothing left to pull with.',
   medals: { gold: { ticks: 1e9, damage: 1 }, silver: { ticks: 1e9, damage: 12 } },
+  medalText: { gold: 'Within five metres of the middle on average, without a scratch.', silver: 'All three glides with less than 12% damage.' },
   map: parseMap(LEVEL4_MAP_TEXT),
   missionText: 'Glide to the base pad with the engine off.',
   timeBonus: 0,

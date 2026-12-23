@@ -36,9 +36,16 @@
             <li id="obj-warheads-row"><svg class="i"><use href="#i-warhead"></use></svg><span>Warheads in the hold</span><b id="obj-warheads">0/3</b></li>
             <li id="obj-masts-row"><svg class="i"><use href="#i-mast"></use></svg><span>Radio masts up</span><b id="obj-masts">0/2</b></li>
             <li id="obj-hazards-row"><svg class="i"><use href="#i-tasks"></use></svg><span id="obj-hazards-label">Fires out + rods cooled</span><b id="obj-hazards">0/7</b></li>
+            <li id="obj-script-0-row" hidden><svg class="i"><use id="obj-script-0-icon" href="#i-tasks"></use></svg><span id="obj-script-0-label"></span><b id="obj-script-0"></b></li>
+            <li id="obj-script-1-row" hidden><svg class="i"><use id="obj-script-1-icon" href="#i-tasks"></use></svg><span id="obj-script-1-label"></span><b id="obj-script-1"></b></li>
+            <li id="obj-script-2-row" hidden><svg class="i"><use id="obj-script-2-icon" href="#i-tasks"></use></svg><span id="obj-script-2-label"></span><b id="obj-script-2"></b></li>
+            <li id="obj-script-3-row" hidden><svg class="i"><use id="obj-script-3-icon" href="#i-tasks"></use></svg><span id="obj-script-3-label"></span><b id="obj-script-3"></b></li>
             <li id="obj-base"><svg class="i"><use href="#i-home"></use></svg><span>Land back at base</span></li>
             <li id="obj-survivors-row"><svg class="i"><use href="#i-person"></use></svg><span id="obj-survivors-label">Bonus: survivors</span><b id="obj-survivors">0/3</b></li>
             <li id="obj-cabin-row"><svg class="i"><use href="#i-cabin"></use></svg><span>Cabin</span><b id="obj-cabin">0/4</b></li>
+            <li id="obj-nuts-row" hidden><svg class="i"><use href="#i-coconut"></use></svg><span>Coconuts to throw</span><b id="obj-nuts">0</b></li>
+            <li id="obj-injured-row" hidden><svg class="i"><use href="#i-cross"></use></svg><span>Injured</span><b id="obj-injured"></b></li>
+            <li id="obj-bonus-row" hidden><svg class="i"><use href="#i-star"></use></svg><span>Bonus goals</span><b id="obj-bonus">3/3</b></li>
           </ul>
         </div>
 
@@ -50,6 +57,10 @@
           <div id="damage-gauge" class="gauge">
             <svg class="i"><use href="#i-damage"></use></svg><span class="label">Damage</span>
             <div class="track"><div id="damage" class="fill"></div></div><b id="damage-value">0</b>
+          </div>
+          <div id="throttle-gauge" class="gauge" hidden>
+            <svg class="i"><use href="#i-throttle"></use></svg><span class="label">Throttle</span>
+            <div class="track"><div id="throttle" class="fill"></div></div><b id="throttle-value">0.95</b>
           </div>
           <div class="altitude">
             <div id="alt-block"><span class="label">Alt</span><b id="alt">0</b></div>
@@ -63,7 +74,7 @@
 
         <div class="map">
           <canvas id="minimap"></canvas>
-          <div id="wind"><span id="wind-arrow"><svg class="i"><use href="#i-wind"></use></svg></span><span class="label">Wind</span><b id="wind-speed">0</b></div>
+          <div id="wind"><span id="wind-arrow"><svg class="i"><use href="#i-wind"></use></svg></span><span id="wind-label" class="label">Wind</span><b id="wind-speed">0</b></div>
         </div>
 
         <div class="centre">
@@ -78,6 +89,7 @@
           </div>
           <div id="border-warning" hidden><svg class="i"><use href="#i-engine"></use></svg>Strong winds: turn back to the island!</div>
         </div>
+        <div id="radio" role="status"><svg class="i"><use href="#i-radio"></use></svg><p><span class="label">Rescue Control</span><span id="radio-text"></span></p></div>
         <div id="hint"></div>
       </div>
       <div id="panel" class="panel" hidden></div>

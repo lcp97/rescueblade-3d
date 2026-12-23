@@ -10,7 +10,7 @@ import type { Game } from '../sim/game';
 /** Everything the sim moves, copied after a tick and kept by the object it was copied from. */
 export type Moving = ReadonlyMap<object, object>;
 
-const LINEAR = ['x', 'y', 'z', 'radius', 'jump', 'claw', 'lump', 'vx', 'vy', 'vz', 'tx', 'tz', 'dx', 'dy', 'dz', 'swingX', 'swingZ', 'bob', 'spray', 'groundY'] as const;
+const LINEAR = ['x', 'y', 'z', 'radius', 'jump', 'claw', 'lump', 'vx', 'vy', 'vz', 'tx', 'tz', 'dx', 'dy', 'dz', 'swingX', 'swingZ', 'bob', 'spray', 'groundY', 'sunk', 'pitch'] as const;
 /** Turned the short way round. */
 const DEGREES = ['roll', 'sway', 'tilt', 'angle'] as const;
 /** Nothing flies this far (px) in a tick: it was put somewhere else, so it does not glide there. */
@@ -25,6 +25,7 @@ export function copyMoving(g: Game): Moving {
   const out = new Map<object, object>();
   const add = (o: object | null) => o && out.set(o, { ...o });
   for (const list of [g.traffic, g.survivors, g.pickups, g.buoys, g.rods, g.valves, g.towers, g.warheads, g.bergs, g.bergEnemies]) list.forEach(add);
+  g.script?.moving().forEach(add);
   for (const one of [g.copter, g.hose, g.wreck, g.snowball, g.missile, g.blackCopter, g.whale, g.volcanoGuy]) add(one);
   return out;
 }

@@ -169,10 +169,25 @@ function footpaths(island: Island): (x: number, z: number) => number {
 
 const tmp = new THREE.Color();
 /** Terrain colour from height, slope, a few noise layers and the footpaths; `mix` gets the textures that go with it. */
-function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false, volcanic = false, mix = new GroundMix()): THREE.Color {
+const DEEP_SAND = new THREE.Color(0xcfc08e);
+const DEEP_SAND_HIGH = new THREE.Color(0xf0dfae);
+const SEA_GRASS = new THREE.Color(0x4f8f5a);
+const DEEP_ROCK = new THREE.Color(0x7d7f86);
+
+function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false, volcanic = false, mix = new GroundMix(), deep = false): THREE.Color {
   const n1 = valueNoise(x, z, 90, 11);
   const n2 = valueNoise(x, z, 28, 12);
   const n3 = valueNoise(x, z, 9, 13);
+  if (deep) {
+    // The sea bed: pale sand, meadows of sea grass, stones on the steep sides.
+    out.copy(DEEP_SAND).lerp(tmp.copy(DEEP_SAND_HIGH), smooth01(20, 90, h + n2 * 10));
+    const grass = smooth01(0.12, 0.5, n1 * 0.8 + n2 * 0.45);
+    const rock = smooth01(0.42, 0.8, slope + n2 * 0.1);
+    out.lerp(tmp.copy(SEA_GRASS).multiplyScalar(1 + n3 * 0.12), grass * 0.85);
+    out.lerp(tmp.copy(DEEP_ROCK).multiplyScalar(1 + n2 * 0.15), rock * 0.9);
+    mix.only(GROUND.base).over(GROUND.gravel, smooth01(0.3, 0.7, -n2 - n1 * 0.3) * 0.8).over(GROUND.cover, grass).over(GROUND.rock, rock);
+    return out.multiplyScalar(1 + n3 * 0.05);
+  }
   if (volcanic) {
     mix.only(GROUND.base);
     if (h < -2) {
@@ -296,7 +311,7 @@ export function buildTerrain(island: Island): THREE.LOD[] {
     const z = pos.getZ(i);
     const h = pos.getY(i);
     const slope = Math.sqrt(Math.max(0, 1 - nor.getY(i) ** 2)) / Math.max(0.2, nor.getY(i));
-    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow', island.level.theme === 'volcanic', mix);
+    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow', island.level.theme === 'volcanic', mix, !!island.level.underwater);
     colors.set([c.r, c.g, c.b], i * 3);
     for (let k = 0; k < 4; k++) ground[i * 4 + k] = Math.round(mix.w[k + 1] * 255);
   }
@@ -842,8 +857,10 @@ export function buildWorld(island: Island): WorldView {
   // Level 8 is open sea: no island.
   const openSea = !!island.level.sea;
   const lods: THREE.LOD[] = openSea ? [] : buildTerrain(island);
+  // Under water the surface is overhead (see missions/undersea.ts).
+  const deep = !!island.level.underwater;
   const sea = new Sea(island);
-  group.add(sea.root);
+  if (!deep) group.add(sea.root);
   const rand = rng(99);
 
   const pads = island.helipads.map((p) => {
@@ -884,7 +901,7 @@ export function buildWorld(island: Island): WorldView {
   }
 
   const scenery = buildScenery(island);
-  const beach = buildBeachDecor(island);
+  const beach = deep ? [] : buildBeachDecor(island);
   lods.push(...scenery.lods);
   if (lods.length) group.add(...lods);
   const detail: THREE.Object3D[] = [...scenery.detail, ...beach];
@@ -917,7 +934,7 @@ export function buildWorld(island: Island): WorldView {
 
   // Sailing boats circling far offshore.
   const sailboats: Sailboat[] = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < (deep ? 0 : 3); i++) {
     const s = keep(`sailboat ${i}`, buildSailboat);
     group.add(s);
     sailboats.push({ obj: s, radius: island.radius * (1.55 + i * 0.25), speed: 0.012 + rand() * 0.01, phase: rand() * Math.PI * 2 });
@@ -955,6 +972,7 @@ export function buildWorld(island: Island): WorldView {
   }
   // Every cloud drifts together, in a few big pieces.
   clouds.add(...mergeInLods(puffs.near, puffs.far, CLOUD_CELL, CLOUD_NEAR));
+  clouds.visible = !deep;
   group.add(clouds);
   lods.push(...(clouds.children as THREE.LOD[]), ...(detail as THREE.LOD[]));
   for (const lod of lods) lod.userData.from = lod.levels.map((l) => l.distance);
@@ -997,7 +1015,7 @@ function swayOf(mat: THREE.Material, tiny: boolean): THREE.Material {
 function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] } {
   const variants = (key: string, make: (seed: number) => THREE.Object3D) => keep(key, () => [0, 1, 2, 3].map((v) => make(v + 1)));
   const volcanic = island.level.theme === 'volcanic';
-  const moss = !volcanic && island.level.theme !== 'snow';
+  const moss = !volcanic && island.level.theme !== 'snow' && !island.level.underwater;
   const umbrellas = keep('umbrellas', () => [0xe8262b, 0x2f6fd0, 0xffd23f, 0x3fb88a].map((c) => buildUmbrella(c)));
   /** Kinds with two levels of detail, and those that look the same at any distance. */
   const both = (detail: Detail): Partial<Record<SceneryItem['kind'], THREE.Object3D[]>> => ({

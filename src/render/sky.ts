@@ -113,7 +113,38 @@ const VOLCANIC: SkyLook = {
   fire: 1,
 };
 
+/** Bermuda, day 1: the light under a tornado, yellow and green. */
+const TWISTER: SkyLook = {
+  top: 0x3d4a4a,
+  mid: 0x66706a,
+  haze: 0xa3a07f,
+  air: 0x858a74,
+  sea: 0x2f5c62,
+  fog: [900, 3400],
+  lanes: 1.2,
+  coast: 'capes',
+  land: { light: 0x5c6a58, shade: 0x343f38, haze: 0.2 },
+  cloud: { light: 0x8f948a, shade: 0x3d4746, cover: 1 },
+  glow: { color: 0xe6d28a, strength: 0.3, glint: 0, from: SUN },
+  squalls: 0.6,
+};
+/** Bermuda, day 4: under the sea there is only water to see. */
+const DEEP: SkyLook = {
+  top: 0x2f9cc0,
+  mid: 0x1c7ca6,
+  haze: 0x14668e,
+  sea: 0x14668e,
+  fog: [60, 1250],
+  lanes: 0,
+  coast: 'capes',
+  land: { light: 0x14668e, shade: 0x14668e, haze: 1 },
+  cloud: { light: 0x14668e, shade: 0x14668e, cover: 0 },
+  glow: { color: 0x000000, strength: 0, glint: 0, from: SUN },
+};
+
 function lookOf(level: LevelDef): SkyLook {
+  if (level.underwater) return DEEP;
+  if (level.script === 'tornado') return TWISTER;
   if (level.volcano) return VOLCANIC;
   if (level.theme === 'snow') return ARCTIC;
   if (level.night) return NIGHT;
