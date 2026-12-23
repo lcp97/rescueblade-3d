@@ -1030,7 +1030,7 @@ function controlsHelp(pro: boolean): string {
     [k('left') + k('right'), 'slide left / right'],
     [k('turnLeft') + k('turnRight'), 'turn'],
     [k('climb') + k('descend'), pro ? 'throttle up / down' : 'climb / descend'],
-    [k('winch'), 'winch: tap to lower / wind in'],
+    [k('winch'), 'winch: tap to lower / wind in; hold to hover and spray'],
     [k('brake'), 'brake'],
     [k('camera'), 'change camera'],
     [k('mute'), 'sound on / off'],

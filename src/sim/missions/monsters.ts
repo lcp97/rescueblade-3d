@@ -1,6 +1,7 @@
 import { WINCH } from '../constants';
 import type { Controls } from '../copter';
 import type { Game, GameEvent } from '../game';
+import type { Drop } from '../hose';
 import type { Obstacle } from '../island';
 import { stripPosition } from '../level';
 import { MissionScript, ScriptGoal, ScriptTarget } from '../script';
@@ -210,9 +211,7 @@ export class MonsterScript extends MissionScript {
     }
     // Water in the mouth.
     if (b.mode !== 'gargle' && b.mode !== 'shut') {
-      const r = B.gulp * b.scale + 6;
-      const wet = g.hose.drops.some((q) => q.active && !q.nut && Math.hypot(q.x - mx, q.z - mz) < r && q.y < my + r && q.y - q.vy > my - r);
-      if (wet) {
+      if (g.hose.drops.some((q) => q.active && !q.nut && this.inMouth(b, q))) {
         to('gargle');
         b.sink += B.choke * b.scale;
         say('gargle');
@@ -280,6 +279,17 @@ export class MonsterScript extends MissionScript {
       default:
         break;
     }
+  }
+
+  /** A falling drop goes past its mouth this tick. */
+  private inMouth(b: BodzillaState, q: Drop): boolean {
+    const [x, y, z] = this.mouth(b);
+    const r = BODZILLA.gulp * b.scale + 6;
+    return Math.hypot(q.x - x, q.z - z) < r && q.y < y + r && q.y - q.vy > y - r;
+  }
+
+  wantsWater(q: Drop): boolean {
+    return this.bodzillas.some((b) => b.mode !== 'gone' && this.inMouth(b, q));
   }
 
   private shoot(f: FireballState, x: number, y: number, z: number): void {

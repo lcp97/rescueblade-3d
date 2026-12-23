@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'steady-hose',
+    date: '2026-12-23',
+    title: 'A water hose you can aim',
+    text: 'While you spray, the helicopter now hovers on the spot and the direction controls only move the jet, as in the original game. The camera moves aside to show the fire, and a ring marks where the water lands, green when it is on target.',
+  },
+  {
     id: 'bermuda-triangle',
     date: '2026-12-23',
     title: 'Four days in the Bermuda Triangle',

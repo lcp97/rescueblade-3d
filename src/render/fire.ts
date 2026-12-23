@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FIRE, NOZZLE, TICK_RATE } from '../sim/constants';
-import type { FireState, HoseState } from '../sim/game';
+import type { FireState, Game, HoseState } from '../sim/game';
 import type { Island } from '../sim/island';
 import { TileType } from '../sim/level';
 import type { Motion } from './motion';
@@ -25,10 +25,31 @@ interface FireView {
   steam: number;
 }
 
+const RING_OFF = 0xffffff;
+const RING_ON = 0x4dff7c;
+
+/** Drawn over everything, so neither grass, slopes nor flames hide it; the dark rim shows it on sand and foam. */
+function buildAimRing(): { root: THREE.Group; color: THREE.MeshBasicMaterial } {
+  const root = new THREE.Group();
+  const part = (inner: number, outer: number, color: number, opacity: number, order: number) => {
+    const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 40).rotateX(-Math.PI / 2), material);
+    mesh.renderOrder = order;
+    root.add(mesh);
+    return material;
+  };
+  part(15, 23, 0x10263f, 0.55, 20);
+  const color = part(16.5, 21.5, RING_OFF, 0.95, 21);
+  root.visible = false;
+  return { root, color };
+}
+
 export class FireLayer {
   private fires: FireView[] = [];
   private nozzle: THREE.Group;
   private muzzle = new THREE.Vector3();
+  /** Remake: a ring where the water lands, green when it lands on something that needs it. */
+  private readonly ring = buildAimRing();
   /** Hits already drawn: the simulation makes a new list every tick, and a tick can last several frames. */
   private drawn: HoseState['splashes'] | null = null;
 
@@ -37,7 +58,7 @@ export class FireLayer {
     this.nozzle = new THREE.Group();
     this.nozzle.add(buildNozzle());
     this.nozzle.visible = false;
-    scene.add(this.nozzle);
+    scene.add(this.nozzle, this.ring.root);
   }
 
   /** New level or new attempt: what is left of a palm under each fire. */
@@ -66,7 +87,7 @@ export class FireLayer {
     });
   }
 
-  update(fires: FireState[], hoseState: HoseState | null, copter: { x: number; y: number; z: number }, island: Island, motion: Motion, time: number, dt: number): void {
+  update(fires: FireState[], hoseState: HoseState | null, copter: { x: number; y: number; z: number }, island: Island, aim: Game['hoseAim'], motion: Motion, time: number, dt: number): void {
     const fx = this.fx;
     fires.forEach((f, i) => {
       const v = this.fires[i];
@@ -89,6 +110,7 @@ export class FireLayer {
     });
 
     this.nozzle.visible = !!hoseState;
+    this.ring.root.visible = false;
     if (!hoseState) return;
     const hose = motion.of(hoseState);
     this.nozzle.position.set(copter.x, copter.y - 12, copter.z);
@@ -99,6 +121,10 @@ export class FireLayer {
     this.nozzle.rotateZ(ang);
     // Coconuts are thrown by hand (see missions/coconuts.ts).
     if (hose.spraying && !hose.nuts) {
+      const at = aim(copter.x, copter.y, copter.z, hose.swingX, hose.swingZ);
+      this.ring.root.visible = true;
+      this.ring.root.position.set(at.x, at.y + 3, at.z);
+      this.ring.color.color.set(at.helps ? RING_ON : RING_OFF);
       const v = NOZZLE.dropSpeed * TICK_RATE;
       const side = swing > 0.01 ? (Math.sin(ang) * v) / swing : 0;
       const dir = this.muzzle.set(hose.swingX * side, -Math.cos(ang) * v, hose.swingZ * side);

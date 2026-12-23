@@ -315,6 +315,8 @@ export const NOZZLE = {
   /** Swing per tick towards the pushed direction, and decay back to straight down. */
   swingStep: 6,
   swingDecay: 0.95,
+  /** Copter.ls with gWaterFlow = 1: damping per tick on speed and tilt while spraying. */
+  hover: 0.9,
   /** One drop of water every 3 ticks from a pool of 10 sprites. */
   dropEvery: 3,
   pool: 10,
