@@ -1,6 +1,7 @@
 import { solidsOf, sphereVsBox, sphereVsSolid } from './collide';
 import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, COPTER, ICEBERG, MISSILE, VOLCANO, VOLCANO_COPTER, VOLCANO_GUY, VOLCANO_MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
+import { flyDrop, hoseLanding, launchDrop } from './hose';
 import { Island } from './island';
 import { DIVE } from './missions/submarine';
 import { GALE, Gale, galeAt } from './gale';
@@ -546,16 +547,18 @@ export class Game {
     const c = this.copter;
     if (this.mode === 'free') c.fuel = 100;
     const damageBefore = c.damage;
-    // Remake: spraying with the brake held, the stick only aims the jet and the copter holds still.
-    const aimOnly = !!this.level.hose && this.hose.spraying && input.brake;
+    // Copter.ls with gWaterFlow = 1: while the hose sprays the stick only aims
+    // the jet. Until the water comes, the key brakes (Space was both).
+    const spraying = !!this.level.hose && this.hose.spraying;
+    const braking = !!this.level.hose && !!input.winch && !spraying;
     // Remake: an engine that misses a beat drops the copter a little.
     const cough = !!this.surprises?.cough && c.contact === 'none' && c.fuel > 0;
     if (cough) {
       c.vy -= SURPRISE.coughSink;
       if (this.tick % 6 === 0) events.push({ type: 'cough', x: c.x, y: c.y, z: c.z });
     }
-    const flown = aimOnly ? { ...input, pitch: 0, roll: 0 } : cough ? { ...input, lift: Math.min(0, input.lift) } : input;
-    const ev = stepCopter(c, flown, this.island);
+    const flown = { ...input, brake: input.brake || braking, lift: cough ? Math.min(0, input.lift) : input.lift };
+    const ev = stepCopter(c, flown, this.island, spraying);
     if (this.mode === 'free') c.fuel = 100;
     if (ev.splash) events.push({ type: 'splash' });
     if (ev.hit) events.push({ type: 'hit' });
@@ -563,7 +566,8 @@ export class Game {
     if (ev.leaves) events.push({ type: 'leaves', x: ev.leaves[0], y: ev.leaves[1], z: ev.leaves[2] });
     if (ev.rolledOver) events.push({ type: 'rolledOver' });
     if (ev.refuel) events.push({ type: 'refuel' });
-    if (c.contact === 'none' && c.fuel > 0 && c.damage < 100) {
+    // Remake: the pilot holds the hover against the breeze while spraying.
+    if (c.contact === 'none' && c.fuel > 0 && c.damage < 100 && !spraying) {
       c.vx += this.wind.x;
       c.vz += this.wind.z;
     }
@@ -770,30 +774,19 @@ export class Game {
       // Arrow keys swing the nozzle (nozzleAngle +/- 6, then * 0.95).
       const fx = Math.cos(c.heading);
       const fz = Math.sin(c.heading);
-      const dx = input.pitch * fx - input.roll * fz;
-      const dz = input.pitch * fz + input.roll * fx;
-      h.swingX = (h.swingX + dx * NOZZLE.swingStep) * NOZZLE.swingDecay;
-      h.swingZ = (h.swingZ + dz * NOZZLE.swingStep) * NOZZLE.swingDecay;
+      // Remake: two keys at once push no harder than one, or the jet would swing up over the copter.
+      const push = NOZZLE.swingStep / Math.max(1, Math.hypot(input.pitch, input.roll));
+      const dx = (input.pitch * fx - input.roll * fz) * push;
+      const dz = (input.pitch * fz + input.roll * fx) * push;
+      h.swingX = (h.swingX + dx) * NOZZLE.swingDecay;
+      h.swingZ = (h.swingZ + dz) * NOZZLE.swingDecay;
       if (h.spraying) {
         const nut = h.nuts > 0;
         if (++h.dropDelay >= (nut ? NUTS.every : NOZZLE.dropEvery)) {
           h.dropDelay = 0;
           const d = h.drops.find((dd) => !dd.active);
           if (d) {
-            const a = (Math.hypot(h.swingX, h.swingZ) * Math.PI) / 180;
-            const n = Math.hypot(h.swingX, h.swingZ) || 1;
-            const side = NOZZLE.dropSpeed * Math.sin(a);
-            Object.assign(d, {
-              active: true,
-              x: c.x,
-              y: c.y - NOZZLE.dropBelow,
-              z: c.z,
-              vx: (side * h.swingX) / n,
-              vy: -NOZZLE.dropSpeed * Math.cos(a),
-              vz: (side * h.swingZ) / n,
-              age: 0,
-              nut,
-            });
+            Object.assign(d, launchDrop(c.x, c.y, c.z, h.swingX, h.swingZ), { active: true, age: 0, nut });
             if (nut) {
               h.nuts--;
               aimNut(d, this.script?.nutTargets() ?? [], NOZZLE.gravity);
@@ -808,13 +801,7 @@ export class Game {
     // WaterPlosh.ls: the drops fly on even after the hose stops.
     for (const d of h.drops) {
       if (!d.active) continue;
-      d.vy -= NOZZLE.gravity;
-      d.x += d.vx;
-      d.y += d.vy;
-      d.z += d.vz;
-      d.vx *= NOZZLE.dragH;
-      d.vz *= NOZZLE.dragH;
-      d.vy *= NOZZLE.dragV;
+      flyDrop(d);
       d.age++;
       const ground = this.island.surfaceAt(d.x, d.z).height;
       if (d.y <= ground) {
@@ -823,6 +810,22 @@ export class Game {
         if (!d.nut) h.splashes.push({ x: d.x, y: ground, z: d.z });
       }
     }
+  }
+
+  /**
+   * Where the hose would hit from (x, y, z) with this swing, and whether water
+   * does any good there: on a fire, a glowing rod, an open steam valve, or
+   * something of the mission's own on the way down.
+   */
+  hoseAim(x: number, y: number, z: number, swingX: number, swingZ: number): { x: number; y: number; z: number; helps: boolean } {
+    let helps = false;
+    const at = hoseLanding(this.island, x, y, z, swingX, swingZ, (d) => (helps ||= !!this.script?.wantsWater(d)));
+    const near = (o: { x: number; z: number }, r: number) => Math.hypot(o.x - at.x, o.z - at.z) < r;
+    helps ||=
+      this.fires.some((f) => f.state === 'burning' && near(f, FIRE.hitRadius)) ||
+      this.rods.some((r) => r.state === 'out' && near(r, FUEL_ROD.splashRadius)) ||
+      this.island.valves.some((v, i) => this.valves[i]?.state === 'steam' && near(v, STEAM_VALVE.splashRadius));
+    return { ...at, helps };
   }
 
   /**

@@ -709,7 +709,7 @@ export class SceneView {
     this.renderWinch(alpha);
     this.renderSurvivors(dt);
     this.renderTraffic(dt);
-    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, g.island, motion, this.time, dt);
+    this.fire.update(g.fires, g.level.hose ? g.hose : null, { x, y, z }, g.island, (...a) => g.hoseAim(...a), motion, this.time, dt);
     this.plant.update(g, this.man, new THREE.Vector3(x, y, z), motion, this.time, dt);
     this.snow.update(g, new THREE.Vector3(x, y, z), motion, dt);
     this.arctic.update(g, motion, this.time, dt);
@@ -1177,6 +1177,11 @@ export class SceneView {
     switch (this.cameraMode) {
       case 'chase':
         want.set(x - fx * 185, y + 85, z - fz * 185);
+        // Remake: over the shoulder while spraying, or the copter would hide the fire and the jet.
+        if (this.game.hose.spraying && !this.game.hose.nuts && pull === 1) {
+          want.set(x - fx * 180 - fz * 105, y + 125, z - fz * 180 + fx * 105);
+          look.set(x + fx * 100 - fz * 35, y - 60, z + fz * 100 + fx * 35);
+        }
         break;
       case 'high':
         want.set(x - fx * 260, y + 300, z - fz * 260);

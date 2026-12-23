@@ -1,5 +1,6 @@
 import type { Controls } from '../copter';
 import type { Game, GameEvent } from '../game';
+import { hoseLanding } from '../hose';
 
 const clamp = (v: number, m = 1): number => Math.max(-m, Math.min(m, v));
 
@@ -31,6 +32,17 @@ export class Bot {
     const fx = Math.cos(c.heading);
     const fz = Math.sin(c.heading);
     return { pitch: clamp((dvx * fx + dvz * fz) * 0.6), roll: clamp((-dvx * fz + dvz * fx) * 0.6), yaw: 0, lift: clamp((y - c.y) * 0.08 - c.vy * 0.6), brake: false, winch: false };
+  }
+
+  /** Holds the winch key and pushes the stick so that the water lands on (x, z). */
+  spray(x: number, z: number): Partial<Controls> {
+    const { copter: c, hose: h, island } = this.g;
+    const at = hoseLanding(island, c.x, c.y, c.z, h.swingX, h.swingZ);
+    const dx = (x - at.x) * 0.05;
+    const dz = (z - at.z) * 0.05;
+    const fx = Math.cos(c.heading);
+    const fz = Math.sin(c.heading);
+    return { winch: true, pitch: clamp(dx * fx + dz * fz), roll: clamp(-dx * fz + dz * fx) };
   }
 
   step(input: Controls): GameEvent[] {
