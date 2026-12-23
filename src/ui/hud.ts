@@ -367,7 +367,7 @@ export class Hud {
       'briefing',
       sheet(
         `<p class="level-number">${daily ? 'Daily challenge' : missionTag(L)}</p><h1>${L.name}</h1>`,
-        `<p class="lead">${text.replace(/\n/g, '<br>')}</p>
+        `<p class="lead">${text.replace(/\n/g, ' <br>')}</p>
         <p>${L.briefingHint}</p>
         <ul class="medal-goals">
           <li class="head"><span>Medals</span>${L.medalText ? '' : '<span>Time</span><span>Damage</span>'}</li>

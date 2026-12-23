@@ -73,7 +73,7 @@ interface Card {
 function card(c: Card): string {
   return `<button class="level" data-action="${c.action}" ${c.open ? '' : 'disabled'}${c.first ? ' data-first' : ''}>
     ${shot(c.shot)}<span class="num">${c.num}</span>${c.rec?.medal ? medalIcon(c.rec.medal) : ''}
-    <span class="text"><span class="name">${c.name}</span><span class="foot">${c.foot}${c.rec?.pro ? '<span class="pro">Pro</span>' : ''}${c.stars && c.open ? starsHtml(c.rec?.goals) : ''}</span></span></button>`;
+    <span class="text"><span class="name">${c.name}</span><span class="foot">${c.foot}${c.rec?.pro ? '<span class="pro-badge">Pro</span>' : ''}${c.stars && c.open ? starsHtml(c.rec?.goals) : ''}</span></span></button>`;
 }
 
 const points = (rec?: LevelRecord) => (rec?.score ? `<span class="points">${rec.score}</span>` : rec?.completed ? 'Passed' : 'Not flown yet');

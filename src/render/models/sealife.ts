@@ -211,8 +211,12 @@ export function reefFishGeo(color: number, band: number): THREE.BufferGeometry {
 
 const CORAL = [0xff6f7d, 0xff9a4a, 0xd070e0, 0xf6c945, 0x5fd0b8];
 
-/** Coral of five kinds: a bush, a fan, a brain, tubes and a table. Base at y = 0, 14 to 30 px high. */
-export function buildCoral(seed: number): THREE.Group {
+/**
+ * Coral of five kinds: a bush, a fan, a brain, tubes and a table. Base at
+ * y = 0, 14 to 30 px high. `far` builds the plain one to draw at a distance.
+ */
+export function buildCoral(seed: number, far = false): THREE.Group {
+  const cut = (n: number) => (far ? Math.max(3, Math.round(n * 0.42)) : n);
   const root = new THREE.Group();
   const c = CORAL[seed % 5];
   const tip = new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.45);
@@ -223,7 +227,7 @@ export function buildCoral(seed: number): THREE.Group {
   if (kind === 0) {
     const grow = (p: THREE.Vector3, d: THREE.Vector3, r: number, l: number, depth: number, k: number) => {
       const q = p.clone().addScaledVector(d, l);
-      list.push(tube([p, p.clone().lerp(q, 0.5).add(v3((rnd(k) - 0.5) * 2, 0.4, (rnd(k + 1) - 0.5) * 2)), q], (t) => r * (1 - 0.3 * t), 6, 7));
+      list.push(tube([p, p.clone().lerp(q, 0.5).add(v3((rnd(k) - 0.5) * 2, 0.4, (rnd(k + 1) - 0.5) * 2)), q], (t) => r * (1 - 0.3 * t), far ? 2 : 4, far ? 3 : 6));
       if (!depth) return;
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * 6.283 + rnd(k + i) * 2;
@@ -238,12 +242,12 @@ export function buildCoral(seed: number): THREE.Group {
       for (let k = -4; k <= 4; k++) {
         const a = k * 0.27;
         const l = 26 - Math.abs(k) * 1.8;
-        list.push(tube([[0, 0, 0], [Math.sin(a) * l * 0.5, Math.cos(a) * l * 0.5, 0.6], [Math.sin(a * 1.15) * l, Math.cos(a * 1.15) * l, 0]], (t) => 0.9 * (1 - 0.6 * t), 10, 6).applyMatrix4(m));
+        list.push(tube([[0, 0, 0], [Math.sin(a) * l * 0.5, Math.cos(a) * l * 0.5, 0.6], [Math.sin(a * 1.15) * l, Math.cos(a * 1.15) * l, 0]], (t) => 0.9 * (1 - 0.6 * t), cut(8), far ? 3 : 5).applyMatrix4(m));
       }
-      for (let r = 8; r < 26; r += 4.4) list.push(tube(Array.from({ length: 9 }, (_, i): V3 => [Math.sin((i - 4) * 0.3) * r, Math.cos((i - 4) * 0.3) * r * (1 - Math.abs(i - 4) * 0.015), 0.3]), 0.4, 16, 5).applyMatrix4(m));
+      for (let r = 8; r < 26; r += 4.4) list.push(tube(Array.from({ length: 9 }, (_, i): V3 => [Math.sin((i - 4) * 0.3) * r, Math.cos((i - 4) * 0.3) * r * (1 - Math.abs(i - 4) * 0.015), 0.3]), 0.4, cut(14), far ? 3 : 4).applyMatrix4(m));
     }
   } else if (kind === 2) {
-    const brain = new THREE.SphereGeometry(12, 48, 32).scale(1.15, 0.85, 1).translate(0, 5, 0);
+    const brain = new THREE.SphereGeometry(12, cut(40), cut(26)).scale(1.15, 0.85, 1).translate(0, 5, 0);
     list.push(brain);
     root.add(ink(part(shade(brain.clone(), (p, _n, o) => o.set(c).multiplyScalar(0.72 + 0.28 * ease(-0.25, 0.25, Math.sin(p.x * 1.1 + 2.4 * Math.sin(p.z * 0.45 + p.y * 0.3)) * Math.cos(p.y * 0.3)))), 0xffffff, { tex: 'skin' }), 0.6));
     list.length = 0;
@@ -253,26 +257,26 @@ export function buildCoral(seed: number): THREE.Group {
       const d = 2 + Math.sqrt(k) * 3;
       const h = 12 + rnd(k) * 15;
       const r = 2 + rnd(k + 5) * 1.6;
-      list.push(lathe([[r * 0.7, -2], [r * 0.9, h * 0.6], [r * 1.1, h - 1], [r, h], [r * 0.75, h - 0.4], [r * 0.6, h * 0.5]], 16).applyMatrix4(place(Math.cos(a) * d, 0, Math.sin(a) * d, Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12)));
+      list.push(lathe([[r * 0.7, -2], [r * 0.9, h * 0.6], [r * 1.1, h - 1], [r, h], [r * 0.75, h - 0.4], [r * 0.6, h * 0.5]], cut(14)).applyMatrix4(place(Math.cos(a) * d, 0, Math.sin(a) * d, Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12)));
     }
   } else {
-    for (const [x, y, z, r] of [[0, 14, 0, 14], [8, 8, 7, 9], [-8, 9.6, 5, 8]]) list.push(lathe([[1.8, -2], [1.6, y - 4], [r * 0.7, y - 1], [r, y], [r * 0.98, y + 1], [r * 0.5, y + 0.5], [0, y]], 28).translate(x, 0, z));
+    for (const [x, y, z, r] of [[0, 14, 0, 14], [8, 8, 7, 9], [-8, 9.6, 5, 8]]) list.push(lathe([[1.8, -2], [1.6, y - 4], [r * 0.7, y - 1], [r, y], [r * 0.98, y + 1], [r * 0.5, y + 0.5], [0, y]], cut(26)).translate(x, 0, z));
   }
   if (list.length) root.add(ink(part(grad(join(list), kind === 1 ? 26 : 24), 0xffffff, { tex: 'skin' }), 0.4));
   return finish(root, { receive: true, shade: 0.5, cell: 2 });
 }
 
-/** A stem of kelp with its leaves, `h` high; the reef sways it in the shader. */
-export function kelpGeo(h: number, seed: number): THREE.BufferGeometry {
+/** A stem of kelp with its leaves, `h` high; the reef sways it in the shader. `far` is the plain one to draw at a distance. */
+export function kelpGeo(h: number, seed: number, far = false): THREE.BufferGeometry {
   const list: THREE.BufferGeometry[] = [];
   const bend = (t: number): V3 => [Math.sin(t * 3 + seed) * 5 * t, t * h, Math.cos(t * 2.4 + seed * 2) * 5 * t];
-  list.push(T(tube(Array.from({ length: 9 }, (_, i) => bend(i / 8)), (t) => 0.9 * (1 - 0.5 * t), 24, 6), 0x5a7a2c));
+  list.push(T(tube(Array.from({ length: 9 }, (_, i) => bend(i / 8)), (t) => 0.9 * (1 - 0.5 * t), far ? 9 : 18, far ? 3 : 5), 0x5a7a2c));
   const n = Math.round(h / 6);
-  const blade = shade(tube([[0, 0, 0], [4, 2.4, 0], [9, 2, 0], [14, -0.6, 0]], (t) => 2.1 * Math.sin(Math.PI * (0.06 + 0.92 * t)), 10, 6, { squash: 0.12 }), (p, _n, o) => o.set(0x6f9a34).lerp(new THREE.Color(0xc0cf5a), ease(4, 14, p.x)));
+  const blade = shade(tube([[0, 0, 0], [4, 2.4, 0], [9, 2, 0], [14, -0.6, 0]], (t) => 2.1 * Math.sin(Math.PI * (0.06 + 0.92 * t)), far ? 3 : 7, far ? 3 : 5, { squash: 0.12 }), (p, _n, o) => o.set(0x6f9a34).lerp(new THREE.Color(0xc0cf5a), ease(4, 14, p.x)));
   for (let k = 1; k <= n; k++) {
     const [x, y, z] = bend(k / n);
     list.push(blade.clone().applyMatrix4(place(x, y, z, 0, k * 2.3 + seed, 0.25, 1 - (k / n) * 0.35)));
-    if (k % 2) list.push(T(ball(0.9, 8, 6, [1, 1.3, 1]).translate(x, y + 1, z), 0xa8b84a, PAINT));
+    if (k % 2 && !far) list.push(T(ball(0.9, 7, 5, [1, 1.3, 1]).translate(x, y + 1, z), 0xa8b84a, PAINT));
   }
   return join(list);
 }

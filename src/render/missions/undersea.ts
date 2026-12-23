@@ -34,6 +34,42 @@ function moving(kind: 'kelp' | 'fish'): THREE.Material {
   return m;
 }
 
+/** Nearer than NEAR px the corals and the kelp are drawn in full, up to FAR as plain ones; the water hides the rest. */
+const NEAR = 260;
+const FAR = 1000;
+
+/** One kind of coral or kelp: where each one stands, and the meshes that draw those in view. */
+class Bed {
+  private readonly at: THREE.Sphere[];
+
+  constructor(private readonly places: THREE.Matrix4[], private readonly near: THREE.InstancedMesh[], private readonly far: THREE.InstancedMesh[]) {
+    this.at = places.map((m) => new THREE.Sphere(new THREE.Vector3(m.elements[12], m.elements[13] + 25, m.elements[14]), 70));
+    for (const mesh of [...near, ...far]) mesh.frustumCulled = false;
+  }
+
+  update(eye: THREE.Vector3, view: THREE.Frustum): void {
+    let n = 0;
+    let f = 0;
+    this.at.forEach((s, i) => {
+      const d = s.center.distanceTo(eye);
+      if (d > FAR || !view.intersectsSphere(s)) return;
+      if (d < NEAR) {
+        for (const mesh of this.near) mesh.setMatrixAt(n, this.places[i]);
+        n++;
+      } else {
+        for (const mesh of this.far) mesh.setMatrixAt(f, this.places[i]);
+        f++;
+      }
+    });
+    for (const [list, count] of [[this.near, n], [this.far, f]] as const)
+      for (const mesh of list) {
+        mesh.count = count;
+        mesh.visible = count > 0;
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+  }
+}
+
 interface Shoal {
   mesh: THREE.InstancedMesh;
   fish: { r: number; y: number; a: number; s: number }[];
@@ -52,6 +88,8 @@ export class Undersea {
   private readonly surface: THREE.Mesh;
   private readonly rays: THREE.Mesh[] = [];
   private readonly shoals: Shoal[] = [];
+  private readonly beds: Bed[] = [];
+  private readonly view = new THREE.Frustum();
   private readonly specks: THREE.Points;
   private readonly m = new THREE.Matrix4();
   private readonly dir = new THREE.Vector3();
@@ -91,15 +129,19 @@ export class Undersea {
     }
     places.forEach((list, k) => {
       if (!list.length) return;
-      for (const child of buildCoral(k + 1).children) {
-        const src = child as THREE.Mesh;
-        src.updateMatrix();
-        const mesh = new THREE.InstancedMesh(src.geometry.clone().applyMatrix4(src.matrix), src.material, list.length);
-        list.forEach((m, i) => mesh.setMatrixAt(i, m));
-        mesh.castShadow = src.castShadow;
-        mesh.receiveShadow = true;
-        this.root.add(mesh);
-      }
+      const meshes = (far: boolean) =>
+        buildCoral(k + 1, far).children.flatMap((child) => {
+          const src = child as THREE.Mesh;
+          // The outline is too thin to see on the far ones.
+          if (far && !src.castShadow) return [];
+          src.updateMatrix();
+          const mesh = new THREE.InstancedMesh(src.geometry.clone().applyMatrix4(src.matrix), src.material, list.length);
+          mesh.castShadow = src.castShadow && !far;
+          mesh.receiveShadow = true;
+          this.root.add(mesh);
+          return [mesh];
+        });
+      this.beds.push(new Bed(list, meshes(false), meshes(true)));
     });
     // Kelp in stands.
     const kelp = moving('kelp');
@@ -116,11 +158,14 @@ export class Undersea {
       }
     }
     stems.forEach((list, k) => {
-      const mesh = new THREE.InstancedMesh(part(kelpGeo(62 + k * 16, k + 1), 0xffffff).geometry, kelp, Math.max(1, list.length));
-      mesh.count = list.length;
-      list.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.castShadow = true;
-      this.root.add(mesh);
+      if (!list.length) return;
+      const mesh = (far: boolean) => {
+        const m = new THREE.InstancedMesh(part(kelpGeo(62 + k * 16, k + 1, far), 0xffffff).geometry, kelp, list.length);
+        m.castShadow = !far;
+        this.root.add(m);
+        return [m];
+      };
+      this.beds.push(new Bed(list, mesh(false), mesh(true)));
     });
     // Shoals going round.
     const swim = moving('fish');
@@ -225,6 +270,9 @@ export class Undersea {
 
   update(f: Frame): void {
     const cam = f.camera.position;
+    f.camera.updateMatrixWorld();
+    this.view.setFromProjectionMatrix(this.m.multiplyMatrices(f.camera.projectionMatrix, f.camera.matrixWorldInverse));
+    for (const bed of this.beds) bed.update(cam, this.view);
     this.surface.position.x = cam.x;
     this.surface.position.z = cam.z;
     for (const r of this.rays) {

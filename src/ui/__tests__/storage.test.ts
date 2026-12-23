@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { sanitizeRecords } from '../save';
+import { sanitizeDaily, sanitizeRecords } from '../save';
 import { DEFAULT_BINDINGS, DEFAULT_SETTINGS, sanitizeSettings, sanitizeTuning } from '../settings';
 
 describe('saved settings', () => {
@@ -40,6 +40,12 @@ describe('saved records', () => {
     expect(r.rb1).toEqual({ score: 1500, ticks: 2400, damage: 3, survivors: 2, completed: true, medal: 'gold' });
   });
 
+  test('bonus goals and the Pro mark are kept, and only what is known of them', () => {
+    const r = sanitizeRecords({ b1: { score: 10, ticks: 5, damage: 0, survivors: 8, completed: true, goals: 0b1101, pro: true } });
+    expect(r.b1.goals).toBe(0b101);
+    expect(r.b1.pro).toBe(true);
+  });
+
   test('damaged records never reach the menu', () => {
     expect(sanitizeRecords(null)).toEqual({});
     expect(sanitizeRecords([1, 2])).toEqual({});
@@ -47,6 +53,20 @@ describe('saved records', () => {
     expect(r.rb1).toEqual({ score: 0, ticks: 0, damage: -1, survivors: 0, completed: false });
     expect(r.rb2).toBeUndefined();
     expect(Object.keys(r)).toEqual(['rb1']);
+  });
+});
+
+describe('saved challenge of the day', () => {
+  const good = { date: '2026-12-23', score: 4200, ticks: 3100, damage: 6, medal: 'silver', goals: 5, tries: 2 };
+
+  test('comes back on the same day only', () => {
+    const { date, ...result } = good;
+    expect(sanitizeDaily(good, date)).toEqual(result);
+    expect(sanitizeDaily(good, '2026-12-24')).toBeUndefined();
+  });
+
+  test('damaged results are forgotten', () => {
+    for (const bad of [{}, { ...good, score: 'x' }, { ...good, ticks: -1 }, { ...good, medal: 'platinum' }, { ...good, tries: undefined }]) expect(sanitizeDaily(bad, good.date)).toBeUndefined();
   });
 });
 

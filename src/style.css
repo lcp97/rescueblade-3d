@@ -262,7 +262,7 @@ body:not(.pointer) .tab:focus::before { box-shadow: 0 0 0 3px var(--white); }
 .level .name { font: 600 23px/1 var(--display); text-wrap: balance; }
 .level .foot { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 1; color: var(--soft); }
 .level .points { font: 600 17px/0.9 var(--display); color: var(--yellow); font-variant-numeric: tabular-nums; }
-.pro { padding: 2px 6px 3px; border-radius: 3px; background: var(--sky); color: var(--navy); font: 600 13px/1 var(--display); }
+.pro-badge { padding: 2px 6px 3px; border-radius: 3px; background: var(--sky); color: var(--navy); font: 600 13px/1 var(--display); }
 .stars { display: flex; gap: 2px; margin-left: auto; font-size: 14px; color: rgba(247, 249, 252, 0.28); }
 .stars .on { color: var(--yellow); }
 .level:focus { outline: none; }
@@ -510,6 +510,11 @@ body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 
 }
 
 /* Phones held sideways. */
+/* The orders, the medals and the bonus goals on one page of a small laptop. */
+@media (max-height: 800px) and (min-width: 1000px) {
+  .panel .lead br { display: none; }
+  .bonus-goals li, .medal-goals li { padding: 5px 0; }
+}
 @media (max-height: 500px) {
   :root { --edge: 12px; }
   .score .digits { font-size: 34px; }
@@ -598,7 +603,7 @@ body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 
   .tab { padding: 6px 13px 7px; font-size: 15px; }
   .levels { gap: 9px; }
   .stars { font-size: 11px; gap: 1px; }
-  .pro { font-size: 11px; padding: 1px 4px 2px; }
+  .pro-badge { font-size: 11px; padding: 1px 4px 2px; }
   .bonus-goals li, .medal-goals li { padding: 5px 0; }
   .today img { max-height: 30vh; }
   #radio { width: 290px; padding: 7px 12px 8px 11px; gap: 9px; font-size: 14px; line-height: 1.25; }
