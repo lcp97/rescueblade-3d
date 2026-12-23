@@ -25,6 +25,12 @@ export const CHANGELOG: NewsEntry[] = [
     text: 'While you spray, the helicopter now hovers on the spot and the direction controls only move the jet, as in the original game. The camera moves aside to show the fire, and a ring marks where the water lands, green when it is on target.',
   },
   {
+    id: 'submarine-black-screen',
+    date: '2026-12-23',
+    title: 'No more black screen under the sea',
+    text: 'In Submarine cash dash the view could turn black as soon as the submarine left the pad on high graphics. Now you see the reef all the way.',
+  },
+  {
     id: 'tornado-voice-once',
     date: '2026-12-23',
     title: 'The cable guy calms down',
