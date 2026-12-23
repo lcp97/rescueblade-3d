@@ -367,6 +367,8 @@ let garageBuilt = false;
 function toGarage(then: () => void): void {
   const go = () => {
     view.openGarage(skins.equipped);
+    // The hiss lasts as long as the gun is open.
+    view.garage!.onSpray = (on) => (on ? sound.play('steam', 12, { volume: 0.45 }) : sound.stop(12));
     garageBuilt = true;
     then();
   };
@@ -383,13 +385,7 @@ function toGarage(then: () => void): void {
 
 /** Another skin on the helicopter in the workshop, sprayed on by the mechanic. */
 function spray(id: string, mine: boolean): void {
-  const garage = view.garage;
-  if (!garage) return;
-  if (garage.skin !== id) {
-    sound.play('steam', 12, { volume: 0.45 });
-    setTimeout(() => sound.stop(12), 1150);
-  }
-  garage.paint(id, true, mine);
+  view.garage?.paint(id, true, mine);
 }
 
 /** A skin picked in the workshop: worn at once when it may be, else only looked at. */
@@ -445,6 +441,7 @@ function showPrize(i: number): void {
 /** Back to the level, where the copter now wears the skin that was chosen. */
 function leaveGarage(): void {
   view.closeGarage();
+  sound.stop(12);
   view.setSkin(skins.equipped);
 }
 
