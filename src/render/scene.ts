@@ -339,6 +339,7 @@ export class SceneView {
       o.traverse((n) => {
         const m = n as THREE.Mesh;
         m.geometry?.dispose();
+        if (n instanceof THREE.SkinnedMesh) n.skeleton.dispose();
         const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
         for (const mat of mats) {
           // Pad markings and signs are painted per level: free their textures too.
@@ -1065,9 +1066,11 @@ export class SceneView {
         // Fly tangent to the circle, banking into the turn.
         v.root.rotation.set(0, -(a + Math.sign(v.speed) * (Math.PI / 2)), 0);
         v.root.rotateX(-Math.sign(v.speed) * 0.35);
-        const flap = Math.sin(t * 9 + v.phase * 3) * 0.6 * (Math.sin(t * 0.5 + v.phase) > -0.2 ? 1 : 0.15);
-        v.wings[0].rotation.x = flap;
-        v.wings[1].rotation.x = -flap;
+        // The hand follows the arm a little late; in between it glides.
+        const beat = t * 9 + v.phase * 3;
+        const hard = Math.sin(t * 0.5 + v.phase) > -0.2 ? 1 : 0.15;
+        v.bird.flap(Math.sin(beat) * 0.6 * hard, Math.sin(beat - 1.1) * 0.5 * hard);
+        v.bird.glide(t + v.phase * 5, Math.sign(v.speed));
       } else if (v.state === 'fly' && s.state === 'dead') {
         this.hitGull(v, copterVel);
       } else if (v.state === 'fly' && s.state === 'cable') {
@@ -1075,9 +1078,8 @@ export class SceneView {
         v.root.visible = !this.wreck.active;
         v.root.position.set(manX, manY - WINCH.feet - 4, manZ);
         v.root.rotation.set(0.4, t * 2, Math.sin(t * 7) * 0.3);
-        const flap = Math.sin(t * 24) * 0.9;
-        v.wings[0].rotation.x = flap;
-        v.wings[1].rotation.x = -flap;
+        v.bird.flap(Math.sin(t * 24) * 0.9, Math.sin(t * 24 - 0.9) * 0.7);
+        v.bird.dangle(t);
       } else if (v.state === 'fly' && s.state === 'aboard') {
         v.state = 'gone';
         v.root.visible = false;
@@ -1089,8 +1091,7 @@ export class SceneView {
         v.root.rotation.x += v.spin.x * dt;
         v.root.rotation.z += v.spin.z * dt;
         // Dead: wings hang limp, the body shrinks away as it falls.
-        v.wings[0].rotation.x = 1.1;
-        v.wings[1].rotation.x = -1.1;
+        v.bird.limp();
         v.root.scale.setScalar(1.4 * Math.max(0.35, 1 - v.timer * 0.35));
         const ground = Math.max(0, g.island.terrainHeight(v.root.position.x, v.root.position.z));
         if (v.root.position.y < ground + 2 || v.timer > 6) {

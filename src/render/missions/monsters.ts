@@ -3,23 +3,17 @@ import type { Game, GameEvent } from '../../sim/game';
 import { BODZILLA, MonsterScript } from '../../sim/missions/monsters';
 import type { Effects } from '../effects';
 import { STYLES } from '../effects';
-import { Bodzilla, buildBodzilla, buildCatamaran, buildLiner } from '../models';
+import { blink, type Bodzilla, newBodzilla } from '../animals';
+import { buildCatamaran, buildLiner } from '../models';
+import { pickLook } from '../traits';
 import { SquidView } from './squid';
 import type { Frame, MissionView } from './view';
 import { own } from './view';
 
-/** Hide, belly and the glow of the plates of each of the four. */
-const COATS: [number, number, number][] = [
-  [0x4f9a52, 0xe9dc9a, 0x5fe0ff],
-  [0x7a5fb0, 0xf0c9a8, 0xff7ad0],
-  [0xf08a3a, 0xffe6b0, 0xffe04a],
-  [0x2f9aa8, 0xe6eebc, 0x8dff7a],
-];
-
 /** Day 3: two ships on fire, the squid, and the Bodzillas with their fireballs. */
 export class MonsterView implements MissionView {
   readonly root = new THREE.Group();
-  private readonly beasts: { model: Bodzilla; jaw: number; head: number; glow: number; blink: number }[];
+  private readonly beasts: { model: Bodzilla; jaw: number; head: number; glow: number }[];
   private readonly balls: THREE.Group[];
   private readonly squid: SquidView;
 
@@ -31,10 +25,10 @@ export class MonsterView implements MissionView {
       this.root.add(m);
     }
     this.beasts = script.bodzillas.map((b, i) => {
-      const model = buildBodzilla(...COATS[i % COATS.length]);
+      const model = newBodzilla(i, pickLook('bodzilla'));
       model.root.scale.setScalar(b.scale);
       this.root.add(model.root);
-      return { model, jaw: 0, head: 0, glow: 0, blink: i };
+      return { model, jaw: 0, head: 0, glow: 0 };
     });
     this.balls = script.balls.map(() => {
       const g = new THREE.Group();
@@ -80,12 +74,15 @@ export class MonsterView implements MissionView {
       m.jaw.rotation.z = -v.jaw;
       m.head.rotation.z = v.head;
       m.head.rotation.x = mode === 'shut' ? Math.sin(time * 7) * 0.08 : 0;
-      m.plates.emissiveIntensity = v.glow * (0.9 + 0.2 * Math.sin(time * 30));
+      m.glow(v.glow * (0.9 + 0.2 * Math.sin(time * 30)));
       m.arms.forEach((a, n) => (a.rotation.set(0, 0, mode === 'gargle' || mode === 'gone' ? 0.6 + Math.sin(time * 18 + n * 2) * 0.35 : Math.sin(time * 1.4 + n + i) * 0.1 + breath * 0.35)));
-      m.tail.rotation.set(0, Math.sin(time * 0.8 + i) * 0.35, Math.sin(time * 1.1 + i) * 0.07);
-      v.blink = (v.blink + dt) % 4.3;
-      const shut = v.blink < 0.13 || mode === 'gargle' || mode === 'gone';
-      for (const l of m.lids) l.visible = shut;
+      // Its eyes follow the copter.
+      const ax = f.at.x - b.x;
+      const az = f.at.z - b.z;
+      const side = Math.atan2(az, ax) - b.heading;
+      const up = Math.atan2(f.at.y - (122 * s - b.sunk), Math.hypot(ax, az));
+      m.live(time + i * 1.7, breath, Math.atan2(Math.sin(side), Math.cos(side)), up);
+      m.shut(mode === 'gargle' || mode === 'gone' ? 1 : blink(time, i));
 
       const [mx, my, mz] = script.mouth(state);
       const { fx } = this;

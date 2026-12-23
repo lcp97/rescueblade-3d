@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import { rng, type Island } from '../../sim/island';
+import { stiffShape } from '../creature';
 import type { Effects } from '../effects';
 import { part } from '../kit';
 import { buildCoral, kelpGeo, reefFishGeo } from '../models';
 import { HAZE } from '../sky';
-import { toon } from '../toon';
+import { type ModelMaterial, toon } from '../toon';
+import { KING_CHANCE, SHOALS } from '../traits';
 import { own } from './view';
 import type { Frame } from './view';
 
 /** How the kelp leans and the fish wriggle: added to the vertex shader of a shared-looking toon material. */
-function moving(kind: 'kelp' | 'fish'): THREE.Material {
-  const m = own(toon(0xffffff, { painted: true, tex: 'skin', side: kind === 'kelp' ? THREE.DoubleSide : THREE.FrontSide }).clone());
+function moving(kind: 'kelp' | 'fish', like: ModelMaterial = toon(0xffffff, { painted: true, tex: 'skin', side: kind === 'kelp' ? THREE.DoubleSide : THREE.FrontSide })): THREE.Material {
+  const m = own(like.clone());
   const inner = m.onBeforeCompile.bind(m) as (shader: THREE.WebGLProgramParametersWithUniforms) => void;
   m.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     inner(shader);
@@ -30,7 +32,7 @@ function moving(kind: 'kelp' | 'fish'): THREE.Material {
            transformed.z += sin(uHazeTime * 11.0 + instanceMatrix[3].x * 0.4 + transformed.x * 0.9) * (0.25 - transformed.x * 0.09);`,
     );
   };
-  m.customProgramCacheKey = () => `${m.type}|undersea|${kind}`;
+  m.customProgramCacheKey = () => `${m.type}|undersea|${kind}|${!!like.map}`;
   return m;
 }
 
@@ -168,11 +170,15 @@ export class Undersea {
       this.beds.push(new Bed(list, mesh(false), mesh(true)));
     });
     // Shoals going round.
-    const swim = moving('fish');
+    const painted = stiffShape('reeffish', SHOALS[0])?.material;
+    const swim = moving('fish', painted ?? undefined);
+    // Which kinds are about today, two shoals of most.
+    const first = Math.floor(Math.random() * SHOALS.length);
     ([[0xffb52e, 0xffffff], [0x3f8fe8, 0xffe04a], [0xff6a5a, 0xffffff], [0xd6e4ec, 0x4a6a9a]] as const).forEach(([color, band], k) => {
       for (let g = 0; g < 2; g++) {
         const n = 26;
-        const mesh = new THREE.InstancedMesh(part(reefFishGeo(color, band), 0xffffff).geometry, swim, n);
+        const kind = SHOALS[(first + k * 2 + g) % SHOALS.length];
+        const mesh = new THREE.InstancedMesh(stiffShape('reeffish', kind)?.geometry ?? part(reefFishGeo(color, band), 0xffffff).geometry, swim, n);
         mesh.frustumCulled = false;
         const a = rand() * 6.283;
         const d = island.playRadius * (0.15 + rand() * 0.7);
@@ -189,6 +195,15 @@ export class Undersea {
         this.root.add(mesh);
       }
     });
+    // Seldom, the king of the reef swims at the head of one of them.
+    const king = Math.random() < KING_CHANCE && stiffShape('reeffish', 'king');
+    if (king) {
+      const court = this.shoals[Math.floor(Math.random() * this.shoals.length)];
+      const mesh = new THREE.InstancedMesh(king.geometry, swim, 1);
+      mesh.frustumCulled = false;
+      this.shoals.push({ ...court, mesh, fish: [{ r: 0, y: 4, a: -0.12, s: 2.6 }] });
+      this.root.add(mesh);
+    }
 
     this.surface = new THREE.Mesh(
       new THREE.CircleGeometry(3200, 48).rotateX(Math.PI / 2),

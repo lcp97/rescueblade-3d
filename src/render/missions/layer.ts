@@ -34,6 +34,7 @@ export class MissionLayer {
       v.root.traverse((n) => {
         const mesh = n as THREE.Mesh;
         mesh.geometry?.dispose();
+        if (n instanceof THREE.SkinnedMesh) n.skeleton.dispose();
         // Only what a view made for itself: the toon materials are shared.
         for (const m of [mesh.material].flat()) if (m?.userData.own) m.dispose();
       });

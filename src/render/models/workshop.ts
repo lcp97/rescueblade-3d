@@ -4,7 +4,8 @@ import { ball, block, CHROME, finish, hoop, ink, join, LAMP, lathe, METAL, PAINT
 import { buildFigure, Figure, loadFigure } from '../figure';
 import { buildPerson, Person } from '../people';
 import { ModelMaterial, toonUnique } from '../toon';
-import { buildBarrel, buildCrate, buildSeagull } from './coast';
+import { newSeagull, type Seagull } from '../animals';
+import { buildBarrel, buildCrate } from './coast';
 import { buildPalm } from './nature';
 import { buildChest, buildFuelCan, buildToolbox } from './props';
 
@@ -323,7 +324,7 @@ export interface WorkshopModel {
   fan: THREE.Object3D;
   /** Hour and minute hand of the wall clock. */
   hands: [THREE.Object3D, THREE.Object3D];
-  gull: { root: THREE.Group; wings: THREE.Object3D[] };
+  gull: Seagull;
   /** Light that comes down from the lamps. */
   beams: THREE.Mesh[];
 }
@@ -563,8 +564,8 @@ export function buildWorkshop(): WorkshopModel {
   root.add(fan);
 
   // A gull that has let itself in, on the end of the bench.
-  const gull = buildSeagull();
-  gull.wings.forEach((g, i) => (g.rotation.x = i ? -1.2 : 1.2));
+  const gull = newSeagull();
+  gull.perch(0, 0, 0);
   put(gull.root, DOOR.x1 + 20, 24.4, BACK + 12, -0.9, 0.9);
 
   return { root, turntable, deck, tins, fan, hands, gull, beams };

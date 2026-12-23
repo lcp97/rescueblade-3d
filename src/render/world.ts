@@ -7,7 +7,11 @@ const SEA_DEEP = 0x1f93c0;
 const SEA_SHALLOW_STORM = 0x5f9a96;
 const SEA_DEEP_STORM = 0x2a6274;
 import { GROUND, GroundMix, groundMaterial } from './ground';
+import { newSeagull, type Seagull } from './animals';
+import { stiffShape } from './creature';
 import { HAZE, SEA_HAZE } from './sky';
+import { toon } from './toon';
+import { pickLook } from './traits';
 import { layerIndex, TEX } from './surfaces';
 import { CellPart, mergeInLods, toPart } from './merge';
 import {
@@ -31,7 +35,6 @@ import {
   buildPier,
   buildRock,
   buildSailboat,
-  buildSeagull,
   buildTree,
   buildUmbrella,
   Detail,
@@ -664,8 +667,8 @@ export interface Floater {
 }
 
 export interface Gull {
+  bird: Seagull;
   root: THREE.Object3D;
-  wings: THREE.Object3D[];
   speed: number;
   phase: number;
   /** View state: 'fly' follows the sim; 'hit' falls dead after a rotor strike; 'gone' is hidden. */
@@ -841,17 +844,6 @@ function buildPlantPart(island: Island, o: Island['obstacles'][number], twins: M
   }
 }
 
-/** Place of a node in the order traverse() visits the tree. */
-function wingIndex(root: THREE.Object3D, node: THREE.Object3D): number {
-  let at = -1;
-  let i = 0;
-  root.traverse((n) => {
-    if (n === node) at = i;
-    i++;
-  });
-  return at;
-}
-
 export function buildWorld(island: Island): WorldView {
   const group = new THREE.Group();
   // Level 8 is open sea: no island.
@@ -941,16 +933,11 @@ export function buildWorld(island: Island): WorldView {
   }
 
   // Seagulls circling over the coast (their flight is in the sim: Island.gulls).
-  const flock = keep('seagull', buildSeagull);
   const gulls: Gull[] = island.gulls.map((f) => {
-    const root = flock.root.clone();
-    // The wings of the copy hang where they do in the original.
-    const parts: THREE.Object3D[] = [];
-    root.traverse((n) => parts.push(n));
-    const g = { root, wings: flock.wings.map((w) => parts[wingIndex(flock.root, w)]) };
-    g.root.scale.setScalar(1.4);
-    group.add(g.root);
-    return { root: g.root, wings: g.wings, speed: f.speed, phase: f.phase, state: 'fly', vel: new THREE.Vector3(), spin: new THREE.Vector3(), timer: 0 };
+    const bird = newSeagull();
+    bird.root.scale.setScalar(1.4);
+    group.add(bird.root);
+    return { bird, root: bird.root, speed: f.speed, phase: f.phase, state: 'fly', vel: new THREE.Vector3(), spin: new THREE.Vector3(), timer: 0 };
   });
 
   const clouds = new THREE.Group();
@@ -1086,6 +1073,31 @@ function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] 
   return { lods: mergeInLods(parts.near, parts.far, SCENERY_CELL, LOD_DISTANCE, 50), detail: mergeInLods(parts.tiny, [], SCENERY_CELL, TINY_DISTANCE, 50) };
 }
 
+/** Skins of starfish, each with the colour of its dots. The last ones are seldom seen. */
+const STARFISH: [skin: number, dots: number][] = [[0xff7048, 0xfff0c0], [0xf59a34, 0xfff2cf], [0xe5506e, 0xffe0d6], [0xc2543a, 0xf6cf9a], [0x9a62c8, 0xf4dcff], [0x2fa6b8, 0xe6fff0], [0xffc61a, 0xffffff]];
+const RARE_STARFISH = 0.12;
+
+/** A starfish of a random kind and colour, painted from its model; null while that is not there. */
+function buildStarfish(): THREE.Mesh | null {
+  const shape = pickLook('starfish').wears[0] ?? 'plump';
+  const color = Math.random() < RARE_STARFISH ? 4 + Math.floor(Math.random() * 3) : Math.floor(Math.random() * 4);
+  // Its files may arrive between two levels: do not keep what is not there.
+  if (!stiffShape('starfish', shape)) return null;
+  return keep(`starfish ${shape} ${color}`, () => {
+    const { geometry } = stiffShape('starfish', shape)!;
+    const [skin, dots] = STARFISH[color].map((c) => new THREE.Color(c));
+    const ink = new THREE.Color(0x2a1c26);
+    const c = new THREE.Color();
+    const mix = geometry.attributes.color;
+    // The model says how to mix them: red is the shade, green the pale dots, blue the ink.
+    for (let i = 0; i < mix.count; i++) {
+      c.copy(skin).multiplyScalar(mix.getX(i)).lerp(dots, mix.getY(i)).lerp(ink, mix.getZ(i));
+      mix.setXYZ(i, c.r, c.g, c.b);
+    }
+    return new THREE.Mesh(geometry, toon(0xffffff, { painted: true, tex: 'skin' }));
+  });
+}
+
 /** Shells, starfish, driftwood and pebbles scattered on the beaches, merged per map cell. */
 function buildBeachDecor(island: Island): THREE.LOD[] {
   const rand = rng(555);
@@ -1109,7 +1121,8 @@ function buildBeachDecor(island: Island): THREE.LOD[] {
     const roll = rand();
     // An icy shore has no shells or starfish, only driftwood and pebbles.
     const kind = island.level.theme === 'snow' || island.level.theme === 'volcanic' ? (roll < 0.3 ? 2 : 3) : roll < 0.4 ? 0 : roll < 0.65 ? 1 : roll < 0.8 ? 2 : 3;
-    const obj = protos[kind][Math.floor(rand() * 3)];
+    const seed = Math.floor(rand() * 3);
+    const obj = (kind === 1 && buildStarfish()) || protos[kind][seed];
     holder.position.set(x, y - 0.3, z);
     holder.rotation.set(0, rand() * Math.PI * 2, 0);
     holder.scale.setScalar(0.9 + rand() * 0.4);
