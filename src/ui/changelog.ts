@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'submarine-black-screen',
+    date: '2026-12-23',
+    title: 'No more black screen under the sea',
+    text: 'In Submarine cash dash the view could turn black as soon as the submarine left the pad on high graphics. Now you see the reef all the way.',
+  },
+  {
     id: 'tornado-voice-once',
     date: '2026-12-23',
     title: 'The cable guy calms down',

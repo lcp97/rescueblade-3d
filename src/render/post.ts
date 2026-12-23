@@ -162,7 +162,9 @@ export class PostFx {
       uniform vec2 uTexel;
       vec3 lit(vec2 at) {
         vec3 c = texture2D(tScene, vUv + at * uTexel).rgb;
-        return c * smoothstep(${BLOOM_THRESHOLD}, ${BLOOM_THRESHOLD + 0.01}, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        // False for a pixel that is not a number too: the blur would spread it over the whole screen, in black.
+        return l > 0.0 ? c * smoothstep(${BLOOM_THRESHOLD}, ${BLOOM_THRESHOLD + 0.01}, l) : vec3(0.0);
       }
       void main() {
         gl_FragColor = vec4((lit(vec2(-1.0, -1.0)) + lit(vec2(1.0, -1.0)) + lit(vec2(-1.0, 1.0)) + lit(vec2(1.0, 1.0))) * 0.25, 1.0);
