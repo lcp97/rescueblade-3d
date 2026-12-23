@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'new-mechanic',
+    date: '2026-12-23',
+    title: 'A new mechanic in the workshop',
+    text: 'The man who paints your helicopter has been modelled again from head to toe, with real hands, folds in his dungarees and arms and legs that bend. He waves better, too.',
+  },
+  {
     id: 'steady-hose',
     date: '2026-12-23',
     title: 'A water hose you can aim',

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { rng } from '../../sim/island';
 import { ball, block, CHROME, finish, hoop, ink, join, LAMP, lathe, METAL, PAINT, part, place, plate, rodGeo, SATIN, smooth, tinted, torus, truss, tube, V3 } from '../kit';
+import { buildFigure, Figure, loadFigure } from '../figure';
 import { buildPerson, Person } from '../people';
 import { ModelMaterial, toonUnique } from '../toon';
 import { buildBarrel, buildCrate, buildSeagull } from './coast';
@@ -576,29 +577,75 @@ export interface Mechanic extends Person {
   nozzle: THREE.Vector3;
 }
 
-/** The mechanic: orange dungarees, a navy cap and a grey moustache to be proud of; a spanner or the spray gun in the right hand. */
+/** Open-ended spanner, its shaft along +z, held in the middle. */
+function spannerShape(): THREE.BufferGeometry {
+  const jaw = new THREE.Shape();
+  const r = 0.72;
+  // Round head with a slot for the nut, turned a little to the side.
+  const slot = 0.3;
+  const a = Math.asin(slot / r);
+  jaw.absarc(0, 0, r, Math.PI / 2 + a, Math.PI / 2 - a + Math.PI * 2);
+  jaw.lineTo(slot, 0.02);
+  jaw.lineTo(0, -0.16);
+  jaw.lineTo(-slot, 0.02);
+  jaw.closePath();
+  const head = new THREE.ExtrudeGeometry(jaw, { depth: 0.2, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 1, curveSegments: 14 }).translate(0, 0, -0.1);
+  return join([
+    block(0.36, 4.4, 0.2, 0.08),
+    block(0.18, 3.2, 0.26, 0.05),
+    head.rotateZ(-0.26).translate(0, 2.65, 0),
+    new THREE.TorusGeometry(0.46, 0.2, 8, 18).scale(1, 1, 0.75).translate(0, -2.5, 0),
+  ]).rotateX(Math.PI / 2);
+}
+
+/** Fetches what buildMechanic needs. */
+export const loadMechanic = (): Promise<void> => loadFigure('mechanic');
+
+/**
+ * The mechanic: orange dungarees, a navy cap and a grey moustache to be proud
+ * of; a spanner or the spray gun in the right hand. Modelled in Blender; if the
+ * files did not arrive, someone put together from parts stands in.
+ */
 export function buildMechanic(paint: ModelMaterial): Mechanic {
-  const p = buildPerson({ skin: 0xf0b98c, top: 0x3f8f96, bottom: ORANGE, shoes: 0x4a3a34, hair: 0xb4b8c2, headgear: 'cap', eyes: 0x3f7fb0, dungarees: ORANGE, moustache: true });
+  const p: Person = buildFigure('mechanic') ?? buildPerson({ skin: 0xf0b98c, top: 0x3f8f96, bottom: ORANGE, shoes: 0x4a3a34, hair: 0xb4b8c2, headgear: 'cap', eyes: 0x3f7fb0, dungarees: ORANGE, moustache: true });
+  const hands = (p as Partial<Figure>).hands;
+  /** In the fist, which closes round the z axis of the arm. */
   const grip = (o: THREE.Group) => {
-    o.position.set(0, -3, 0.4);
-    p.elbows[1].add(o);
+    if (hands) {
+      o.position.set(-0.4, -1.27, 0);
+      hands[1].add(o);
+    } else {
+      o.position.set(0, -3, 0.4);
+      p.elbows[1].add(o);
+    }
     return o;
   };
   const spanner = grip(new THREE.Group());
-  spanner.add(part(join([block(0.7, 6, 0.4, 0.15).translate(0, 1.6, 0), new THREE.TorusGeometry(0.95, 0.42, 6, 12, Math.PI * 1.5).rotateZ(-Math.PI * 0.25).translate(0, 5.2, 0), torus(0.7, 0.32, 12, 6).translate(0, -1.7, 0)]), 0xc9d0da, METAL));
-  spanner.rotation.x = Math.PI / 2;
+  spanner.add(part(spannerShape(), 0xc9d0da, METAL));
   const gun = grip(new THREE.Group());
-  // Held at the end of the hanging arm: "forward" is down the arm.
+  // The arm points at the work: "forward" is down the arm, "up" is +z.
+  const rod = (r0: number, r1: number, l: number, y: number, z: number) => new THREE.CylinderGeometry(r0, r1, l, 14).translate(0, y, z);
   gun.add(
-    part(join([T(block(0.9, 2.6, 1, 0.3).translate(0, -0.6, -0.2), DARK), T(new THREE.CylinderGeometry(0.62, 0.75, 4, 12).translate(0, -1.6, 1), STEEL, CHROME), T(new THREE.CylinderGeometry(0.35, 0.6, 0.9, 10).translate(0, -4, 1), YELLOW, METAL), T(new THREE.CylinderGeometry(0.5, 0.5, 0.8, 10).rotateX(Math.PI / 2).translate(0, -1.6, 1.9), STEEL, METAL)]), 0xffffff),
+    part(
+      join([
+        T(block(0.42, 0.62, 2, 0.16).rotateX(-0.12).translate(0, 0, -0.1), DARK),
+        T(rod(0.42, 0.36, 2.5, -0.55, 1.15), STEEL, CHROME),
+        T(rod(0.44, 0.44, 0.3, 0.5, 1.15), DARK),
+        T(rod(0.24, 0.42, 0.5, -2, 1.15), YELLOW, METAL),
+        T(tube([[0, -0.45, -0.55], [0, -0.75, 0], [0, -0.6, 0.75]], 0.09, 8, 6), STEEL, METAL),
+        T(rod(0.3, 0.3, 0.5, 0, 0).rotateX(Math.PI / 2).translate(0, -0.9, 1.65), STEEL, METAL),
+        T(rod(0.16, 0.16, 0.5, 0, 0).rotateX(Math.PI / 2).translate(0, 0.1, -1.2), STEEL, METAL),
+      ]),
+      0xffffff,
+    ),
   );
-  const cup = new THREE.Mesh(lathe([[0, 2], [1.1, 2], [1.35, 2.4], [1.35, 4.6], [0.9, 5], [0, 5]], 16).rotateX(Math.PI / 2).translate(0, -1.6, 0.2), paint);
+  const cup = new THREE.Mesh(lathe([[0, 1.8], [0.5, 1.8], [0.85, 2.2], [0.85, 3.5], [0.6, 3.75], [0, 3.75]], 18).rotateX(Math.PI / 2).translate(0, -0.9, 0), paint);
   gun.add(cup);
   gun.visible = false;
   p.root.traverse((m) => {
     if (m instanceof THREE.Mesh && !m.userData.noOutline) m.castShadow = true;
   });
-  return { ...p, gun, spanner, nozzle: new THREE.Vector3(0, -4.6, 1) };
+  return { ...p, gun, spanner, nozzle: new THREE.Vector3(0, -2.3, 1.15) };
 }
 
 /** Air hose from the compressor to the mechanic, lying about on the floor. */

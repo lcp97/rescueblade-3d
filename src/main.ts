@@ -2,6 +2,7 @@ import './style.css';
 import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { Governor } from './render/governor';
+import { loadMechanic } from './render/models/workshop';
 import { SceneView, snapshot, Snapshot } from './render/scene';
 import { FeatTracker } from './sim/feats';
 import { MISSION, TICK_SECONDS } from './sim/constants';
@@ -375,7 +376,9 @@ function toGarage(then: () => void): void {
   }
   hud.hidePanel();
   sound.stopAll();
-  getReady(go);
+  // Without the mechanic's files someone else stands in: never wait long for them.
+  const mechanic = Promise.race([loadMechanic(), new Promise((r) => setTimeout(r, 6000))]);
+  void mechanic.catch(() => {}).then(() => getReady(go));
 }
 
 /** Another skin on the helicopter in the workshop, sprayed on by the mechanic. */

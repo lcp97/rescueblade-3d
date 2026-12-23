@@ -10,8 +10,8 @@ const PAINT_TIME = 1.25;
 /** The coat of paint moves along the helicopter from here to there (its own x). */
 const NOSE = 40;
 const TAIL = -78;
-/** Where the mechanic stands: at the tail boom, out of the way of the nose. */
-const POST = new THREE.Vector3(-41, 0, 50);
+/** Where the mechanic stands: at the tail boom, out of the way of the nose, on the floor beside the turntable. */
+const POST = new THREE.Vector3(-44.5, 0, 54.5);
 /** The helicopter's resting angle on the turntable: nose to the right, towards the camera. */
 const REST = -0.62;
 
@@ -87,6 +87,8 @@ export class Garage {
     this.mechanic = buildMechanic(this.room.tins[0]);
     this.mechanic.root.position.copy(POST);
     this.mechanic.root.scale.setScalar(1.18);
+    // Twist the arm round itself first, then raise it.
+    for (const a of this.mechanic.arms) a.rotation.order = 'ZXY';
     this.scene.add(this.mechanic.root, buildHose([-54, 14, -50], [POST.x, 0, POST.z]));
     // Lamps, trusses and the roof hang between the sun and the floor: they cast nothing.
     this.scene.traverse((o) => this.adopt(o));
@@ -348,8 +350,9 @@ export class Garage {
         bend = 0.04 * pull;
       } else {
         const wave = beat > 9.2 && beat < 11.2;
-        to(armL, 0, 0, wave ? -2.5 + Math.sin(t * 9) * 0.25 : -0.12);
-        to(elbowL, 0, 0, wave ? -0.3 + Math.sin(t * 9) * 0.3 : 0);
+        // Upper arm out to the side and turned, so that the forearm stands up with the palm to the player.
+        to(armL, 0, wave ? -1.35 : 0, wave ? -1.2 : -0.12);
+        to(elbowL, wave ? -1.75 + Math.sin(t * 9) * 0.35 : -0.15, 0, 0);
         to(armR, 0, 0, 0.35);
         to(elbowR, -1.3, -0.8, 0);
         to(p.head, 0, 0, wave ? 0.12 : 0);
@@ -378,10 +381,10 @@ export class Garage {
   private updateCamera(dt: number): void {
     const { camera: cam, free } = this;
     const tan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-    // Room for the helicopter and the mechanic: about 136 px across and 78 px in height.
-    const dist = THREE.MathUtils.clamp(Math.max(68 / (tan * cam.aspect * free.w), 40 / (tan * free.h)), 130, 460);
+    // Room for the helicopter and the mechanic: about 144 px across and 78 px in height.
+    const dist = THREE.MathUtils.clamp(Math.max(72 / (tan * cam.aspect * free.w), 42 / (tan * free.h)), 142, 460);
     const sway = 0.07 * Math.sin(this.time * 0.23);
-    const mid = new THREE.Vector3(-3, 24, 6);
+    const mid = new THREE.Vector3(-7, 23, 6);
     const eye = new THREE.Vector3(mid.x + Math.sin(sway) * dist, mid.y + dist * 0.12, mid.z + Math.cos(sway) * dist);
     // Aim beside the helicopter, so that it stands in the middle of the free part.
     const ahead = mid.clone().sub(eye);
