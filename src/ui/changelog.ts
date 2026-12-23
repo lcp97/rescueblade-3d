@@ -25,6 +25,12 @@ export const CHANGELOG: NewsEntry[] = [
     text: 'In Submarine cash dash the view could turn black as soon as the submarine left the pad on high graphics. Now you see the reef all the way.',
   },
   {
+    id: 'tornado-voice-once',
+    date: '2026-12-23',
+    title: 'The cable guy calms down',
+    text: 'In Tornado of terror he now complains only once, at the start, instead of over and over. In its place you hear the wind of the tornado, louder as you get closer.',
+  },
+  {
     id: 'bermuda-triangle',
     date: '2026-12-23',
     title: 'Four days in the Bermuda Triangle',
