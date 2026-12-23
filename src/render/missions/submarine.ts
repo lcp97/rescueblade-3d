@@ -164,8 +164,9 @@ function lampBeam(): THREE.ShaderMaterial {
       vertexShader: 'varying float vL; varying vec3 vN; varying vec3 vV; void main() { vL = position.x / 190.0; vec4 w = modelMatrix * vec4(position, 1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: `varying float vL; varying vec3 vN; varying vec3 vV;
         void main() {
+          // At the rim antialiasing reads vL a little past 1, and pow() of a negative number is not a number.
           float face = abs(dot(normalize(vN), normalize(vV)));
-          gl_FragColor = vec4(vec3(1.0, 0.96, 0.78), face * face * 0.15 * pow(1.0 - vL, 1.8));
+          gl_FragColor = vec4(vec3(1.0, 0.96, 0.78), face * face * 0.15 * pow(max(0.0, 1.0 - vL), 1.8));
           #include <colorspace_fragment>
         }`,
       transparent: true,

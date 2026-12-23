@@ -25,6 +25,12 @@ export const CHANGELOG: NewsEntry[] = [
     text: 'The man who paints your helicopter has been modelled again from head to toe, with real hands, folds in his dungarees and arms and legs that bend. He waves better, too.',
   },
   {
+    id: 'submarine-black-screen',
+    date: '2026-12-23',
+    title: 'No more black screen under the sea',
+    text: 'In Submarine cash dash the view could turn black as soon as the submarine left the pad on high graphics. Now you see the reef all the way.',
+  },
+  {
     id: 'tornado-voice-once',
     date: '2026-12-23',
     title: 'The cable guy calms down',
