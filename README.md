@@ -11,7 +11,7 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 
 ## What is in the game
 
-RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the nine original levels are playable, each built from its original map, mission rules and score, plus the four days of its sequel *Bermuda Triangle*, an air lift, a flying school, a challenge of the day and a free flight mode.
+RescueBlade rebuilt as a free-flight 3D game in a cartoon style. All nine original levels are playable, each built from its original map, mission rules and score, plus the four days of its sequel *Bermuda Triangle*, an air lift, a flying school, a challenge of the day and a free flight mode.
 
 | # | Level | Mission |
 | --- | --- | --- |
@@ -125,12 +125,12 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 
 ### Menus, HUD and options
 
-- Main menu in three pages, RescueBlade, Bermuda Triangle and More flying. The first has the nine levels of the original (levels 1 to 8 playable so far) and the original lock-out: levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 once 4 to 6 are, counting only levels already built. An option in Options unlocks every level.
+- Main menu in three pages, RescueBlade, Bermuda Triangle and More flying. The first has the nine levels of the original and the original lock-out: levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 once 4 to 6 are. An option in Options unlocks every level.
 - Best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Medals per level: bronze for finishing, silver and gold for beating the level's time and damage targets. The debrief shows the medal and the targets for the next one, and the menu shows the best medal for each level. The targets are balanced against a par time per level (`src/sim/__tests__/medals.test.ts`): the copter flies a nearest-first route through the objectives in the sim, plus a fixed time per task, and gold is about 1.8 times par and silver about 3 times. Gold allows 10% damage, or 15-34% where the level deals damage you can hardly avoid (fires, storm, missiles).
 - Options: volume, engine volume, radio calls, Pro controls, surprises, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality (auto by default: it starts from a guess for the device and steps down by itself if the game runs slowly), lowering the resolution when needed to hold 60 frames per second (on by default), vibration, camera shake, first-flight tips, unlock all levels. Every keyboard action can be remapped (two keys each).
 - What's new: when changes were published since the player's last visit, the game lists them before the main menu. The whole list is in the menu.
-- First-flight tips at the bottom of the screen, each shown until you have done what it says.
+- First-flight tips at the bottom of the screen, each shown until you have done what it says. They name the controls used last: touch, gamepad or the player's own keys.
 - HUD with rolling score, objectives with an icon each, fuel and damage gauges that turn red and flash, a pointer to the next goal with its distance, and a mini-map with the wind on its rim. On phones it is laid out around the thumbs, clear of the notch; held upright, the objectives shrink to icons and counts, and the pause page spells them out.
 - The look comes from the logo and Coast Guard paint: navy pages edged with a slanted orange, white and light blue stripe, set in Barlow and Barlow Condensed. The main menu shows a picture of every level, taken from the game. Menus work with mouse, touch, arrow keys and gamepad: the focus moves to the nearest item in the direction pressed.
 

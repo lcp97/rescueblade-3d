@@ -78,6 +78,11 @@ export class TouchControls {
     this.taps.clear();
   }
 
+  /** A finger is on a stick or on a button that is held. */
+  get active(): boolean {
+    return !!(this.pitch || this.roll || this.yaw || this.lift || this.brake || this.winch);
+  }
+
   /** One-shot buttons pressed since the last call. */
   consumeTaps(): Set<string> {
     const t = this.taps;

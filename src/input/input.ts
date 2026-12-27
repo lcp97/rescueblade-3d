@@ -20,6 +20,9 @@ export interface Actions {
   back: boolean;
 }
 
+/** What the player steers with. */
+export type Device = 'keys' | 'touch' | 'pad';
+
 const DEADZONE = 0.18;
 
 function dz(v: number): number {
@@ -41,6 +44,8 @@ export class Input {
   private padButtonsPrev: boolean[] = [];
   gamepadConnected = false;
   readonly touch = new TouchControls();
+  /** The one used last, so that the tips name the right controls. */
+  device: Device = this.touch.enabled ? 'touch' : 'keys';
   bindings: Record<BindAction, string[]> = DEFAULT_BINDINGS;
   invertClimb = false;
   stickSensitivity = 1;
@@ -60,6 +65,7 @@ export class Input {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F1'].includes(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.keys.add(e.code);
+      if (Object.values(this.bindings).some((codes) => codes.includes(e.code))) this.device = 'keys';
     });
     target.addEventListener('keyup', (e) => this.keys.delete(e.code));
     target.addEventListener('blur', () => this.keys.clear());
@@ -160,6 +166,8 @@ export class Input {
       confirm: btn(0),
       back: p.has('Escape') || btn(1),
     };
+    if (pad && (pad.buttons.some((b) => b.pressed) || pad.axes.slice(0, 4).some((v) => dz(v)))) this.device = 'pad';
+    else if (this.touch.active) this.device = 'touch';
     const taps = this.touch.enabled ? this.touch.consumeTaps() : null;
     if (taps?.has('camera')) a.camera = true;
     if (taps?.has('pause')) a.pause = true;

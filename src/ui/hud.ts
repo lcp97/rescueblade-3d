@@ -287,7 +287,8 @@ export class Hud {
       'controls-screen',
       sheet(
         `<h1>Controls</h1>`,
-        `<p class="note">Click a key and press the new one. Esc while waiting clears that slot.</p>
+        `${TOUCH_HELP}<h2 class="touch-only">Keyboard</h2>
+        <p class="note">Click a key and press the new one. Esc while waiting clears that slot.</p>
         <ul class="bind">${rows}</ul>
         <h2>Gamepad</h2>${GAMEPAD_HELP}`,
         buttons([['back', 'Back'], ['resetkeys', 'Default keys']]),
@@ -486,7 +487,7 @@ export class Hud {
       'pause',
       sheet(
         `<h1>Paused</h1>`,
-        `${this.game.mode === 'free' ? '' : missionList() + bonusHtml(this.game.bonus.goals, this.game.bonus.states)}${controlsHelp(!!this.game.copter.pro)}`,
+        `${this.game.mode === 'free' ? '' : missionList() + bonusHtml(this.game.bonus.goals, this.game.bonus.states)}${TOUCH_HELP}${controlsHelp(!!this.game.copter.pro)}`,
         buttons([['resume', 'Resume'], ['again', 'Restart'], ['controls', 'Controls'], ['menu', 'Menu']]),
       ),
     );
@@ -1017,6 +1018,16 @@ const GAMEPAD_HELP = `<ul class="pad-help">${[
 ]
   .map(([b, t]) => `<li><kbd>${b}</kbd><span>${t}</span></li>`)
   .join('')}</ul>`;
+
+/** Only on touch screens (style.css). */
+const TOUCH_HELP = `<div class="touch-only"><h2>Touch screen</h2><ul class="touch-help">${[
+  ['Left stick', 'fly; aim the water while you spray'],
+  ['Right stick', 'up and down to climb and descend, sideways to turn'],
+  ['Winch', 'tap to lower or wind in; hold to hover and spray, on levels with a hose'],
+  ['Brake', 'hold to stop in the air'],
+]
+  .map(([b, t]) => `<li><b>${b}</b><span>${t}</span></li>`)
+  .join('')}</ul></div>`;
 
 function keys(a: BindAction, fallback: string[]): string {
   const list = (bindings?.[a] ?? fallback).filter(Boolean);
