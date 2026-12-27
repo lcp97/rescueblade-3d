@@ -110,7 +110,8 @@ function applySettings(): void {
   input.stickSensitivity = settings.stickSensitivity;
   sound.setVolume(settings.volume);
   sound.engineVolume = settings.engineVolume;
-  hints.enabled = settings.hints && !input.touch.enabled;
+  hints.enabled = settings.hints;
+  hints.bindings = settings.bindings;
   input.rumbleEnabled = settings.vibration;
   view.shakeEnabled = settings.shake;
   if (!daily) game.windScale = settings.wind;
@@ -1040,7 +1041,9 @@ function frame(now: number): void {
 
   // The workshop shows the helicopter beside the page.
   if (view.garage) view.garage.free = hud.freeArea();
-  hints.update(game, paused ? 0 : dt);
+  hints.device = input.device;
+  // On a touch screen the radio speaks in the same place: the tip waits its turn.
+  hints.update(game, paused || (input.touch.enabled && onAir) ? 0 : dt);
   view.render(prev, cur, acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));
 }

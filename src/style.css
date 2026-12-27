@@ -414,6 +414,8 @@ body:not(.pointer) .skin:focus { box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px va
 .key-help .keys { display: flex; flex: none; min-width: 66px; margin-left: -2px; }
 .pad-help { grid-template-columns: repeat(3, auto); }
 .pad-help kbd { background: var(--navy-3); color: var(--white); box-shadow: none; margin-left: 0; }
+.touch-help { display: grid; gap: 7px; margin-top: 10px; font-size: 15px; line-height: 1.25; }
+.touch-help li { display: grid; grid-template-columns: 90px 1fr; gap: 10px; }
 .bind { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 34px; }
 .bind li { display: grid; grid-template-columns: 1fr 66px 66px; gap: 6px; align-items: center; font-size: 15px; line-height: 1.15; padding: 2px 4px 2px 0; }
 .key { min-width: 0; padding: 7px 4px 8px; border: 0; border-radius: 4px; background: var(--white); color: var(--navy); font: 600 17px/1 var(--display); cursor: pointer; pointer-events: auto; transition: transform 0.14s var(--ease-out); }
@@ -483,7 +485,7 @@ body:not(.pointer) .opt :focus { box-shadow: 0 0 0 3px var(--navy), 0 0 0 5px va
 #touch .tbtns.top button:active { background: var(--white); }
 body.panel-open #touch { display: none; }
 body.touch .controls, body.touch .start { display: none; }
-body.touch #hint { display: none; }
+body:not(.touch) .touch-only { display: none; }
 /* The map moves beside the gauges, out of the thumbs' way. */
 body.touch .map { bottom: auto; top: var(--top); right: calc(var(--right) + 312px); width: 126px; }
 /* Beside the camera and pause buttons. */
@@ -492,6 +494,9 @@ body.touch #etl { right: 116px; top: calc(100% + 16px); }
 @media (min-aspect-ratio: 1/1) { body.touch.pro #touch .tbtns.top { top: calc(var(--top) + 156px); } }
 /* Between the thumbs. */
 body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 350px); bottom: var(--bottom); width: auto; max-width: 420px; }
+/* The tips take the same place, and wait while the radio speaks. */
+body.touch #hint { left: calc(var(--left) + 172px); right: calc(var(--right) + 350px); width: auto; max-width: 420px; transform: none; font-size: 15px; line-height: 1.25; }
+body.touch #radio.show + #hint { opacity: 0; }
 
 /* ---------- Smaller windows ---------- */
 
@@ -609,7 +614,8 @@ body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 
   #radio { width: 290px; padding: 7px 12px 8px 11px; gap: 9px; font-size: 14px; line-height: 1.25; }
   #radio > .i { font-size: 19px; }
   #radio .label { font-size: 13px; margin-bottom: 2px; }
-  body.touch #radio { left: calc(var(--left) + 148px); right: calc(var(--right) + 298px); }
+  body.touch #radio, body.touch #hint { left: calc(var(--left) + 148px); right: calc(var(--right) + 298px); }
+  body.touch #hint { padding: 7px 12px; gap: 9px; font-size: 14px; }
   .level .num { font-size: 18px; padding: 4px 12px 5px 8px; }
   .level .medal { width: 20px; right: 8px; }
   .level .text { left: 9px; right: 8px; bottom: 7px; gap: 3px; }
@@ -622,6 +628,7 @@ body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 
 
 /* The smallest phones, sideways: icons and counts, and the pointer between them and the map. */
 @media (max-height: 500px) and (max-width: 760px) {
+  body.touch #hint > b { display: none; }
   #objectives span { display: none; }
   .centre { left: calc(212px + env(safe-area-inset-left)); }
   #autorot { width: 246px; }
@@ -692,7 +699,7 @@ body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 
   .levels:not(.bermuda, .extra) .stars { margin-left: 0; }
   #radio { width: auto; right: var(--right); max-width: 420px; font-size: 15px; }
   /* Above the sticks and the buttons. */
-  body.touch #radio { left: var(--left); right: var(--right); bottom: calc(var(--bottom) + min(150px, 38vw) + 132px); }
+  body.touch #radio, body.touch #hint { left: var(--left); right: var(--right); bottom: calc(var(--bottom) + min(150px, 38vw) + 132px); }
   body.touch.pro .map { top: calc(var(--top) + 138px); }
   .level .num { font-size: 20px; padding: 5px 13px 6px 9px; }
   .level .medal { width: 22px; right: 8px; }

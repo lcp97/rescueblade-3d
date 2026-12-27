@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'tips-everywhere',
+    date: '2026-12-27',
+    title: 'Tips for phones and gamepads',
+    text: 'The first-flight tips now show on touch screens too, and always name the controls in your hands: sticks and buttons, gamepad or your own keys. The pause and Controls pages explain the touch controls as well.',
+  },
+  {
     id: 'wild-things',
     date: '2026-12-23',
     title: 'New animals and monsters',
