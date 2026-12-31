@@ -1,15 +1,20 @@
-import { CABIN, MISSION, PRO, VOLCANO_COPTER } from '../sim/constants';
+import { MISSION, PRO, VOLCANO_COPTER } from '../sim/constants';
+import { Archipelago } from '../sim/archipelago';
+import type { Career, ShiftReport } from '../sim/career';
 import { FailReason, Game, MissionStats, TargetKind } from '../sim/game';
 import { Island } from '../sim/island';
 import { Medal } from '../sim/level';
 import { missionTag } from '../sim/missions';
 import { AlienScript } from '../sim/missions/aliens';
 import { CargoScript } from '../sim/missions/cargo';
+import type { DutyScript } from '../sim/missions/duty';
 import { MonsterScript } from '../sim/missions/monsters';
 import { SlalomScript, MarksScript } from '../sim/missions/school';
 import { SubmarineScript } from '../sim/missions/submarine';
 import { TornadoScript } from '../sim/missions/tornado';
 import { RadioLine } from '../sim/radio';
+import { ATLAS_HTML, drawAtlas, drawRim, layChart } from './atlas';
+import { shiftHtml } from './career';
 import { buttons, escapeHtml, sheet } from './html';
 import { installIcons, medalIcon } from './icons';
 import { NewsEntry, newsDate } from './changelog';
@@ -42,6 +47,9 @@ const TARGET_NAME: Record<Exclude<TargetKind, 'survivor' | 'script'>, string> = 
   black: 'Black helicopter',
   guy: 'Cable guy',
 };
+
+/** How far the mini-map of an archipelago reaches round the copter, px. */
+const NEARBY = 2600;
 
 /** Lines of the objectives list that a mission script fills in. */
 const SCRIPT_ROWS = 4;
@@ -156,7 +164,8 @@ export class Hud {
   private time = 0;
   private mapDrawn = -1;
   private readonly dom = new Dom();
-  private readonly mapBg: HTMLCanvasElement;
+  /** The island from above; an archipelago has a chart of its own (see atlas.ts), laid out round the copter. */
+  private readonly mapBg: HTMLCanvasElement | null;
   private readonly mapCtx: CanvasRenderingContext2D;
   private readonly mapSize = 168;
   private readonly mapRange: number;
@@ -165,8 +174,10 @@ export class Hud {
   readonly floating: FloatingText[] = [];
 
   constructor(private readonly game: Game) {
-    this.mapRange = game.island.playRadius * 1.05;
-    this.mapBg = islandImage(game.island, this.mapSize, this.mapRange);
+    const wide = game.island instanceof Archipelago;
+    this.mapRange = wide ? NEARBY : game.island.playRadius * 1.05;
+    this.mapBg = wide ? null : islandImage(game.island, this.mapSize, this.mapRange);
+    $('border-warning-text').textContent = wide ? 'Strong winds: turn back to the isles!' : 'Strong winds: turn back to the island!';
     const canvas = $<HTMLCanvasElement>('minimap');
     canvas.width = canvas.height = Math.round(this.mapSize * this.mapScale);
     this.mapCtx = canvas.getContext('2d')!;
@@ -221,10 +232,10 @@ export class Hud {
   }
 
   /** `freshSkins`: skins won and not looked at in the workshop yet. */
-  showMenu(page: MenuPage, records: Record<string, LevelRecord>, freshSkins: number, today: Today): void {
+  showMenu(page: MenuPage, records: Record<string, LevelRecord>, freshSkins: number, today: Today, career: Career): void {
     // Turning from one set of missions to another keeps the focus on the tabs.
     const turned = !$('panel').hidden && $('panel').dataset.kind === 'menu';
-    this.panel('menu', menuHtml(page, records, freshSkins, today, turned));
+    this.panel('menu', menuHtml(page, records, freshSkins, today, career, turned));
   }
 
   showDaily(today: Today): void {
@@ -471,6 +482,24 @@ export class Hud {
     );
   }
 
+  /** The end of a shift in the archipelago: what it paid, the rank, and the workshop. */
+  showShift(report: ShiftReport, career: Career, wrecked: boolean, medal: Medal | null, prizes: Prize[], opened: boolean): void {
+    const g = this.game;
+    const why = !wrecked ? g.level.completeText : { damage: 'The copter is a wreck.', fuel: 'Out of fuel, far from any pad.', water: 'Ditched in the sea.', missed: '' }[g.failReason ?? 'damage'];
+    this.panel(
+      'debrief',
+      sheet(
+        `<div class="award">${medal ? medalIcon(medal) : ''}<div><h1>Shift over</h1><p class="lead">${why}</p><p class="note">${medal === 'gold' ? 'Top marks!' : medal ? `Next medal: ${g.level.medalText![medal === 'silver' ? 'gold' : 'silver'].replace(/^A/, 'a')}` : 'No calls answered this time.'}</p></div></div>`,
+        shiftHtml(report, career, (g.script as DutyScript).missed) + bonusHtml(g.bonus.goals, g.bonus.states),
+        buttons([
+          ...((prizes.length && !opened ? [['loot', lootButton(prizes)]] : []) as [string, string][]),
+          ['again', 'Next shift'],
+          ['menu', 'Menu'],
+        ]),
+      ),
+    );
+  }
+
   showFailed(reason: FailReason): void {
     const text = { damage: 'Extreme damage!', fuel: 'Out of fuel!', water: 'Ditched in the sea!', missed: 'You missed the pad!' }[reason];
     this.panel(
@@ -487,6 +516,18 @@ export class Hud {
   showPause(paused: boolean): void {
     if (!paused) {
       $('panel').hidden = true;
+      return;
+    }
+    if (this.game.level.script === 'duty') {
+      this.panel(
+        'pause duty',
+        sheet(
+          `<h1>Paused</h1>`,
+          ATLAS_HTML + missionList() + bonusHtml(this.game.bonus.goals, this.game.bonus.states),
+          buttons([['resume', 'Resume'], ['endshift', 'End shift'], ['controls', 'Controls'], ['menu', 'Menu']]),
+        ),
+      );
+      drawAtlas($<HTMLCanvasElement>('atlas'), this.game);
       return;
     }
     this.panel(
@@ -593,17 +634,17 @@ export class Hud {
     const savedNow = snow ? g.survivors.filter((s) => s.state === 'aboard' || s.state === 'home').length : saved;
     d.text('obj-survivors', `${savedNow}/${savedOf}`);
     d.cls('obj-survivors-row', 'done', savedNow >= savedOf);
-    d.text('obj-cabin', `${g.cabinCount}/${CABIN.capacity}`);
+    d.text('obj-cabin', `${g.cabinCount}/${g.kit.seats}`);
     d.cls('obj-cabin-row', 'full', g.cabinFree <= 0);
 
     g.script?.goals().forEach((o, i) => {
       if (i >= SCRIPT_ROWS) return;
       d.icon(`obj-script-${i}-icon`, o.icon);
       d.text(`obj-script-${i}-label`, o.label);
-      d.text(`obj-script-${i}`, o.of > 1 ? `${o.have}/${o.of}` : '');
+      d.text(`obj-script-${i}`, o.text ?? (o.of > 1 ? `${o.have}/${o.of}` : ''));
       // The film is a stock that runs out, not a goal to reach.
       d.cls(`obj-script-${i}-row`, 'done', o.icon !== 'film' && !g.level.endless && o.have >= o.of);
-      d.cls(`obj-script-${i}-row`, 'full', (o.icon === 'film' && o.have <= 2) || (o.icon === 'clock' && o.of - o.have <= 2));
+      d.cls(`obj-script-${i}-row`, 'full', (o.icon === 'film' && o.have <= 2) || (o.icon === 'clock' && o.of > 1 && o.of - o.have <= 2));
     });
     d.text('obj-nuts', String(g.hose.nuts));
     d.cls('obj-nuts-row', 'full', g.hose.nuts > 0);
@@ -685,9 +726,11 @@ export class Hud {
     const g = this.game;
     const ctx = this.mapCtx;
     const s = this.mapSize;
+    // An archipelago is too wide for so small a map: it goes along with the copter.
+    const mid = this.mapBg ? { x: 0, z: 0 } : g.copter;
     const toMap = (x: number, z: number): [number, number] => [
-      (x / this.mapRange / 2 + 0.5) * s,
-      (z / this.mapRange / 2 + 0.5) * s,
+      ((x - mid.x) / this.mapRange / 2 + 0.5) * s,
+      ((z - mid.z) / this.mapRange / 2 + 0.5) * s,
     ];
     ctx.setTransform(this.mapScale, 0, 0, this.mapScale, 0, 0);
     ctx.clearRect(0, 0, s, s);
@@ -699,10 +742,15 @@ export class Hud {
     ctx.translate(s / 2, s / 2);
     ctx.rotate(-cameraYaw - Math.PI / 2);
     ctx.translate(-s / 2, -s / 2);
-    ctx.drawImage(this.mapBg, 0, 0);
+    if (this.mapBg) ctx.drawImage(this.mapBg, 0, 0);
+    else {
+      ctx.fillStyle = '#18588a';
+      ctx.fillRect(-s, -s, s * 3, s * 3);
+      layChart(ctx, g.island as Archipelago, toMap);
+    }
     for (const p of g.island.helipads) {
       const [x, y] = toMap(p.x, p.z);
-      const todo = g.padsToVisit.includes(p.tile);
+      const todo = g.padsToVisit.includes(p.tile) || (!p.isBase && g.padWanted(p));
       ctx.fillStyle = p.isBase ? '#f2541b' : todo ? '#ffc83d' : '#5fdc93';
       ctx.fillRect(x - 4, y - 4, 8, 8);
       ctx.strokeStyle = '#0a1a36';
@@ -901,6 +949,7 @@ export class Hud {
       ctx.stroke();
       ctx.lineWidth = 1;
     }
+    if (!this.mapBg) drawRim(ctx, g, s / 2, this.mapRange);
     const c = g.copter;
     const [cx, cy] = toMap(c.x, c.z);
     ctx.translate(cx, cy);

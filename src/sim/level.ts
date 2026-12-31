@@ -50,7 +50,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow' | 'warheads' | 'volcano' | 'script';
 
 /** Missions with rules of their own (see script.ts). */
-export type ScriptName = 'cargo' | 'tornado' | 'aliens' | 'monsters' | 'submarine' | 'slalom' | 'marks' | 'load' | 'glide' | 'calls';
+export type ScriptName = 'cargo' | 'tornado' | 'aliens' | 'monsters' | 'submarine' | 'slalom' | 'marks' | 'load' | 'glide' | 'calls' | 'duty';
 
 /** What hangs from the hook on the air lift. */
 export type CargoKind = 'crate' | 'medicine' | 'generator' | 'bridge';
@@ -71,6 +71,17 @@ export interface TrafficDef {
   rider: boolean;
   /** Level 7 flies weather balloons (WEATHE_1) on the YellowCopter.ls route. */
   kind?: 'copter' | 'balloon';
+}
+
+/** One isle of an archipelago (see archipelago.ts): where it lies, and what a level would say of its land. */
+export interface IsleDef {
+  name: string;
+  x: number;
+  z: number;
+  /** Its helipad has a Rescue Control beside it, where people can be brought. */
+  base?: boolean;
+  map: LevelMap;
+  land?: Partial<Pick<LevelDef, 'theme' | 'hills' | 'crater' | 'plant' | 'lighthouse' | 'gulls' | 'plants' | 'mapPickups'>>;
 }
 
 export interface LevelDef {
@@ -125,6 +136,21 @@ export interface LevelDef {
   theme?: 'tropical' | 'industrial' | 'snow' | 'volcanic' | 'seabed';
   /** Night sky with a red moon (the REDMOON backdrop of level 6). */
   night?: boolean;
+  /** Remake: the isles of an archipelago; the first one is home, and `map` is its map. */
+  isles?: IsleDef[];
+  /** With isles: an oil rig out at sea, with a helipad to refuel on. */
+  rig?: { name: string; x: number; z: number; angle: number };
+  /** With isles: how far from the middle the strong wind begins. */
+  reach?: number;
+  /** For an isle: other hills and plants than on the next one. */
+  seed?: number;
+  /** For an isle: a cone with a lake of lava, as on level 9. */
+  crater?: boolean;
+  /** For an isle: false leaves the lighthouse out. */
+  lighthouse?: boolean;
+  /** For an isle: how many seagulls circle over it, and its share of the plants of a big island. */
+  gulls?: number;
+  plants?: number;
   /** Remake: how tall the hill in the middle of the island is (1 = as on levels 1-5). */
   hills?: number;
   /**

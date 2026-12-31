@@ -85,6 +85,8 @@ export interface WinchWorld {
   survivors: SurvivorState[];
   gulls: GullState[];
   wind: { x: number; z: number };
+  /** Length of the cable, when it is not the standard one. */
+  cable?: number;
   /** Remake: seats left in the cabin; survivors are not hooked when there are none. */
   cabinFree?: number;
   /** Holding the key with the cable out takes a photograph: letting go of it then does not wind him in. */
@@ -161,7 +163,7 @@ export function stepWinch(w: WinchState, c: CopterState, held: boolean, island: 
       ev.push({ type: 'winchUp' });
     }
     w.heldTicks = held ? w.heldTicks + 1 : 0;
-    w.length = Math.min(WINCH.maxLength, w.length + WINCH.speed);
+    w.length = Math.min(world.cable ?? WINCH.maxLength, w.length + WINCH.speed);
   }
   w.prevHeld = held;
 

@@ -11,7 +11,7 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 
 ## What is in the game
 
-RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the nine original levels are playable, each built from its original map, mission rules and score, plus the four days of its sequel *Bermuda Triangle*, an endless shift of rescue calls, an air lift, a flying school, a challenge of the day and a free flight mode.
+RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the nine original levels are playable, each built from its original map, mission rules and score, plus the four days of its sequel *Bermuda Triangle*, an endless shift of rescue calls, an open archipelago with a career, an air lift, a flying school, a challenge of the day and a free flight mode.
 
 | # | Level | Mission |
 | --- | --- | --- |
@@ -24,6 +24,10 @@ RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the ni
 | 7 | Snow fields | Dig out three researchers, stand up two radio masts and smother four fires with a snowball |
 | 8 | Warheads | Rescue six sailors and lower three nuclear warheads into the ship's hold, away from the black helicopter |
 | 9 | The volcano | Chase the black helicopter until it drops the cable guy, dodging its homing missiles |
+
+| Archipelago | Mission |
+| --- | --- |
+| Open archipelago | Answer calls all over nine isles, earn your pay, climb the ranks and have the copter improved |
 
 | Bermuda Triangle | Mission |
 | --- | --- |
@@ -55,6 +59,9 @@ RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the ni
 - **Bermuda Triangle, day 3.** A liner and a catamaran burn, a squid holds five swimmers (`Squid.ls`, `SquidArm.ls`: hook one and pull until the arm lets go) and Bodzillas breathe fire (`Bodzilla.ls`, `FireBall.ls`) until water in the mouth or coconuts send them under.
 - **Bermuda Triangle, day 4.** Under the sea, in a submarine (`Submarine.ls`): hold the winch key near a plane to take its picture, with twelve shots on the film (`Camera.ls`, `Avenger.ls`), and mind the marlins (`BlueMarlin.ls`).
 - **Rescue calls** (remake, `src/sim/missions/calls.ts`). An endless shift on the level 1 island: people on land and at sea, injured ones, groups and fires call in at random, first every 30 seconds and in the end every 11, and each waits a little less than the one before. Bringing people home mends the copter a little. The shift ends with the copter or with the fifth missed call; eight calls answered are worth silver and sixteen gold.
+- **Open archipelago** (remake, `src/sim/missions/duty.ts`). One large map, about 2.5 km across, with nine isles (green, snow, volcano, industrial), an oil rig, three bases and a fuel pad on every other isle. Calls come in from everywhere, up to five at a time, each with a clock and a reward that shrinks while they wait; survivors may be landed at any of the bases. The pointer names the place to go to, or the nearest pad once the tank only just reaches it, and the pause page shows the whole map. The pilot ends the shift from there; five missed calls end it too.
+  - Career (`src/sim/career.ts`): pay goes into the bank call by call, and calls answered raise the rank, from Cadet to Legend of the isles, each worth 10% more pay. A wreck costs half of what that shift earned.
+  - Upgrades: a longer cable (three steps), a bigger tank (three steps) and a fifth seat for survivors. They are bought on the Archipelago page of the menu or after a shift, and only count here: the other missions, their medals and their records are flown with the standard copter.
 - **Special delivery** (remake). Loads too big for the cabin hang on the cable, swing, pull, and break when dropped too hard; another one then waits where the first came from.
 - **Flying school** (remake). Four short lessons, with medals for time or for distance from the mark.
 - **Free flight.** The level 1 island with no goals, no clock and no fuel use.
@@ -132,11 +139,11 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 
 ### Menus, HUD and options
 
-- Main menu in three pages, RescueBlade, Bermuda Triangle and More flying. The first has the nine levels of the original (levels 1 to 8 playable so far) and the original lock-out: levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 once 4 to 6 are, counting only levels already built. An option in Options unlocks every level.
+- Main menu in four pages, RescueBlade, Archipelago (the career and its upgrades), Bermuda Triangle and More flying. The first has the nine levels of the original (levels 1 to 8 playable so far) and the original lock-out: levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 once 4 to 6 are, counting only levels already built. An option in Options unlocks every level.
 - Best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Medals per level: bronze for finishing, silver and gold for beating the level's time and damage targets. The debrief shows the medal and the targets for the next one, and the menu shows the best medal for each level. The targets are balanced against a par time per level (`src/sim/__tests__/medals.test.ts`): the copter flies a nearest-first route through the objectives in the sim, plus a fixed time per task, and gold is about 1.8 times par and silver about 3 times. Gold allows 10% damage, or 15-34% where the level deals damage you can hardly avoid (fires, storm, missiles).
 - Options: volume, engine, music and surroundings volume, radio calls, Pro controls, surprises, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality (auto by default: it starts from a guess for the device and steps down by itself if the game runs slowly), lowering the resolution when needed to hold 60 frames per second (on by default), vibration, camera shake, film shots, first-flight tips, unlock all levels. Every keyboard action can be remapped (two keys each).
-- Save file: Options writes records, medals, stars and skins to a file and reads it back, on this device or another. Loading only adds: the better result of the two stays. Options themselves are not in it.
+- Save file: Options writes records, medals, stars, skins and the career to a file and reads it back, on this device or another. Loading only adds: the better result of the two stays, and the career that got further. Options themselves are not in it.
 - What's new: when changes were published since the player's last visit, the game lists them before the main menu. The whole list is in the menu.
 - First-flight tips at the bottom of the screen, each shown until you have done what it says.
 - HUD with rolling score, objectives with an icon each, fuel and damage gauges that turn red and flash, a pointer to the next goal with its distance, and a mini-map with the wind on its rim. On phones it is laid out around the thumbs, clear of the notch; held upright, the objectives shrink to icons and counts, and the pause page spells them out.

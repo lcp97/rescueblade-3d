@@ -1,6 +1,7 @@
 import type { Drop } from './hose';
 import type { Controls } from './copter';
 import type { Game, GameEvent } from './game';
+import type { Helipad } from './island';
 import type { Medal } from './level';
 import type { NutTarget } from './missions/nuts';
 
@@ -11,6 +12,8 @@ export interface ScriptGoal {
   label: string;
   have: number;
   of: number;
+  /** Written instead of the two numbers. */
+  text?: string;
 }
 
 export interface ScriptTarget {
@@ -48,6 +51,11 @@ export abstract class MissionScript {
 
   /** Whether a drop of the hose in flight does some good here, besides where it lands (see Game.hoseAim). */
   wantsWater(_drop: Drop): boolean {
+    return false;
+  }
+
+  /** Whether a helipad is worth a landing now, besides those the level asks for. */
+  wantsPad(_pad: Helipad): boolean {
     return false;
   }
 

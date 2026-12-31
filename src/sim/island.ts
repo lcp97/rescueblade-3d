@@ -299,6 +299,15 @@ function tileLandHeight(type: number, height: number): number {
   }
 }
 
+/** A piece of land and where its middle lies on the map. */
+export interface Isle {
+  name: string;
+  x: number;
+  z: number;
+  /** In coordinates of its own, round its middle. */
+  land: Island;
+}
+
 export class Island {
   readonly count: number;
   /** Radius of a coast made only of ground tiles. */
@@ -351,18 +360,29 @@ export class Island {
     }
   }
 
+  /** The land there is: one island, or the isles of an archipelago. */
+  get isles(): readonly Isle[] {
+    return [{ name: this.level.name, x: 0, z: 0, land: this }];
+  }
+
   private readonly reach: number[];
   private readonly landHeight: number[];
+  /** Shifts the noise and the dice, so that isles of a kind do not look alike. */
+  private readonly seed: number;
 
   constructor(readonly level: LevelDef) {
     const { types, heights, scenery } = level.map;
     this.count = types.length;
     this.radius = (this.count * TILE_WIDTH * COAST_SCALE) / (2 * Math.PI);
-    this.playRadius = this.radius * 2.1;
+    this.playRadius = level.isles ? (level.reach ?? this.radius * 2.1) : this.radius * 2.1;
     this.reach = types.map(tileReach);
     this.landHeight = types.map((t, i) => tileLandHeight(t, heights[i]));
     this.baseTile = baseTileIndex(level.map);
     this.swell = level.swell ?? 0;
+    this.seed = level.seed ?? 0;
+    this.start = { x: 0, z: 0, y: 0, heading: 0 };
+    // An archipelago puts itself together from its isles (archipelago.ts).
+    if (level.isles) return;
 
     // Helipads, on the coast at the middle of their tile.
     types.forEach((type, i) => {
@@ -394,7 +414,7 @@ export class Island {
     }
 
     // Lighthouse on the highest stretch of coast (not in the original map).
-    if (!level.theme || level.theme === 'tropical') {
+    if ((!level.theme || level.theme === 'tropical') && level.lighthouse !== false) {
       let best = -1;
       for (let i = 0; i < this.count; i++) {
         const near = this.helipads.some((p) => Math.abs(((p.tile - i + this.count + this.count / 2) % this.count) - this.count / 2) < 3);
@@ -431,12 +451,7 @@ export class Island {
 
     this.placeShip();
     const base = this.helipads.find((p) => p.isBase) ?? this.helipads[0];
-    this.start = {
-      x: base.x,
-      z: base.z,
-      y: base.top,
-      heading: this.tangentAngle(base.tile + 0.5),
-    };
+    if (base) Object.assign(this.start, { x: base.x, z: base.z, y: base.top, heading: this.tangentAngle(base.tile + 0.5) });
 
     this.placeOilRig();
     this.placeWreck();
@@ -452,8 +467,8 @@ export class Island {
     this.placeTraffic();
     this.placeBonusChest();
 
-    const grand = rng(99);
-    for (let i = 0; i < (level.underwater ? 0 : 9); i++) {
+    const grand = rng(99 + this.seed);
+    for (let i = 0; i < (level.underwater ? 0 : (level.gulls ?? 9)); i++) {
       const a = grand() * Math.PI * 2;
       const r = this.radius * (0.7 + grand() * 0.6);
       this.gulls.push({
@@ -513,7 +528,7 @@ export class Island {
   /** Terrain before helipads are flattened in. */
   rawHeight(x: number, z: number): number {
     // Level 8: open sea to the horizon.
-    if (this.level.sea) return -150 + valueNoise(x, z, 90, 7) * 8;
+    if (this.level.sea) return -150 + valueNoise(x, z, 90, 7 + this.seed) * 8;
     const r = Math.hypot(x, z);
     const t = this.stripAt(x, z);
     if (this.level.underwater) return this.seaBed(x, z, r, t);
@@ -521,21 +536,21 @@ export class Island {
     const u = r / rc;
     if (u > 1) {
       const depth = Math.min(150, (r - rc) * 0.32 + 0.5);
-      return -depth + valueNoise(x, z, 90, 7) * Math.min(8, depth * 0.3);
+      return -depth + valueNoise(x, z, 90, 7 + this.seed) * Math.min(8, depth * 0.3);
     }
     const coast = this.sampleTiles(this.landHeight, t) * smoothstep(1, 0.86, u);
-    if (this.level.volcano) {
+    if (this.level.volcano || this.level.crater) {
       // A cone rising to a crater rim at a sixth of the radius, a bowl inside it.
       const rimU = VOLCANO.rimU;
-      const cone = 35 + VOLCANO.rim * Math.pow((1 - u) / (1 - rimU), 1.5) + valueNoise(x, z, 120, 3) * 14 + valueNoise(x, z, 40, 5) * 6;
+      const cone = 35 + VOLCANO.rim * Math.pow((1 - u) / (1 - rimU), 1.5) + valueNoise(x, z, 120, 3 + this.seed) * 14 + valueNoise(x, z, 40, 5 + this.seed) * 6;
       const peak = u > rimU ? cone : VOLCANO.rim + 35 - (VOLCANO.rim + 35 - VOLCANO.floor) * smoothstep(rimU, rimU * 0.45, u);
       const w = smoothstep(0.85, 0.5, u);
       return lerp(coast, Math.max(coast, peak), w);
     }
     const hill =
-      (45 + 95 * Math.pow(1 - u, 1.6) + valueNoise(x, z, 160, 3) * 22 + valueNoise(x, z, 60, 5) * 8) * (this.level.hills ?? 1);
+      (45 + 95 * Math.pow(1 - u, 1.6) + valueNoise(x, z, 160, 3 + this.seed) * 22 + valueNoise(x, z, 60, 5 + this.seed) * 8) * (this.level.hills ?? 1);
     const w = smoothstep(0.8, 0.35, u);
-    const bumps = valueNoise(x, z, 45, 11) * 3 * smoothstep(0.98, 0.85, u);
+    const bumps = valueNoise(x, z, 45, 11 + this.seed) * 3 * smoothstep(0.98, 0.85, u);
     return lerp(coast, hill, w) + bumps;
   }
 
@@ -924,7 +939,9 @@ export class Island {
   }
 
   private placeScenery(): void {
-    const rand = rng(1234);
+    const rand = rng(1234 + this.seed);
+    // A small isle has room for fewer plants.
+    const share = this.level.plants ?? 1;
     const { scenery } = this.level.map;
     const blocked = (x: number, z: number, margin: number): boolean =>
       this.helipads.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius + margin) ||
@@ -993,7 +1010,7 @@ export class Island {
 
     // Palms along the beaches, broadleaf trees, bushes and rocks inland.
     let big = 0;
-    for (let k = 0; k < 1600 && big < (snowy ? 45 : industrial ? 70 : 210); k++) {
+    for (let k = 0; k < 1600 && big < (snowy ? 45 : industrial ? 70 : 210) * share; k++) {
       const t = rand() * this.count;
       const u = Math.sqrt(rand()) * 0.97;
       const r = this.coastRadius(t) * u;
@@ -1019,7 +1036,7 @@ export class Island {
     }
 
     // Grass tufts and flowers on gentle grassy slopes.
-    for (let k = 0, tufts = 0; k < 6000 && tufts < (snowy ? 0 : industrial ? 900 : 2600); k++) {
+    for (let k = 0, tufts = 0; k < 6000 && tufts < (snowy ? 0 : industrial ? 900 : 2600) * share; k++) {
       const t = rand() * this.count;
       const r = this.coastRadius(t) * Math.sqrt(rand()) * 0.9;
       const [x, z] = this.polar(t, r);
@@ -1030,7 +1047,7 @@ export class Island {
 
     // Beach umbrellas in small groups on the sand.
     let groups = 0;
-    for (let k = 0; k < 400 && groups < (industrial || snowy ? 0 : 4); k++) {
+    for (let k = 0; k < 400 && groups < (industrial || snowy ? 0 : 4) * share; k++) {
       const t = rand() * this.count;
       const [dx, dz] = this.polar(t, 1);
       let r = this.coastRadius(t) * 0.75;
@@ -1051,7 +1068,7 @@ export class Island {
     }
 
     // Rocks breaking the surface in the shallows.
-    for (let k = 0; k < 800 && this.scenery.filter((s) => s.kind === 'shoreRock').length < 26; k++) {
+    for (let k = 0; k < 800 && this.scenery.filter((s) => s.kind === 'shoreRock').length < 26 * share; k++) {
       const t = rand() * this.count;
       const r = this.coastRadius(t) * (1 + rand() * 0.12);
       const [x, z] = this.polar(t, r);

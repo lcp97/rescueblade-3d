@@ -40,13 +40,15 @@ const SHOTS = {
   b4: { at: 'g.script.squid', turn: 120, dist: 250, up: 80, look: 45, pan: 60, copter: [170, 48, 8] },
   c1: { at: "g.script.sites[g.script.loads.findIndex((l) => l.kind === 'bridge')]", turn: 40, dist: 260, up: 110, look: 25, pan: 40, copter: [170, 42, 26] },
   calls: { at: 'g.island.helipads.find((p) => p.isBase)', turn: 75, dist: 250, up: 60, look: 55, pan: 40, copter: [150, 36, 16] },
+  // The large card of the archipelago's page: Cinder Peak, with the other isles in the haze behind it.
+  duty: { at: 'g.island.isles[2]', turn: 14, dist: 1000, up: 330, look: 150, pan: 60, copter: [170, 44, 14], wide: true, ground: 0 },
   s1: { at: 'g.script.gates[1]', turn: 60, dist: 300, up: 80, look: 45, pan: 40, copter: [165, 42, 16] },
   s2: { at: 'g.script.marks[0]', turn: 30, dist: 230, up: 110, look: 15, pan: 30, copter: [165, 36, 26] },
   s3: { at: 'g.script.loads[0]', turn: 30, dist: 150, up: 70, look: 18, pan: 34, copter: [165, 40, 24] },
   s4: { at: 'g.island.helipads.find((p) => p.isBase)', turn: 60, dist: 360, up: 150, look: 60, pan: 45, copter: [170, 42, 24] },
 };
 /** The menu page that shows a level. */
-const pageOf = (id) => (id.startsWith('rb') ? 'levels' : id.startsWith('b') ? 'bermuda' : 'extra');
+const pageOf = (id) => (id === 'duty' ? 'career' : id.startsWith('rb') ? 'levels' : id.startsWith('b') ? 'bermuda' : 'extra');
 
 const out = new URL('../public/shots/', import.meta.url).pathname;
 mkdirSync(out, { recursive: true });
@@ -77,6 +79,7 @@ const loaded = () =>
   });
 for (const [id, shot] of Object.entries(SHOTS)) {
   if (only && !only.includes(id)) continue;
+  await page.setViewportSize(shot.wide ? { width: 1280, height: 720 } : { width: 640, height: 360 });
   await page.goto(`${url}/?touch=0`);
   await page.waitForFunction(() => window.rb3d, null, { polling: 100 });
   await loaded();
@@ -130,8 +133,8 @@ for (const [id, shot] of Object.entries(SHOTS)) {
   await page.addStyleTag({ content: '#hud, #touch { display: none !important }' });
   await page.screenshot({ path: join(tmp, `${id}.png`) });
   execFileSync('python3', ['-c',
-    'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((480, 270), Image.LANCZOS).save(sys.argv[2], quality=76, method=6)',
-    join(tmp, `${id}.png`), join(out, `${id}.webp`)]);
+    'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((int(sys.argv[3]), int(sys.argv[3]) * 9 // 16), Image.LANCZOS).save(sys.argv[2], quality=76, method=6)',
+    join(tmp, `${id}.png`), join(out, `${id}.webp`), shot.wide ? '960' : '480']);
   console.log(id);
 }
 await browser.close();
