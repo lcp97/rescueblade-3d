@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CSM } from 'three/addons/csm/CSM.js';
+import { SUN } from './daylight';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { generateMagicSquareNoise, GTAOShader } from 'three/addons/shaders/GTAOShader.js';
 
@@ -337,7 +338,7 @@ export class Cascades {
   private turn = 1;
   private all = true;
 
-  constructor(private readonly scene: THREE.Scene, camera: THREE.PerspectiveCamera, private readonly sun: THREE.DirectionalLight) {
+  constructor(private readonly scene: THREE.Scene, private readonly camera: THREE.PerspectiveCamera, private readonly sun: THREE.DirectionalLight) {
     this.csm = new CSM({
       camera,
       parent: scene,
@@ -346,7 +347,7 @@ export class Cascades {
       mode: 'practical',
       shadowMapSize: 2048,
       shadowBias: -0.0006,
-      lightDirection: new THREE.Vector3(-500, -900, -300).normalize(),
+      lightDirection: SUN.clone().negate(),
       lightIntensity: sun.intensity,
       lightNear: 1,
       lightFar: 5000,
@@ -383,14 +384,25 @@ export class Cascades {
     });
   }
 
-  /** After the camera's aspect or field of view changed. */
-  resize(): void {
+  /** After the camera's aspect changed. Room for the widest view, or every change of it would be a new layout. */
+  resize(widest: number): void {
+    const { camera } = this;
+    const fov = camera.fov;
+    camera.fov = widest;
+    camera.updateProjectionMatrix();
     this.csm.updateFrustums();
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
     this.all = true;
   }
 
   /** `cut`: the camera jumped, so every cascade has to be drawn again. */
   update(cut = false): void {
+    // Another level, another hour.
+    if (this.csm.lightDirection.dot(SUN) > -0.9999) {
+      this.csm.lightDirection.copy(SUN).negate();
+      this.all = true;
+    }
     for (const l of this.csm.lights) {
       l.color.copy(this.sun.color);
       l.intensity = this.sun.intensity;

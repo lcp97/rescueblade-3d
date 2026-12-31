@@ -50,7 +50,7 @@ export function medalFor(def: LevelDef, ticks: number, damageTaken: number): Med
 export type LevelGoal = 'pads-buoys' | 'pickups' | 'rescue' | 'fires' | 'plant' | 'snow' | 'warheads' | 'volcano' | 'script';
 
 /** Missions with rules of their own (see script.ts). */
-export type ScriptName = 'cargo' | 'tornado' | 'aliens' | 'monsters' | 'submarine' | 'slalom' | 'marks' | 'load' | 'glide';
+export type ScriptName = 'cargo' | 'tornado' | 'aliens' | 'monsters' | 'submarine' | 'slalom' | 'marks' | 'load' | 'glide' | 'calls';
 
 /** What hangs from the hook on the air lift. */
 export type CargoKind = 'crate' | 'medicine' | 'generator' | 'bridge';
@@ -177,6 +177,8 @@ export interface LevelDef {
   medalText?: { gold: string; silver: string };
   /** 'script' goal: which rules. */
   script?: ScriptName;
+  /** No end but failure: every flight counts, however it ends, and the longest is the best. */
+  endless?: boolean;
   /** Remake: how many of the people waiting are hurt and get worse with time (see injured.ts). */
   injured?: number;
   /** What Rescue Control says at take-off, on the levels that radio.ts does not know. */

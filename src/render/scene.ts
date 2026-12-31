@@ -11,10 +11,12 @@ import { TileType } from '../sim/level';
 import { DIVE } from '../sim/missions/submarine';
 import { FigureName, hold, isFigure, loadFigures, release } from './figure';
 import { CABLE, Person, whoWaits } from './people';
-import { SNOW_SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
+import { SNOW_SURVIVOR, SURVIVOR, TICK_RATE, WINCH } from '../sim/constants';
 import { Effects, Surface } from './effects';
 import { dance, GaleLayer } from './gale';
-import { FireLayer } from './fire';
+import { buildAimRing, FireLayer } from './fire';
+import { SUN } from './daylight';
+import { Searchlight } from './searchlight';
 import { copyMoving, lerpAngle, Motion, Moving } from './motion';
 import { Particles } from './particles';
 import { StormLayer } from './storm';
@@ -30,8 +32,17 @@ import { Cascades, PostFx } from './post';
 import { BEACON_BASE, BEACON_YELLOW, Beacon, buildBeacon, placeBeacon } from './beacon';
 import { MissionLayer } from './missions/layer';
 
-export type CameraMode = 'chase' | 'high' | 'side';
-const CAMERA_MODES: CameraMode[] = ['chase', 'high', 'side'];
+export type CameraMode = 'chase' | 'cabin' | 'high' | 'side';
+const CAMERA_MODES: CameraMode[] = ['chase', 'cabin', 'high', 'side'];
+
+/** Field of view in degrees, on a wide and on an upright screen, and what full speed adds. */
+const FOV = { wide: 60, tall: 75, speed: 9, fast: [4, 13] } as const;
+/** The pilot's eyes, and the winch operator's at the open door, in body coordinates. */
+const EYES = new THREE.Vector3(11.4, 6.4, 4.8);
+const DOOR = new THREE.Vector3(-3, 12, 25);
+/** The view from the submarine, which has no cabin to look out of. */
+const BOW = new THREE.Vector3(26, 2, 0);
+const UP = new THREE.Vector3(0, 1, 0);
 
 export interface Snapshot {
   x: number;
@@ -70,6 +81,19 @@ export class SceneView {
   private camInit = false;
   /** The camera jumped this frame instead of gliding. */
   private cut = false;
+  /** Seconds into the shot round the copter before or after a mission; 0 while playing. */
+  private shot = 0;
+  /** How far the view leans out of the door, 0..1. */
+  private lean = 0;
+  /** How much of the widening with speed is in the view, 0..1. */
+  private rush = 0;
+  /** Where the winch man would come down, for the view from the cabin. */
+  private readonly reticle = buildAimRing();
+  private readonly searchlight = new Searchlight(this.scene);
+  /** The part of the screen a page leaves free, as shares of its width and height: shots keep the copter there. */
+  free = { x: 0, y: 0, w: 1, h: 1 };
+  /** Slow shots round the copter before and after a mission (options). */
+  shotsEnabled = true;
   private rotorAngle = 0;
   private time = 0;
   private readonly sky = new Sky();
@@ -164,6 +188,7 @@ export class SceneView {
     this.gale = new GaleLayer(this.scene, this.fx);
     this.storm = new StormLayer({ hemi, sun: this.sun, sky: this.sky, scene: this.scene }, this.fx);
 
+    this.scene.add(this.reticle.root);
     this.world = this.buildLevel();
     this.copter = buildCopter(liveryOf(skin));
     this.scene.add(this.copter.root);
@@ -253,7 +278,7 @@ export class SceneView {
       this.people.get(sv.look)!.push(sv);
     }
     for (const r of this.rafts) drop(r);
-    this.fire.build(this.game.fires, this.quality === 'high');
+    this.fire.build(this.game.fires);
     this.plant.build(this.game);
     this.snow.build(this.game);
     this.arctic.build(this.game);
@@ -356,6 +381,7 @@ export class SceneView {
     }
     this.levelId = game.level.id;
     this.storm.setLevel(game);
+    this.searchlight.setLevel(!!(game.level.storm || game.level.night || game.level.volcano));
     if (game.level.storm || game.level.night || game.level.volcano || game.level.script === 'tornado') {
       // A darker sea, and lower clouds in the colours of those on the horizon.
       world.sea.setStorm(true);
@@ -476,12 +502,14 @@ export class SceneView {
     void setSurfaceQuality(q);
     this.particles.setQuality(q);
     this.storm.setQuality(q);
+    this.fire.setQuality(q);
     this.gale.setQuality(q);
     // High: ambient occlusion, glow, colour grade and cascaded shadows.
     const fancy = q === 'high' && this.fancyAllowed;
     if (fancy && !this.post) {
       this.post = new PostFx(this.renderer, this.scene, this.camera);
       this.cascades = new Cascades(this.scene, this.camera, this.sun);
+      this.cascades.resize(this.fov + FOV.speed);
     } else if (!fancy && this.post) {
       this.post.dispose();
       this.post = null;
@@ -538,14 +566,43 @@ export class SceneView {
     this.height = h;
     this.applySize();
     this.camera.aspect = w / h;
-    this.camera.fov = w / h < 1 ? 75 : 60;
-    this.camera.updateProjectionMatrix();
+    this.widen(0);
     this.hangar?.resize(w / h);
-    this.cascades?.resize();
+    this.cascades?.resize(this.fov + FOV.speed);
+  }
+
+  /** The field of view standing still. */
+  private get fov(): number {
+    return this.camera.aspect < 1 ? FOV.tall : FOV.wide;
+  }
+
+  /** The view opens up a little with speed. */
+  private widen(dt: number): void {
+    const c = this.game.copter;
+    const fast = this.shot ? 0 : THREE.MathUtils.smoothstep(Math.hypot(c.vx, c.vy, c.vz), FOV.fast[0], FOV.fast[1]);
+    this.rush += (fast - this.rush) * (1 - Math.exp(-dt * 1.6));
+    const fov = this.fov + FOV.speed * this.rush;
+    if (Math.abs(fov - this.camera.fov) < 0.01 && dt > 0) return;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** The camera sits in the cabin, or leans out of its door. */
+  get inside(): boolean {
+    return this.cameraMode === 'cabin' && !this.shot && !this.wreck.active && !this.garage;
+  }
+
+  /** Switches the searchlight, where it is dark enough for one. Null: it is not. */
+  toggleSearchlight(): boolean | null {
+    if (!this.searchlight.dark) return null;
+    return (this.searchlight.on = !this.searchlight.on);
   }
 
   nextCamera(): CameraMode {
+    const wasIn = this.cameraMode === 'cabin';
     this.cameraMode = CAMERA_MODES[(CAMERA_MODES.indexOf(this.cameraMode) + 1) % CAMERA_MODES.length];
+    // Through the wall of the cabin: a cut, not a glide.
+    if (wasIn || this.cameraMode === 'cabin') this.camInit = false;
     return this.cameraMode;
   }
 
@@ -713,12 +770,17 @@ export class SceneView {
       const pull = 1 + 0.45 * Math.min(1, this.wreck.t / 2.5);
       this.updateCamera(f.x, f.y, f.z, this.wreckHeading + this.wreck.t * 0.22, dt, pull);
     } else {
-      this.updateCamera(x, y, z, heading, dt);
+      this.shoot(dt);
+      if (this.inside) this.cabinCamera(heading, dt);
+      else this.updateCamera(x, y, z, heading, dt);
     }
+    this.widen(dt);
+    this.showCabin();
+    this.aimSearchlight(x, y, z, heading, dt);
 
     // Keep the shadow camera centred on the copter.
-    this.sun.position.set(x + 500, y + 900, z + 300);
-    this.sun.target.position.set(x, 0, z);
+    this.sun.target.position.set(x, y, z);
+    this.sun.position.copy(SUN).multiplyScalar(1000).add(this.sun.target.position);
     this.sky.update(this.time);
     SWAY.uCam.value.copy(this.camera.position);
     SWAY.uTarget.value.set(x, y, z);
@@ -836,7 +898,7 @@ export class SceneView {
       const s = motion.of(state);
       const v = this.survivors[i];
       const bob = s.raft ? Math.sin(t * 1.6 + (s.raftIndex ?? i)) * 1.2 : 0;
-      v.root.visible = s.state !== 'aboard' && !(s.state === 'cable' && this.wreck.active);
+      v.root.visible = s.state !== 'aboard' && s.state !== 'idle' && !(s.state === 'cable' && this.wreck.active);
       if (s.state === 'waiting' && s.running) {
         // Running to the copter (remake, Choplifter style).
         const c = g.copter;
@@ -1169,6 +1231,110 @@ export class SceneView {
     return false;
   }
 
+  /** Starts and ends the slow shot round the copter while a mission is announced or done. */
+  private shoot(dt: number): void {
+    const { mission, mode } = this.game;
+    const on = this.shotsEnabled && mode === 'mission' && (mission === 'briefing' || mission === 'complete');
+    if (on) this.shot += Math.max(dt, 1e-4);
+    else if (this.shot) {
+      this.shot = 0;
+      // Glides back behind the copter, but jumps into the cabin.
+      if (this.cameraMode === 'cabin') this.camInit = false;
+    }
+  }
+
+  /** From the pilot's seat; from the open door, looking down the cable, while the winch is out. */
+  private cabinCamera(heading: number, dt: number): void {
+    const g = this.game;
+    const { body, root } = this.copter;
+    root.updateMatrixWorld(true);
+    const sub = !!g.level.underwater;
+    const out = !sub && (g.winch.length > 0 || g.winch.lowering);
+    if (!this.camInit) {
+      this.cut = this.camInit = true;
+      this.lean = out ? 1 : 0;
+    }
+    this.lean += ((out ? 1 : 0) - this.lean) * (1 - Math.exp(-dt * 5));
+    const k = THREE.MathUtils.smoothstep(this.lean, 0.02, 0.98);
+
+    // The head gives way to some of the tilt, so the horizon rocks less than the cabin.
+    const level = new THREE.Quaternion().setFromAxisAngle(UP, -heading);
+    const tilted = body.getWorldQuaternion(new THREE.Quaternion());
+    const head = level.clone().slerp(tilted, sub ? 1 : 0.65);
+    const ahead = new THREE.Vector3(1, g.hose.spraying ? -0.42 : -0.16, 0).applyQuaternion(head);
+    const top = UP.clone().applyQuaternion(head);
+    const eye = body.localToWorld((sub ? BOW : EYES).clone());
+    if (k > 0) {
+      // Out through the door sideways first, never through the seats.
+      const door = body.localToWorld(DOOR.clone());
+      eye.lerp(door, k);
+      const down = this.man.clone().sub(door).setY(Math.min(-60, this.man.y - door.y)).normalize();
+      ahead.lerp(down, k).normalize();
+      // Ahead of the copter stays up on the screen, so the controls feel the same.
+      top.lerp(new THREE.Vector3(1, 0.4, 0).applyQuaternion(level), k).normalize();
+    }
+    this.camPos.copy(eye);
+    this.camLook.copy(eye).addScaledVector(ahead, 100);
+    this.camera.position.copy(eye);
+    this.camera.up.copy(top);
+    this.camera.lookAt(this.camLook);
+    this.camera.up.copy(UP);
+    if (this.shakeAmp > 0.05) {
+      const a = this.shakeAmp;
+      this.camera.rotateX((Math.random() - 0.5) * a * 0.006);
+      this.camera.rotateZ((Math.random() - 0.5) * a * 0.006);
+      this.shakeAmp *= Math.exp(-dt * 9);
+    } else this.shakeAmp = 0;
+    this.cameraYaw = heading;
+  }
+
+  /** What is seen only from the cabin, or would be in the way there. */
+  private showCabin(): void {
+    const g = this.game;
+    const { inside } = this;
+    // The pilot whose eyes we look through; the other one keeps his seat.
+    this.copter.crew.children.forEach((p, i) => (p.visible = !inside || i > 0));
+    for (const o of this.copter.outline) o.visible = !inside;
+    this.copter.console.visible = inside && !g.level.underwater;
+    const w = g.winch;
+    const show = inside && !g.level.underwater && (w.length > 0 || w.lowering) && !w.item;
+    this.reticle.root.visible = show;
+    if (!show) return;
+    const { x, z } = this.man;
+    const s = g.island.surfaceAt(x, z);
+    const y = Math.max(s.height, g.island.swellAt(x, z, g.tick - this.motion.lag));
+    // Green once the winch man would come down within reach of somebody or something.
+    const near = (o: { x: number; z: number }, r: number) => Math.hypot(o.x - x, o.z - z) <= r;
+    const good = g.survivors.some((o) => o.state === 'waiting' && near(o, o.air ? SURVIVOR.airRadius : SURVIVOR.grabRadius)) || g.pickups.some((o) => o.state === 'waiting' && near(o, WINCH.grabRadius));
+    this.reticle.root.position.set(x, y + 2, z);
+    this.reticle.color.color.set(good ? 0x4dff7c : 0xffffff);
+  }
+
+  /** The beam rests on the winch man, on somebody waiting ahead, or on the ground: far enough ahead to be seen past the copter. */
+  private aimSearchlight(x: number, y: number, z: number, heading: number, dt: number): void {
+    if (!this.searchlight.dark) return;
+    const g = this.game;
+    const target = new THREE.Vector3();
+    const ahead = (o: { x: number; z: number }) => (o.x - x) * Math.cos(heading) + (o.z - z) * Math.sin(heading);
+    let who: { x: number; y: number; z: number } | null = null;
+    let best = 420;
+    for (const s of g.survivors) {
+      const d = Math.hypot(s.x - x, s.z - z);
+      if (s.state !== 'waiting' || d >= best || (d > 60 && ahead(s) < d * 0.35)) continue;
+      best = d;
+      who = s;
+    }
+    if (g.winch.length > 0) target.copy(this.man);
+    else if (who) target.set(who.x, who.y, who.z);
+    else {
+      const speed = Math.hypot(g.copter.vx, g.copter.vz);
+      const reach = Math.min(560, 140 + speed * 10 + Math.max(0, y - g.copter.groundY) * 1.9);
+      target.set(x + Math.cos(heading) * reach, 0, z + Math.sin(heading) * reach);
+      target.y = Math.max(0, g.island.surfaceAt(target.x, target.z).height);
+    }
+    this.searchlight.update(this.copter.body, target, !this.wreck.active && g.copter.damage < 100, dt, (px, pz) => (g.island.terrainHeight(px, pz) < -2 ? g.island.swellAt(px, pz, g.tick - this.motion.lag) : null));
+  }
+
   private updateCamera(x: number, y: number, z: number, heading: number, dt: number, pull = 1): void {
     const fx = Math.cos(heading);
     const fz = Math.sin(heading);
@@ -1192,6 +1358,21 @@ export class SceneView {
         want.set(x + fz * 260, y + 40, z - fx * 260);
         look.set(x, y, z);
         break;
+    }
+    if (this.shot && pull === 1) {
+      // Once round in most of a minute, rising after a mission is done.
+      const done = this.game.mission === 'complete';
+      const a = heading + (done ? 2.6 : 0.7) + this.shot * 0.13;
+      const r = 150 + (done ? Math.min(70, this.shot * 7) : 0);
+      want.set(x + Math.cos(a) * r, y + 38 + (done ? Math.min(60, this.shot * 6) : 0), z + Math.sin(a) * r);
+      look.set(x, y, z);
+      // Aim beside the copter, so that it stands in the middle of what the page leaves free.
+      const { free } = this;
+      const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * r;
+      const right = (free.x + free.w / 2 - 0.5) * 2 * tan * this.camera.aspect;
+      look.x += Math.sin(a) * -right;
+      look.z += Math.cos(a) * right;
+      look.y += (free.y + free.h / 2 - 0.5) * 2 * tan;
     }
     if (pull !== 1) {
       // Wreck: look at it, from a little further away.

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Game, GameEvent } from '../../sim/game';
 import { AlienScript } from '../../sim/missions/aliens';
+import { CallsScript } from '../../sim/missions/calls';
 import { CargoScript } from '../../sim/missions/cargo';
 import { MonsterScript } from '../../sim/missions/monsters';
 import { MarksScript, SlalomScript } from '../../sim/missions/school';
@@ -41,7 +42,7 @@ export class MissionLayer {
     const { fx } = this;
     const s = game.script;
     this.views = [];
-    if (game.level.injured) this.views.push(new InjuredView(game));
+    if (game.level.injured || s instanceof CallsScript) this.views.push(new InjuredView(game));
     if (game.pickups.some((p) => p.kind === 'coconuts')) this.views.push(new CoconutView(game));
     if (s instanceof CargoScript) this.views.push(new CargoView(game, s, fx));
     else if (s instanceof SlalomScript) this.views.push(new SlalomView(game, s));

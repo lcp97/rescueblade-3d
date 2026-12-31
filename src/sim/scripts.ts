@@ -1,6 +1,7 @@
 import type { Game } from './game';
 import type { ScriptName } from './level';
 import { AlienScript } from './missions/aliens';
+import { CallsScript } from './missions/calls';
 import { CargoScript } from './missions/cargo';
 import { MonsterScript } from './missions/monsters';
 import { GlideScript, MarksScript, SlalomScript } from './missions/school';
@@ -14,6 +15,8 @@ export function createScript(name: ScriptName | undefined, g: Game): MissionScri
     case 'cargo':
     case 'load':
       return new CargoScript(g);
+    case 'calls':
+      return new CallsScript(g);
     case 'tornado':
       return new TornadoScript(g);
     case 'aliens':

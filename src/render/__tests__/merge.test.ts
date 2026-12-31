@@ -148,6 +148,28 @@ describe('mergeInLods', () => {
       expect(box.setFromObject(far.object).getSize(new THREE.Vector3()).x).toBeCloseTo(2);
     }
   });
+
+  test('the simple shapes throw the shadows, seen by the sun and never by the camera', () => {
+    const at = (size: number) =>
+      [10, 310].map((x) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), toon(0x00ff00));
+        mesh.castShadow = true;
+        return { ...toPart(mesh, new THREE.Matrix4().makeTranslation(x, 0, 0)), x, z: 0 };
+      });
+    const root = new THREE.Group().add(...mergeInLods(at(4), at(2), 300, 850));
+    root.updateMatrixWorld(true);
+    const casting = meshes(root).filter((m) => m.castShadow);
+    // One for both cells, made of the far shapes.
+    expect(casting).toHaveLength(1);
+    expect(casting[0].geometry.index!.count / 3).toBe(24);
+    const seen = (cam: THREE.Camera) => {
+      cam.position.set(10, 0, 100);
+      cam.updateMatrixWorld();
+      return casting[0].intersectsFrustum(new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)));
+    };
+    expect(seen(new THREE.PerspectiveCamera(60, 1, 1, 1000))).toBe(false);
+    expect(seen(new THREE.OrthographicCamera(-50, 50, 50, -50, 1, 1000))).toBe(true);
+  });
 });
 
 describe('painted surfaces', () => {

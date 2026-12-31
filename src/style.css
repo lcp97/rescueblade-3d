@@ -436,6 +436,8 @@ body:not(.pointer) .key:focus { box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var
 .panel.options .body { grid-template-columns: 1fr 1fr; gap: 26px 44px; padding-right: 6px; }
 .opts { display: grid; margin-top: 10px; }
 .opt { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 62px; align-items: center; gap: 14px; min-height: 42px; border-top: 1px solid rgba(255, 255, 255, 0.14); font-size: 16px; line-height: 1.2; }
+/* Buttons inside a page of options. */
+.row { display: flex; flex-wrap: wrap; gap: 12px 18px; margin: 12px 0 4px; padding: 0 6px; }
 .opt.switch { grid-template-columns: 1fr auto; cursor: pointer; }
 .opt output { font: 600 17px/1 var(--display); color: var(--soft); text-align: right; }
 .opt input, .opt select { margin: 0; pointer-events: auto; }

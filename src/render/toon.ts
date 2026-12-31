@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { SUN } from './daylight';
 import { SURFACE_COLOR, SURFACE_FRAGMENT_HEAD, SURFACE_NORMAL, SURFACE_VERTEX, SURFACE_VERTEX_HEAD, SurfaceName, TEX, surfaceId } from './surfaces';
 
 /**
@@ -26,11 +27,9 @@ export const ENV = {
   uEnvGround: { value: new THREE.Color(0x4a6a58) },
   /** Colour and strength of the sun's glint. */
   uEnvSun: { value: new THREE.Color(0xfff3d6) },
+  /** Direction of the sun in the world. */
+  uEnvSunDir: { value: SUN },
 };
-
-/** Direction of the sun in the world (see SceneView). */
-const SUN = new THREE.Vector3(500, 900, 300).normalize();
-const vec3 = (v: THREE.Vector3) => `vec3(${v.x.toFixed(5)}, ${v.y.toFixed(5)}, ${v.z.toFixed(5)})`;
 
 /** How a surface answers the light, on top of its colour. */
 export interface Look {
@@ -99,6 +98,7 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
       uniform vec3 uEnvHorizon;
       uniform vec3 uEnvGround;
       uniform vec3 uEnvSun;
+      uniform vec3 uEnvSunDir;
       ${this.glossMap ? 'uniform sampler2D uGlossMap;' : ''}
       ${this.inside ? 'uniform vec3 uInside;' : ''}`,
     );
@@ -120,13 +120,13 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
         float fres = pow(1.0 - clamp(dot(wn, wv), 0.0, 1.0), 3.0);
         // Sky light on the edges, stronger where the surface looks up.
         outgoingLight += uEnvTop * fres * 0.13 * (0.55 + 0.45 * wn.y);
-        ${this.leafy ? `outgoingLight += diffuseColor.rgb * uEnvSun * pow(max(dot(-wv, ${vec3(SUN)}), 0.0), 3.0) * 0.35;` : ''}
+        ${this.leafy ? `outgoingLight += diffuseColor.rgb * uEnvSun * pow(max(dot(-wv, uEnvSunDir), 0.0), 3.0) * 0.35;` : ''}
         if (gloss > 0.004) {
           vec3 r = reflect(-wv, wn);
           vec3 sky = mix(uEnvHorizon, uEnvTop, smoothstep(0.02, 0.6, r.y));
           vec3 env = mix(uEnvGround, sky, smoothstep(-0.14, 0.03, r.y));
           outgoingLight = mix(outgoingLight, env, clamp(gloss * (0.17 + 0.83 * fres), 0.0, 0.9));
-          float s = max(dot(r, ${vec3(SUN)}), 0.0);
+          float s = max(dot(r, uEnvSunDir), 0.0);
           outgoingLight += uEnvSun * gloss * (smoothstep(0.982, 0.994, s) * 0.8 + pow(s, 22.0) * 0.22);
           ${this.clear ? 'diffuseColor.a = clamp(diffuseColor.a + fres * 0.75 + smoothstep(0.982, 0.994, s), 0.0, 1.0);' : ''}
         }

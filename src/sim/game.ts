@@ -1,3 +1,4 @@
+import type { CallKind } from './missions/calls';
 import { solidsOf, sphereVsBox, sphereVsSolid } from './collide';
 import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, COPTER, ICEBERG, MISSILE, VOLCANO, VOLCANO_COPTER, VOLCANO_GUY, VOLCANO_MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
@@ -343,6 +344,9 @@ export type GameEvent =
   | { type: 'bonusGoal'; index: number; state: BonusState }
   /** A line for the radio, from a mission script. */
   | { type: 'say'; text: string; weight: 1 | 2 }
+  | { type: 'call'; kind: CallKind; number: number; x: number; z: number }
+  | { type: 'callAnswered'; kind: CallKind; answered: number }
+  | { type: 'callMissed'; kind: CallKind; left: number }
   | { type: 'cargoHooked'; index: number }
   | { type: 'cargoBump'; index: number; hard: boolean }
   | { type: 'cargoLost'; index: number; x: number; y: number; z: number; wet: boolean }

@@ -1,7 +1,7 @@
 /** Remappable keyboard actions, with up to two keys each. */
 export type BindAction =
   | 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight'
-  | 'climb' | 'descend' | 'brake' | 'winch' | 'camera' | 'pause' | 'restart' | 'mute' | 'help';
+  | 'climb' | 'descend' | 'brake' | 'winch' | 'camera' | 'light' | 'pause' | 'restart' | 'mute' | 'help';
 
 export const BIND_LABELS: Record<BindAction, string> = {
   forward: 'Fly forward',
@@ -15,6 +15,7 @@ export const BIND_LABELS: Record<BindAction, string> = {
   brake: 'Brake',
   winch: 'Winch (tap)',
   camera: 'Change camera',
+  light: 'Searchlight on / off',
   pause: 'Pause',
   restart: 'Restart (press twice in flight)',
   mute: 'Sound on / off',
@@ -33,6 +34,7 @@ export const DEFAULT_BINDINGS: Record<BindAction, string[]> = {
   brake: ['KeyB'],
   winch: ['KeyF'],
   camera: ['KeyC'],
+  light: ['KeyL'],
   pause: ['KeyP', 'Escape'],
   restart: ['KeyR'],
   mute: ['KeyM'],
@@ -46,6 +48,9 @@ export interface Settings {
   /** 0 to 1. */
   volume: number;
   engineVolume: number;
+  musicVolume: number;
+  /** Sea, birds, rain. */
+  ambienceVolume: number;
   /** Multiplies the wind: 0 is the calm of the original, 1 the default, 2 a gale. */
   wind: number;
   /** Gamepad: push the right stick up to descend, like a plane. */
@@ -65,6 +70,8 @@ export interface Settings {
   surprises: boolean;
   /** Remake: the calls from Rescue Control. */
   radio: boolean;
+  /** Remake: the camera goes round the copter before take-off and after the mission. */
+  shots: boolean;
   /** Every built level open in the menu, whatever the progress. */
   unlockAll: boolean;
   bindings: Record<BindAction, string[]>;
@@ -73,6 +80,8 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   volume: 0.8,
   engineVolume: 1,
+  musicVolume: 0.6,
+  ambienceVolume: 1,
   wind: 1,
   invertClimb: false,
   stickSensitivity: 1,
@@ -84,6 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pro: false,
   surprises: true,
   radio: true,
+  shots: true,
   unlockAll: false,
   bindings: DEFAULT_BINDINGS,
 };
@@ -109,11 +119,15 @@ export function sanitizeSettings(raw: unknown): Settings {
     for (const a of Object.keys(bindings) as BindAction[]) {
       const list = (s.bindings as Record<string, unknown>)[a];
       if (Array.isArray(list)) bindings[a] = list.filter((c): c is string => typeof c === 'string' && c.length > 0).slice(0, 2);
+      // An action newer than this save: its key may already do something else.
+      else bindings[a] = bindings[a].filter((c) => !Object.values(s.bindings as object).some((l) => Array.isArray(l) && l.includes(c)));
     }
   }
   return {
     volume: num(s.volume, 0, 1, d.volume),
     engineVolume: num(s.engineVolume, 0, 1.5, d.engineVolume),
+    musicVolume: num(s.musicVolume, 0, 1, d.musicVolume),
+    ambienceVolume: num(s.ambienceVolume, 0, 1.5, d.ambienceVolume),
     wind: num(s.wind, 0, 2, d.wind),
     invertClimb: bool(s.invertClimb, d.invertClimb),
     stickSensitivity: num(s.stickSensitivity, 0.5, 1.5, d.stickSensitivity),
@@ -125,6 +139,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     pro: bool(s.pro, d.pro),
     surprises: bool(s.surprises, d.surprises),
     radio: bool(s.radio, d.radio),
+    shots: bool(s.shots, d.shots),
     unlockAll: bool(s.unlockAll, d.unlockAll),
     bindings,
   };

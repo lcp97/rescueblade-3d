@@ -5,6 +5,7 @@ import { TileType } from '../sim/level';
 import { Bolt, lightning } from './bolt';
 import type { Motion } from './motion';
 import type { Effects } from './effects';
+import { lightOf, setSun } from './daylight';
 import { MOON, Sky } from './sky';
 import { buildShipWreck } from './models';
 import { Weather } from './weather';
@@ -82,6 +83,7 @@ export class StormLayer {
   setLevel(game: Game): void {
     this.on = !!game.level.storm;
     this.volcanic = !!game.level.volcano;
+    setSun(game.level);
     this.l.sky.setLevel(game.level, this.l.scene.fog as THREE.Fog);
     const night = !!game.level.night;
     this.moon.visible = night;
@@ -108,8 +110,13 @@ export class StormLayer {
       this.l.hemi.intensity = this.base.hemi * 0.72;
       this.l.sun.intensity = this.base.sun * 0.5;
     } else if (!this.on) {
-      this.l.hemi.intensity = this.base.hemi;
-      this.l.sun.intensity = this.base.sun;
+      // Fair weather: the light of the hour.
+      const light = lightOf(game.level);
+      this.l.hemi.color.set(light.sky);
+      this.l.hemi.groundColor.set(light.ground);
+      this.l.sun.color.set(light.color);
+      this.l.hemi.intensity = this.base.hemi * light.hemi;
+      this.l.sun.intensity = this.base.sun * light.sun;
     }
     this.weather.set(this.on ? 'rain' : game.level.id === 'rb7' ? 'snow' : this.volcanic ? 'ash' : null);
     this.boltTime = Infinity;

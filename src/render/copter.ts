@@ -30,6 +30,10 @@ export interface CopterModel {
   fin: THREE.Object3D;
   /** The two pilots (the wreck leaves them out: they got away). */
   crew: THREE.Object3D;
+  /** The top of the instrument panel as the pilot sees it, shown only from his seat. */
+  console: THREE.Object3D;
+  /** The drawn outline of the hull, which from inside would frame every window in black. */
+  outline: THREE.Object3D[];
   /** Soot, dents and cracks, each shown above a damage level (percent). */
   damage: { mesh: THREE.Object3D; from: number }[];
   /** Mouths of the exhausts, where smoke and flames come out of a damaged engine. */
@@ -396,9 +400,11 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   body.add(cowl);
   // Outline in the ink of the paint underneath, with the same holes for the windows.
   const inkMat = new THREE.MeshBasicMaterial({ map: sheet.map, color: 0x241a2a, alphaTest: 0.5, side: THREE.BackSide });
+  const outline: THREE.Object3D[] = [];
   for (const g of [FUSELAGE.geometry(FUSELAGE_RECT, 48, 32, 0.55), COWL.geometry(COWL_RECT, 24, 20, 0.5)]) {
     const m = new THREE.Mesh(g, inkMat);
     m.userData.noOutline = true;
+    outline.push(m);
     body.add(m);
   }
   // Clear glass just under the frames.
@@ -432,6 +438,26 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   }
   for (const z of [-5, 5]) cabin.push(T(rodGeo([14, -8, z], [13.2, -2.6, z], 0.25, 6), 0x23252c), T(ball(0.6, 8, 6).translate(13.2, -2.3, z), 0x23252c));
   add(join(cabin), 0xffffff);
+  // What the pilot has before him, higher than the one that is seen from outside.
+  /** A lit patch on the panel: how far across and up it, its size, and how far it stands out. */
+  const dial = (z: number, up: number, w: number, h: number, color: number, out = 0.05) =>
+    T(block(0.2, h, w, 0.03).translate(-out, up, 0).rotateZ(-0.55).translate(18.52, 1.0, z), color, { glow: out ? 0.6 : 0.2 });
+  const console3d = part(
+    join([
+      T(block(4.6, 2.6, 15.6, 1).rotateZ(-0.1).translate(21.2, 0.3, 0), 0x262932),
+      T(block(2.4, 4.4, 14.6, 0.6).rotateZ(-0.55).translate(19.6, 0.4, 0), 0x343843),
+      ...[-5, -1.7, 1.7, 5].map((z) => dial(z, 0, 2.8, 2.5, 0x10151d, 0)),
+      // An artificial horizon, engine bars, a map with the copter on it, and lines of text.
+      dial(5, 0.5, 2.3, 1, 0x3f86b4), dial(5, -0.5, 2.3, 1, 0x7a5a38), dial(5, 0, 1.3, 0.14, 0xf2efe4, 0.12),
+      ...[0.7, 1.3, 1, 1.6].map((h, i) => dial(2.5 - i * 0.53, (h - 1.9) / 2, 0.3, h, i === 3 ? 0xd9a441 : 0x58b883)),
+      dial(-1.7, 0, 2.3, 2, 0x1f5c7c), dial(-1.5, -0.1, 1.1, 0.9, 0x4d8f4a, 0.09), dial(-1.4, 0, 0.25, 0.25, 0xf2efe4, 0.12),
+      ...[2, 1.3, 1.7, 0.9].map((w, i) => dial(-3.9 - w / 2, 0.75 - i * 0.48, w, 0.18, 0x58b883)),
+      ...[-3.35, 0, 3.35].map((z) => dial(z, 1.75, 0.36, 0.2, 0xe0503c, 0)),
+    ]),
+    0xffffff,
+  );
+  console3d.userData.noOutline = console3d.userData.noMerge = true;
+  console3d.visible = false;
   const crew = new THREE.Group();
   const evil = !!L.darkCrew;
   const seats = [[5, L.accent], [-5, L.stripe]] as const;
@@ -659,6 +685,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
   const arms = rotor.children.filter((c) => c.children.length > 0);
   finish(root, { joints: [body, rotor, ...arms, tailRotor, skids, fin, crew], skip: [...strobe, beacon], cell: 1.35, shade: 0.55 });
   if (boarded) board();
+  body.add(console3d);
   rotorDisc.castShadow = false;
   glass.castShadow = false;
   const dispose = () => {
@@ -669,7 +696,7 @@ export function buildCopter(L: Livery = RESCUE): CopterModel {
     sheets.delete(L.name);
     sheet.dispose();
   };
-  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, damage, exhausts, livery: L, dispose };
+  return { root, body, skids, rotor, tailRotor, rotorDisc, navLights: { strobe, beacon }, hoistTip, fin, crew, console: console3d, outline, damage, exhausts, livery: L, dispose };
 }
 
 const discs = new Map<number, THREE.CanvasTexture>();

@@ -17,19 +17,35 @@ import { buildBurntPalm, buildDebris, buildNozzle } from './models';
 
 /** World height of a full flame: the original sprite is 183 px tall. */
 const FLAME_SCALE = 0.75;
+/** Strength of the light of a full flame. */
+const GLOW = 9;
 
 interface FireView {
   root: THREE.Group;
-  glow: THREE.PointLight | null;
   /** Seconds of steam left after it went out. */
   steam: number;
 }
+
+/**
+ * Lamps that throw the light of the fires on what is round them. Every lamp
+ * costs on every pixel, so there are only a few, at the fires nearest to the
+ * copter. Their number never changes on a level: shaders are built for it.
+ */
+interface Lamp {
+  light: THREE.PointLight;
+  /** The fire it stands at, and how far it is faded in. */
+  fire: number;
+  level: number;
+}
+const LAMPS = { low: 0, medium: 2, high: 4 } as const;
+/** A lamp moves on only to a fire this much nearer, px. */
+const LAMP_STAY = 60;
 
 const RING_OFF = 0xffffff;
 const RING_ON = 0x4dff7c;
 
 /** Drawn over everything, so neither grass, slopes nor flames hide it; the dark rim shows it on sand and foam. */
-function buildAimRing(): { root: THREE.Group; color: THREE.MeshBasicMaterial } {
+export function buildAimRing(): { root: THREE.Group; color: THREE.MeshBasicMaterial } {
   const root = new THREE.Group();
   const part = (inner: number, outer: number, color: number, opacity: number, order: number) => {
     const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
@@ -46,6 +62,8 @@ function buildAimRing(): { root: THREE.Group; color: THREE.MeshBasicMaterial } {
 
 export class FireLayer {
   private fires: FireView[] = [];
+  private lamps: Lamp[] = [];
+  private quality: keyof typeof LAMPS = 'high';
   private nozzle: THREE.Group;
   private muzzle = new THREE.Vector3();
   /** Remake: a ring where the water lands, green when it lands on something that needs it. */
@@ -62,7 +80,7 @@ export class FireLayer {
   }
 
   /** New level or new attempt: what is left of a palm under each fire. */
-  build(fires: FireState[], lights: boolean): void {
+  build(fires: FireState[]): void {
     for (const f of this.fires) {
       this.scene.remove(f.root);
       f.root.traverse((n) => (n as THREE.Mesh).geometry?.dispose());
@@ -70,37 +88,71 @@ export class FireLayer {
     this.fires = fires.map((f, i) => {
       const root = new THREE.Group();
       root.position.set(f.x, f.y, f.z);
+      // On call: nothing to see before the first fire is reported.
+      root.visible = f.state !== 'out';
       // Level 6 flames burn on roofs and bare ground: a scorch mark instead of a palm.
       const palm = f.bare ? buildDebris(i) : buildBurntPalm(i + 3);
       if (!f.bare) palm.scale.setScalar(1.5);
       palm.rotation.y = i * 1.7;
       root.add(palm);
-      // A warm light on the ground near the copter's view is costly: only on high quality.
-      let glow: THREE.PointLight | null = null;
-      if (lights) {
-        glow = new THREE.PointLight(0xff8a2a, 2.5, 260, 1.6);
-        glow.position.set(0, 50, 0);
-        root.add(glow);
-      }
       this.scene.add(root);
-      return { root, glow, steam: 0 };
+      return { root, steam: 0 };
     });
+    this.setQuality(this.quality);
+  }
+
+  setQuality(q: keyof typeof LAMPS): void {
+    this.quality = q;
+    for (const l of this.lamps) this.scene.remove(l.light);
+    this.lamps = Array.from({ length: Math.min(LAMPS[q], this.fires.length) }, () => {
+      const light = new THREE.PointLight(0xff8a2a, 0, 280, 0.35);
+      this.scene.add(light);
+      return { light, fire: -1, level: 0 };
+    });
+  }
+
+  /** Keeps the lamps at the fires nearest to the copter, fading each one out before it moves. */
+  private shine(fires: FireState[], copter: { x: number; z: number }, time: number, dt: number): void {
+    if (!this.lamps.length) return;
+    const far = (i: number) => Math.hypot(fires[i].x - copter.x, fires[i].z - copter.z);
+    const lit = (i: number) => fires[i].state !== 'out' && fires[i].height * FLAME_SCALE > 1;
+    const wanted = fires
+      .map((_, i) => i)
+      .filter(lit)
+      .sort((a, b) => far(a) - (this.lamps.some((l) => l.fire === a) ? LAMP_STAY : 0) - far(b) + (this.lamps.some((l) => l.fire === b) ? LAMP_STAY : 0))
+      .slice(0, this.lamps.length);
+    const free = wanted.filter((i) => !this.lamps.some((l) => l.fire === i));
+    for (const l of this.lamps) {
+      const stay = wanted.includes(l.fire);
+      l.level = THREE.MathUtils.clamp(l.level + (stay ? dt : -dt) * 2.5, 0, 1);
+      if (!stay && l.level <= 0) l.fire = free.shift() ?? -1;
+      const f = fires[l.fire];
+      if (!f) {
+        l.light.intensity = 0;
+        continue;
+      }
+      const flicker = 1 + Math.sin(time * 17 + l.fire) * 0.12 + Math.sin(time * 31 + l.fire * 2) * 0.1;
+      l.light.position.set(f.x, f.y + 45, f.z);
+      l.light.intensity = GLOW * l.level * flicker * Math.min(1, Math.max(0, f.height * FLAME_SCALE) / 80);
+    }
   }
 
   update(fires: FireState[], hoseState: HoseState | null, copter: { x: number; y: number; z: number }, island: Island, aim: Game['hoseAim'], motion: Motion, time: number, dt: number): void {
     const fx = this.fx;
+    this.shine(fires, copter, time, dt);
     fires.forEach((f, i) => {
       const v = this.fires[i];
       if (!v) return;
+      if (f.x !== v.root.position.x || f.z !== v.root.position.z) {
+        v.root.position.set(f.x, f.y, f.z);
+        v.root.visible = true;
+        v.steam = 0;
+      }
       const h = Math.max(0, f.height) * FLAME_SCALE;
       const lit = f.state !== 'out' && h > 1;
       if (lit) {
         fx.fire(f.x, f.y, f.z, h, 21, dt, f.state === 'burning' ? 1 : 0.25);
         v.steam = 5;
-      }
-      if (v.glow) {
-        v.glow.visible = lit;
-        v.glow.intensity = (2 + Math.sin(time * 17 + i) * 0.3 + Math.sin(time * 31 + i * 2) * 0.25) * Math.min(1, h / 80);
       }
       // Embers dying: pale smoke, then a last wisp once it is out.
       if (f.state !== 'burning' && v.steam > 0) {

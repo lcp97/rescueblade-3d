@@ -192,6 +192,8 @@ export function buildHelipad(radius: number, isBase: boolean): PadModel {
   }
   root.add(part(join([...bits, ...net]), 0xffffff));
   finish(root, { joints: sock ? [sock] : [], skip: lights, receive: true, shade: 0.5, cell: 2.4 });
+  // Too small for a shadow anybody would miss, and each is a mesh of its own.
+  for (const l of lights) l.castShadow = false;
   root.add(top);
   return { root, lights, sock };
 }

@@ -174,6 +174,29 @@ export const AIR_LIFT: LevelDef = {
   call: 'The road is out and the boats cannot land, so it is up to you: four loads, four addresses. Gently, please.',
 };
 
+export const RESCUE_CALLS: LevelDef = {
+  ...PLAIN,
+  id: 'calls',
+  number: 22,
+  tag: 'Rescue calls',
+  name: 'On call',
+  script: 'calls',
+  endless: true,
+  completeText: 'Too many calls for one helicopter',
+  briefingHint:
+    'Swimmers, castaways, the injured and fires, <b>faster and faster</b>. The pointer shows who to help next, and for how much longer they can wait. ' +
+    'Tap the winch key for the cable guy, <b>hold it to spray</b>. Four fit in the cabin: a call is answered once everybody is at the base, ' +
+    'and the mechanics patch the copter up for each person you bring. <b>Five missed calls</b> and the shift is over.',
+  medals: { gold: { ticks: 1e9, damage: 1e9 }, silver: { ticks: 1e9, damage: 1e9 } },
+  medalText: { gold: 'Answer 16 calls in one shift.', silver: 'Answer 8 calls in one shift.' },
+  map: parseMap(LEVEL1_MAP_TEXT),
+  missionText: 'Answer as many calls as you can.\nHow long will you last?',
+  timeBonus: 0,
+  theme: 'tropical',
+  hose: true,
+  call: 'Good morning, RescueBlade. You are on call today. It is quiet so far, and it never stays that way.',
+};
+
 export const SCHOOL_SLALOM: LevelDef = {
   ...PLAIN,
   id: 's1',
@@ -258,7 +281,7 @@ export const SCHOOL_GLIDE: LevelDef = {
 
 export const BERMUDA: LevelDef[] = [DAY1, DAY2, DAY3, DAY4];
 export const SCHOOL: LevelDef[] = [SCHOOL_SLALOM, SCHOOL_MARKS, SCHOOL_LOAD, SCHOOL_GLIDE];
-export const EXTRA: LevelDef[] = [AIR_LIFT, ...SCHOOL];
+export const EXTRA: LevelDef[] = [RESCUE_CALLS, AIR_LIFT, ...SCHOOL];
 
 /** Everything that can be flown. */
 export const MISSIONS: LevelDef[] = [...LEVELS, ...BERMUDA, ...EXTRA];

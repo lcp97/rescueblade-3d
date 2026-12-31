@@ -42,8 +42,8 @@ export interface PickupState extends PickupSpot {
 }
 
 export interface SurvivorState extends SurvivorSpot {
-  /** Survivor.ls: #ONGROUND, #ONCABLE, #INCOPTER, then #HOME at the base; 'held' in an arm of the giant squid. */
-  state: 'waiting' | 'held' | 'cable' | 'aboard' | 'home';
+  /** Survivor.ls: #ONGROUND, #ONCABLE, #INCOPTER, then #HOME at the base; 'held' in an arm of the giant squid; 'idle' not in need of anything yet (see missions/calls.ts). */
+  state: 'waiting' | 'held' | 'cable' | 'aboard' | 'home' | 'idle';
   /** Consecutive ticks the man has been on him (grabCount). */
   grab: number;
   /** Remake: running to a copter that landed nearby. */
