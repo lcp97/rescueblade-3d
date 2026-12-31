@@ -103,6 +103,8 @@ export class ModelMaterial extends THREE.MeshToonMaterial {
       ${this.inside ? 'uniform vec3 uInside;' : ''}`,
     );
     f = f.replace('#include <color_fragment>', `#include <color_fragment>\n${SURFACE_COLOR}`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SURFACE_NORMAL}`);
+    // Contact shade painted beside a colour map: it tints like that of the merged models.
+    if (this.aoMap) f = f.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(0.22, 0.17, 0.3), vec3(1.0), texture2D(aoMap, vAoMapUv).r);');
     if (this.leafy) f = f.replace('#include <normal_fragment_begin>', '#undef DOUBLE_SIDED\n#include <normal_fragment_begin>');
     if (this.inside) f = f.replace('#include <color_fragment>', '#include <color_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = uInside;');
     f = f.replace(

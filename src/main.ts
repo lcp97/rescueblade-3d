@@ -2,6 +2,7 @@ import './style.css';
 import { Sound } from './audio/audio';
 import { Input } from './input/input';
 import { Governor } from './render/governor';
+import { loadCopter } from './render/copter';
 import { creaturesOf, loadCreatures } from './render/creature';
 import { loadMechanic } from './render/models/workshop';
 import { SceneView, snapshot, Snapshot } from './render/scene';
@@ -141,8 +142,19 @@ function changed(): void {
   if (quality() !== shown) getReady(applySettings);
   else applySettings();
 }
-// The animals of the first island, unless the connection is slow.
-await loadCreatures(creaturesOf(game.level), 2500);
+/** The helicopter itself: nothing flies without it, so a lost connection is tried again. */
+async function fetchCopter(): Promise<void> {
+  for (let wait = 1; ; wait = Math.min(8, wait * 2)) {
+    try {
+      return await loadCopter();
+    } catch {
+      loading.querySelector('span')!.textContent = 'No connection, trying again';
+      await new Promise((r) => setTimeout(r, wait * 1000));
+    }
+  }
+}
+// And the animals of the first island, unless the connection is slow.
+await Promise.all([fetchCopter(), loadCreatures(creaturesOf(game.level), 2500)]);
 const view = new SceneView(canvas, game, skins.equipped);
 let hud = new Hud(game);
 let prev: Snapshot = snapshot(game);

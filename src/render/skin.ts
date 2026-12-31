@@ -1,85 +1,127 @@
 import * as THREE from 'three';
 
 /**
- * Painted skins for lofted bodies (the helicopter's fuselage and cowling).
+ * Painted skins for the helicopter's fuselage, engine cowling and tail fin.
  *
- * A body is a row of rounded cross-sections along x. Its texture is unrolled:
- * across is x, down is the way round the section, from the belly up the port
- * side, over the roof and down the starboard side. The painter works in the
- * body's own side view (x, y), so windows, doors, stripes and lettering are
- * drawn as on a blueprint and land crisp on the curved surface.
+ * Their shapes come from Blender (scripts/make-copter.py), with an outline of
+ * each: rows of points round its sections. The texture is unrolled: across is
+ * x, down is the way round the section, from the belly up the port side, over
+ * the roof and down the starboard side. The painter works in the side view
+ * (x, y), so stripes, lettering and drawings are made as on a blueprint and
+ * land crisp on the curved surface.
  */
 
-/** x, half width, top, bottom, and roundness (2 = ellipse, 4 = rounded box). */
-export type Station = [number, number, number, number, number];
+/** Something to paint on, seen from the side: nose at x1, tail at x0. */
+export abstract class Body {
+  abstract readonly x0: number;
+  abstract readonly x1: number;
+  /** Its length as the sheet sees it, along the surface. */
+  abstract readonly length: number;
+  /** Share of the sheet at x, 0 at the tail .. 1 at the nose. */
+  abstract u(x: number): number;
+  /** Length in px from the roof's middle line down one side to the belly's. */
+  abstract girth(x: number): number;
+  /** Way round (0 roof .. 1 belly) of the point at height y on the side at x. */
+  abstract way(x: number, y: number): number;
+}
 
-export class Body {
+/** The outline of a shape as it comes from Blender, from the nose to the tail. */
+export interface Outline {
+  x: number[];
+  /** Share of the sheet, 0 at the nose. */
+  u: number[];
+  /** For each x: y and z of points from the roof to the belly, evenly spaced, in hundredths. */
+  rows: number[][];
+}
+
+/** A shape with round sections. */
+export class Shell extends Body {
   readonly x0: number;
   readonly x1: number;
+  readonly length: number;
+  private readonly girths: number[];
+  private readonly steps: number;
 
-  constructor(readonly stations: Station[]) {
-    this.x0 = stations[stations.length - 1][0];
-    this.x1 = stations[0][0];
+  constructor(private readonly o: Outline) {
+    super();
+    this.x1 = o.x[0];
+    this.x0 = o.x[o.x.length - 1];
+    this.steps = o.rows[0].length / 2 - 1;
+    this.girths = o.rows.map((r) => {
+      let l = 0;
+      for (let i = 2; i < r.length; i += 2) l += Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]) / 100;
+      return l;
+    });
+    // On the straight part behind the cabin the sheet runs evenly with x.
+    this.length = Math.abs(this.x0 / 2 - this.x0) / Math.abs(this.u(this.x0 / 2) - this.u(this.x0));
   }
 
-  /** Section at x: half width, top, bottom, roundness (Catmull-Rom between stations). */
-  at(x: number): [number, number, number, number] {
-    const s = this.stations;
-    x = Math.min(this.x1, Math.max(this.x0, x));
-    let i = 0;
-    while (i < s.length - 2 && x < s[i + 1][0]) i++;
-    const a = s[i];
-    const b = s[i + 1];
-    const p0 = s[Math.max(0, i - 1)];
-    const p3 = s[Math.min(s.length - 1, i + 2)];
-    const h = b[0] - a[0];
-    const t = (x - a[0]) / h;
-    const t2 = t * t;
-    const t3 = t2 * t;
-    const f = (k: number): number => {
-      const m0 = i === 0 ? b[k] - a[k] : ((b[k] - p0[k]) / (b[0] - p0[0])) * h;
-      const m1 = i === s.length - 2 ? b[k] - a[k] : ((p3[k] - a[k]) / (p3[0] - a[0])) * h;
-      return (2 * t3 - 3 * t2 + 1) * a[k] + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * b[k] + (t3 - t2) * m1;
-    };
-    return [Math.max(0.05, f(1)), f(2), f(3), f(4)];
+  /** The row before x, and how far x is on the way to the next. */
+  private row(x: number): [number, number] {
+    const { x: xs } = this.o;
+    let a = 0;
+    let b = xs.length - 1;
+    while (b - a > 1) {
+      const m = (a + b) >> 1;
+      if (xs[m] >= x) a = m;
+      else b = m;
+    }
+    return [a, Math.min(1, Math.max(0, (xs[a] - x) / (xs[a] - xs[b])))];
   }
 
-  /**
-   * Surface point at x and way round s: 0 is the middle of the roof, +1 the
-   * belly down the starboard side (+z), -1 the belly down the port side.
-   */
-  point(x: number, s: number, out = new THREE.Vector3()): THREE.Vector3 {
-    const [hw, top, bot, n] = this.at(x);
-    const a = s * Math.PI;
-    const c = Math.cos(a);
-    const q = Math.sin(a);
-    const y = (top + bot) / 2 + ((top - bot) / 2) * Math.sign(c) * Math.pow(Math.abs(c), 2 / n);
-    const z = hw * Math.sign(q) * Math.pow(Math.abs(q), 2 / n);
-    return out.set(x, y, z);
+  u(x: number): number {
+    const [i, t] = this.row(x);
+    return 1 - (this.o.u[i] + (this.o.u[i + 1] - this.o.u[i]) * t);
   }
 
-  /** Length in px from the roof's middle line down one side to the belly's. */
   girth(x: number): number {
-    const [hw, top, bot] = this.at(x);
-    return ((hw + (top - bot) / 2) / 2) * Math.PI;
+    const [i, t] = this.row(x);
+    return this.girths[i] + (this.girths[i + 1] - this.girths[i]) * t;
+  }
+
+  /** Surface point at x and way round s: 0 the middle of the roof, +1 the belly down the starboard side (+z), -1 down the port side. */
+  point(x: number, s: number, out = new THREE.Vector3()): THREE.Vector3 {
+    x = Math.min(this.x1, Math.max(this.x0, x));
+    const [i, t] = this.row(x);
+    // Past the belly it goes on up the other side.
+    if (Math.abs(s) > 1) s -= 2 * Math.sign(s);
+    const w = Math.abs(s) * this.steps;
+    const j = Math.min(this.steps - 1, Math.floor(w));
+    const f = w - j;
+    const at = (k: number) => {
+      const a = this.o.rows[i];
+      const b = this.o.rows[i + 1];
+      const p = a[j * 2 + k] + (a[j * 2 + 2 + k] - a[j * 2 + k]) * f;
+      const q = b[j * 2 + k] + (b[j * 2 + 2 + k] - b[j * 2 + k]) * f;
+      return (p + (q - p) * t) / 100;
+    };
+    return out.set(x, at(0), at(1) * (s < 0 ? -1 : 1));
   }
 
   /** Outward normal at (x, s), by differences. */
   normal(x: number, s: number): THREE.Vector3 {
-    const e = 0.004;
-    const dx = Math.min(0.4, (this.x1 - this.x0) * 0.01);
-    const u = this.point(Math.min(this.x1, x + dx), s).sub(this.point(Math.max(this.x0, x - dx), s));
-    const v = this.point(x, s + e).sub(this.point(x, s - e));
+    const u = this.point(x + 0.5, s).sub(this.point(x - 0.5, s));
+    const v = this.point(x, s + 0.03).sub(this.point(x, s - 0.03));
     const n = v.cross(u);
-    return n.lengthSq() > 1e-12 ? n.normalize() : new THREE.Vector3(Math.sign(x - (this.x0 + this.x1) / 2), 0, 0);
+    return n.lengthSq() > 1e-12 ? n.normalize() : new THREE.Vector3(1, 0, 0);
   }
 
-  /** Way round (0..1) of the point at height y on the side of the section at x. */
   way(x: number, y: number): number {
-    const [, top, bot, n] = this.at(x);
-    const hh = Math.max(0.05, (top - bot) / 2);
-    const k = Math.min(1, Math.max(-1, (y - (top + bot) / 2) / hh));
-    return Math.acos(Math.sign(k) * Math.pow(Math.abs(k), n / 2)) / Math.PI;
+    const [i, t] = this.row(x);
+    const a = this.o.rows[i];
+    const b = this.o.rows[i + 1];
+    const at = (j: number) => (a[j * 2] + (b[j * 2] - a[j * 2]) * t) / 100;
+    let lo = 0;
+    let hi = this.steps;
+    if (y >= at(0)) return 0;
+    if (y <= at(hi)) return 1;
+    while (hi - lo > 1) {
+      const m = (lo + hi) >> 1;
+      if (at(m) >= y) lo = m;
+      else hi = m;
+    }
+    const d = at(lo) - at(hi);
+    return (lo + (d > 1e-6 ? (at(lo) - y) / d : 0)) / this.steps;
   }
 
   /** Point on the side at height y (side +1 starboard, -1 port), pushed out by `lift`. */
@@ -87,44 +129,27 @@ export class Body {
     const s = this.way(x, y) * side;
     return this.point(x, s).addScaledVector(this.normal(x, s), lift);
   }
+}
 
-  /**
-   * The skin itself, with texture coordinates inside `rect`. `lift` moves it
-   * along the normals (glass just under the frames, an outline just outside).
-   */
-  geometry(rect: Rect, nx: number, na: number, lift = 0, from = this.x0, to = this.x1): THREE.BufferGeometry {
-    const pos: number[] = [];
-    const nor: number[] = [];
-    const uv: number[] = [];
-    const idx: number[] = [];
-    const p = new THREE.Vector3();
-    for (let i = 0; i <= nx; i++) {
-      // Closer sections towards both ends, where the body curves in.
-      const t = i / nx;
-      const x = from + (to - from) * (0.6 * t + 0.4 * (0.5 - 0.5 * Math.cos(t * Math.PI)));
-      for (let j = 0; j <= na; j++) {
-        const s = -1 + (2 * j) / na;
-        const n = this.normal(x, s);
-        this.point(x, s, p).addScaledVector(n, lift);
-        pos.push(p.x, p.y, p.z);
-        nor.push(n.x, n.y, n.z);
-        const [u, v] = rect.uv(x, s, this);
-        uv.push(u, v);
-      }
-    }
-    const w = na + 1;
-    for (let i = 0; i < nx; i++) {
-      for (let j = 0; j < na; j++) {
-        const a = i * w + j;
-        idx.push(a, a + 1, a + w, a + 1, a + w + 1, a + w);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    return g;
+/** A flat shape: each side of the sheet is its side view. */
+export class Flat extends Body {
+  readonly length: number;
+
+  constructor(readonly x0: number, readonly x1: number, readonly y0: number, readonly y1: number) {
+    super();
+    this.length = x1 - x0;
+  }
+
+  u(x: number): number {
+    return (x - this.x0) / this.length;
+  }
+
+  girth(): number {
+    return this.y1 - this.y0;
+  }
+
+  way(_x: number, y: number): number {
+    return (this.y1 - y) / (this.y1 - this.y0);
   }
 }
 
@@ -134,7 +159,12 @@ export class Rect {
 
   /** Texture coordinates of (x, s) of a body. */
   uv(x: number, s: number, body: Body): [number, number] {
-    return [this.x + (this.w * (x - body.x0)) / (body.x1 - body.x0), 1 - (this.y + this.h * (0.5 + s / 2))];
+    return this.at(body.u(x), s);
+  }
+
+  /** The same from the share of the length, 0 at the tail. */
+  at(u: number, s: number): [number, number] {
+    return [this.x + this.w * u, 1 - (this.y + this.h * (0.5 + s / 2))];
   }
 }
 
@@ -144,8 +174,6 @@ export interface Fill {
   gloss?: number;
   /** How much the paint shines by itself, 0..1 (paint over it without one and it stays). */
   glow?: number;
-  /** Cuts a hole: glass goes behind it. */
-  cut?: boolean;
   /** Draws the outline this wide instead of filling. */
   line?: number;
   sides?: number[];
@@ -162,14 +190,17 @@ export class Sheet {
   private readonly g: CanvasRenderingContext2D;
 
   constructor(readonly width: number, readonly height: number) {
-    const make = () => {
+    const make = (share: number) => {
       const cv = document.createElement('canvas');
-      cv.width = width;
-      cv.height = height;
-      return cv.getContext('2d')!;
+      cv.width = width * share;
+      cv.height = height * share;
+      const ctx = cv.getContext('2d')!;
+      ctx.scale(share, share);
+      return ctx;
     };
-    this.c = make();
-    this.g = make();
+    this.c = make(1);
+    // Gloss needs no fine detail.
+    this.g = make(0.5);
     this.map = new THREE.CanvasTexture(this.c.canvas);
     this.map.colorSpace = THREE.SRGBColorSpace;
     this.map.anisotropy = 8;
@@ -177,22 +208,19 @@ export class Sheet {
     this.gloss.anisotropy = 4;
   }
 
-  private style(f: Fill, scale: number, draw: (ctx: CanvasRenderingContext2D) => void): void {
+  /** Draws on the colour and the gloss, and only within `r`. */
+  private style(r: Rect, f: Fill, scale: number, draw: (ctx: CanvasRenderingContext2D) => void): void {
     for (const [ctx, col] of [
       [this.c, f.color],
       [this.g, f.gloss === undefined && f.glow === undefined ? undefined : `rgb(${Math.round((f.gloss ?? 0) * 255)},${Math.round((f.glow ?? 0) * 255)},0)`],
     ] as const) {
-      if (!col && !f.cut) continue;
+      if (!col) continue;
       ctx.save();
-      if (f.cut) {
-        if (ctx === this.g) {
-          ctx.restore();
-          continue;
-        }
-        ctx.globalCompositeOperation = 'destination-out';
-      }
+      ctx.beginPath();
+      ctx.rect(r.x * this.width, r.y * this.height, r.w * this.width, r.h * this.height);
+      ctx.clip();
       ctx.globalAlpha = f.alpha ?? 1;
-      ctx.fillStyle = ctx.strokeStyle = col ?? '#000';
+      ctx.fillStyle = ctx.strokeStyle = col;
       if (f.line) {
         ctx.lineWidth = f.line * scale;
         ctx.lineJoin = ctx.lineCap = 'round';
@@ -206,7 +234,7 @@ export class Sheet {
 
   /** Fills a rectangle of the sheet (shares of its size). */
   fill(r: Rect, f: Fill): void {
-    this.style(f, 1, (ctx) => {
+    this.style(r, f, 1, (ctx) => {
       ctx.beginPath();
       ctx.rect(r.x * this.width, r.y * this.height, r.w * this.width, r.h * this.height);
     });
@@ -214,7 +242,7 @@ export class Sheet {
 
   /** Pixels per px of the body, along x. */
   scale(body: Body, r: Rect): number {
-    return (r.w * this.width) / (body.x1 - body.x0);
+    return (r.w * this.width) / body.length;
   }
 
   private path(ctx: CanvasRenderingContext2D, body: Body, r: Rect, pts: P2[], way: (x: number, y: number) => number, closed: boolean): void {
@@ -223,7 +251,9 @@ export class Sheet {
     for (let i = 0; i < n; i++) {
       const [ax, ay] = pts[i];
       const [bx, by] = pts[(i + 1) % pts.length];
-      const k = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.8));
+      // Close steps near the tip of the nose, where the way round changes fast.
+      const tip = Math.max(ax, bx) > body.x1 - 2.5 && ax !== bx;
+      const k = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (tip ? 0.02 : 0.8)));
       for (let j = i === 0 ? 0 : 1; j <= k; j++) {
         const x = ax + ((bx - ax) * j) / k;
         const y = ay + ((by - ay) * j) / k;
@@ -235,17 +265,30 @@ export class Sheet {
     if (closed) ctx.closePath();
   }
 
-  /** A shape drawn in side view (x, y), on both sides unless `sides` says otherwise. */
-  side(body: Body, r: Rect, pts: P2[], f: Fill, closed = true): void {
-    for (const s of f.sides ?? [1, -1]) {
-      this.style(f, this.scale(body, r), (ctx) => this.path(ctx, body, r, pts, (x, y) => body.way(x, y) * s, closed));
+  /** Runs the lower edge of a part on past it, so that its neighbour on the sheet does not shine through. */
+  bleed(r: Rect): void {
+    for (const ctx of [this.c, this.g]) {
+      const { width, height } = ctx.canvas;
+      const y = (r.y + r.h) * height;
+      ctx.drawImage(ctx.canvas, r.x * width, y - 2, r.w * width, 1, r.x * width, y - 1, r.w * width, 5);
     }
   }
 
-  /** Frees the textures. */
+  /** A shape drawn in side view (x, y), on both sides unless `sides` says otherwise. */
+  side(body: Body, r: Rect, pts: P2[], f: Fill, closed = true): void {
+    for (const s of f.sides ?? [1, -1]) {
+      this.style(r, f, this.scale(body, r), (ctx) => this.path(ctx, body, r, pts, (x, y) => {
+        // Under the belly it runs over the edge, so that no line of what lies below is left there.
+        const w = body.way(x, y);
+        return (w > 0.999 ? 1.01 : w) * s;
+      }, closed));
+    }
+  }
+
   /** How many aircraft wear it. */
   users = 0;
 
+  /** Frees the textures. */
   dispose(): void {
     this.map.dispose();
     this.gloss.dispose();
@@ -254,7 +297,7 @@ export class Sheet {
   /** A shape drawn unrolled, in (x, way round): for the windscreen and the roof. */
   round(body: Body, r: Rect, pts: P2[], f: Fill, closed = true): void {
     for (const s of f.sides ?? [1, -1]) {
-      this.style(f, this.scale(body, r), (ctx) => this.path(ctx, body, r, pts, (_x, w) => w * s, closed));
+      this.style(r, f, this.scale(body, r), (ctx) => this.path(ctx, body, r, pts, (_x, w) => w * s, closed));
     }
   }
 
@@ -274,13 +317,14 @@ export class Sheet {
 
   /** Lettering on both sides, reading the right way round, centred at (x, y), `h` high. */
   text(body: Body, r: Rect, text: string, x: number, y: number, h: number, f: Fill & { font?: string; stretch?: number }): void {
-    const kx = this.scale(body, r);
+    // Local scale along the body.
+    const kx = (body.u(x + 0.5) - body.u(x - 0.5)) * r.w * this.width;
     for (const s of f.sides ?? [1, -1]) {
       const [u, v] = r.uv(x, body.way(x, y) * s, body);
       // Local scale down the side: pixels per px of height.
       const [, v1] = r.uv(x, body.way(x, y - 1) * s, body);
       const ky = Math.abs(v1 - v) * this.height;
-      this.style(f, 1, (ctx) => {
+      this.style(r, f, 1, (ctx) => {
         ctx.translate(u * this.width, (1 - v) * this.height);
         ctx.scale(s * kx * (f.stretch ?? 1), s * ky);
         ctx.font = `${f.font ?? '900 italic'} 10px "Arial Black", Arial, sans-serif`;
@@ -289,28 +333,6 @@ export class Sheet {
         ctx.scale(h / 10, h / 10);
         ctx.fillText(text, 0, 0.6);
         ctx.beginPath();
-      });
-    }
-  }
-
-  /** Row of rivets along a line in side view. */
-  rivets(body: Body, r: Rect, pts: P2[], gap: number, color: string, size = 0.13): void {
-    const k = this.scale(body, r);
-    for (const s of [1, -1]) {
-      this.style({ color }, 1, (ctx) => {
-        ctx.beginPath();
-        for (let i = 0; i < pts.length - 1; i++) {
-          const [ax, ay] = pts[i];
-          const [bx, by] = pts[i + 1];
-          const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / gap));
-          for (let j = 0; j < n; j++) {
-            const x = ax + ((bx - ax) * j) / n;
-            const y = ay + ((by - ay) * j) / n;
-            const [u, v] = r.uv(x, body.way(x, y) * s, body);
-            ctx.moveTo(u * this.width + size * k, (1 - v) * this.height);
-            ctx.arc(u * this.width, (1 - v) * this.height, size * k, 0, Math.PI * 2);
-          }
-        }
       });
     }
   }
@@ -336,14 +358,4 @@ export function rounded(pts: P2[], radius: number, steps = 4): P2[] {
     }
   }
   return out;
-}
-
-/** Grows (or shrinks) a polygon about its middle, for frames round windows. */
-export function grown(pts: P2[], by: number): P2[] {
-  const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
-  const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
-  return pts.map(([x, y]) => {
-    const l = Math.hypot(x - cx, y - cy) || 1;
-    return [x + ((x - cx) / l) * by, y + ((y - cy) / l) * by];
-  });
 }

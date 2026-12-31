@@ -27,10 +27,10 @@ const ids = await page.evaluate(async (wanted) => {
   const load = (path) => import(/* @vite-ignore */ path);
   // The very copy of Three.js that the game's modules use.
   const three = /from\s*"([^"]*three[^"]*)"/.exec(await (await fetch('/src/render/copter.ts')).text())[1];
-  const [THREE, { buildCopter }, { liveryOf }, { setSurfaceQuality }, { SKINS }] = await Promise.all(
-    [three, '/src/render/copter.ts', '/src/render/liveries.ts', '/src/render/surfaces.ts', '/src/sim/skins.ts'].map(load),
+  const [THREE, { buildCopter, loadCopter }, { liveryOf }, { setSurfaceQuality }, { SKINS }, { loadFigure }] = await Promise.all(
+    [three, '/src/render/copter.ts', '/src/render/liveries.ts', '/src/render/surfaces.ts', '/src/sim/skins.ts', '/src/render/figure.ts'].map(load),
   );
-  await setSurfaceQuality('high');
+  await Promise.all([setSurfaceQuality('high'), loadCopter(), loadFigure('pilot')]);
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setSize(960, 540, false);
   const scene = new THREE.Scene();
