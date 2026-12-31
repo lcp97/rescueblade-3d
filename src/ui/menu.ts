@@ -2,6 +2,9 @@ import { BonusGoal, BonusState } from '../sim/bonus';
 import { Daily, DailyResult } from '../sim/daily';
 import { LevelDef, LEVELS, levelUnlocked } from '../sim/level';
 import { BERMUDA, EXTRA, missionAfter, missionTag } from '../sim/missions';
+import type { Career } from '../sim/career';
+import { ARCHIPELAGO } from '../sim/missions/archipelagoMap';
+import { careerPage } from './career';
 import { buttons, escapeHtml, sheet } from './html';
 import { icon, medalIcon } from './icons';
 import { formatTicks, LevelRecord, loadRecords } from './save';
@@ -12,10 +15,11 @@ export function setUnlockAll(on: boolean): void {
   unlockAll = on;
 }
 
-/** The three sets of missions, one page of the main menu each. */
-export type MenuPage = 'levels' | 'bermuda' | 'extra';
+/** The sets of missions, and the career in the archipelago: one page of the main menu each. */
+export type MenuPage = 'levels' | 'career' | 'bermuda' | 'extra';
 const PAGES: [MenuPage, string][] = [
   ['levels', 'RescueBlade'],
+  ['career', 'Archipelago'],
   ['bermuda', 'Bermuda Triangle'],
   ['extra', 'More flying'],
 ];
@@ -24,7 +28,7 @@ export const isMenuPage = (s: string): s is MenuPage => PAGES.some(([id]) => id 
 
 /** The page a mission is on. */
 export function pageOf(level: LevelDef): MenuPage {
-  return BERMUDA.includes(level) ? 'bermuda' : EXTRA.includes(level) ? 'extra' : 'levels';
+  return level === ARCHIPELAGO ? 'career' : BERMUDA.includes(level) ? 'bermuda' : EXTRA.includes(level) ? 'extra' : 'levels';
 }
 
 /** The nine RescueBlade levels, as in the original menu (ChooseLevelButtons.ls). */
@@ -104,12 +108,14 @@ export interface Today {
   best?: DailyResult;
 }
 
-export function menuHtml(page: MenuPage, records: Record<string, LevelRecord>, freshSkins: number, today: Today, turned: boolean): string {
+export function menuHtml(page: MenuPage, records: Record<string, LevelRecord>, freshSkins: number, today: Today, career: Career, turned: boolean): string {
   const total = Object.values(records).reduce((sum, r) => sum + r.score, 0);
   const cards =
     page === 'levels'
       ? levelCards(records, !turned)
-      : page === 'bermuda'
+      : page === 'career'
+        ? careerPage(career, records[ARCHIPELAGO.id])
+        : page === 'bermuda'
         ? missionCards(BERMUDA, records)
         : card({
             action: 'daily',

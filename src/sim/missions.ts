@@ -1,5 +1,7 @@
 import { LEVELS, LevelDef, parseMap, withBase, LEVEL1_MAP_TEXT, LEVEL4_MAP_TEXT } from './level';
 
+import { ARCHIPELAGO } from './missions/archipelagoMap';
+
 /**
  * Remake: the missions beside the nine levels. The four days of Bermuda
  * Triangle, the sequel by the same authors, use its maps and the positions in
@@ -284,7 +286,7 @@ export const SCHOOL: LevelDef[] = [SCHOOL_SLALOM, SCHOOL_MARKS, SCHOOL_LOAD, SCH
 export const EXTRA: LevelDef[] = [RESCUE_CALLS, AIR_LIFT, ...SCHOOL];
 
 /** Everything that can be flown. */
-export const MISSIONS: LevelDef[] = [...LEVELS, ...BERMUDA, ...EXTRA];
+export const MISSIONS: LevelDef[] = [...LEVELS, ...BERMUDA, ...EXTRA, ARCHIPELAGO];
 
 export const missionById = (id: string): LevelDef | undefined => MISSIONS.find((m) => m.id === id);
 

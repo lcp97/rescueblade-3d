@@ -1,7 +1,7 @@
 import { solidsOf } from '../collide';
 import type { Controls } from '../copter';
 import type { Game, GameEvent } from '../game';
-import { rng } from '../island';
+import { Helipad, Isle, rng } from '../island';
 import type { Medal } from '../level';
 import { MissionScript, ScriptGoal, ScriptTarget } from '../script';
 
@@ -10,6 +10,26 @@ import { MissionScript, ScriptGoal, ScriptTarget } from '../script';
  * and faster and faster, each with only so much time. There is no end to them:
  * the shift is over once too many were missed, or the copter gives out.
  */
+export interface CallRules {
+  misses: number;
+  first: number;
+  every: readonly number[];
+  wait: readonly number[];
+  open: number;
+  people: number;
+  fires: number;
+  away: number;
+  apart: number;
+  pads: number;
+  offshore: readonly number[];
+  points: number;
+  sooner: number;
+  repair: number;
+  rest: number;
+  silver: number;
+  gold: number;
+}
+
 export const CALLS = {
   /** Calls that may be missed; with the last one the shift is over. */
   misses: 5,
@@ -38,9 +58,9 @@ export const CALLS = {
   rest: 150,
   silver: 8,
   gold: 16,
-} as const;
+} as const satisfies CallRules;
 
-export type CallKind = 'land' | 'sea' | 'group' | 'injured' | 'fire';
+export type CallKind = 'land' | 'sea' | 'group' | 'injured' | 'fire' | 'rig';
 
 export interface Call {
   kind: CallKind;
@@ -50,11 +70,24 @@ export interface Call {
   total: number;
   /** Everybody is off the ground, or the fire is out: the clock has stopped. */
   safe: boolean;
+  /** On duty in the archipelago: what it pays at most, and where it is. */
+  pay?: number;
+  place?: string;
 }
 
-const NAME: Record<CallKind, string> = { land: 'Survivor', sea: 'Swimmer', group: 'Shipwrecked crew', injured: 'Injured survivor', fire: 'Fire' };
+/** Where a call comes from. */
+export interface CallSpot {
+  x: number;
+  z: number;
+  /** One for each who calls, where the ground does not say how they stand (the deck of a rig). */
+  each?: { x: number; y: number; z: number }[];
+  pay?: number;
+  place?: string;
+}
 
-const clock = (ticks: number) => {
+export const NAME: Record<CallKind, string> = { land: 'Survivor', sea: 'Swimmer', group: 'Shipwrecked crew', injured: 'Injured survivor', fire: 'Fire', rig: 'Rig workers' };
+
+export const clock = (ticks: number) => {
   const s = Math.ceil(ticks / 30);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
@@ -65,22 +98,23 @@ export class CallsScript extends MissionScript {
   missed = 0;
   /** Calls so far. */
   count = 0;
-  private wait: number = CALLS.first;
-  private readonly rand: () => number;
+  protected wait: number;
+  protected readonly rand: () => number;
   /** Ticks each person or fire has been out of use. */
-  private readonly restP: number[];
-  private readonly restF: number[];
+  protected readonly restP: number[];
+  protected readonly restF: number[];
 
-  constructor(g: Game) {
+  constructor(g: Game, protected readonly rules: CallRules = CALLS) {
     super(g);
+    this.wait = rules.first;
     this.rand = rng((g.options.seed ?? 1) ^ 0xca115);
     // All who will ever call are made at the start: the renderer builds its models once.
     const under = { x: 0, y: -900, z: 0 };
     g.survivors.length = g.fires.length = 0;
-    for (let i = 0; i < CALLS.people; i++) g.survivors.push({ ...under, raft: false, state: 'idle', grab: 0 });
-    for (let i = 0; i < CALLS.fires; i++) g.fires.push({ ...under, height: 0, vel: 0, hits: 0, state: 'out' });
-    this.restP = g.survivors.map(() => CALLS.rest);
-    this.restF = g.fires.map(() => CALLS.rest);
+    for (let i = 0; i < rules.people; i++) g.survivors.push({ ...under, raft: false, state: 'idle', grab: 0 });
+    for (let i = 0; i < rules.fires; i++) g.fires.push({ ...under, height: 0, vel: 0, hits: 0, state: 'out' });
+    this.restP = g.survivors.map(() => rules.rest);
+    this.restF = g.fires.map(() => rules.rest);
   }
 
   step(_input: Controls, events: GameEvent[]): void {
@@ -92,7 +126,7 @@ export class CallsScript extends MissionScript {
     if (g.mission !== 'running') return;
     for (const c of [...this.calls]) this.follow(c, events);
     if (--this.wait > 0) return;
-    if (this.calls.filter((c) => !c.safe).length < CALLS.open) this.ring(events);
+    if (this.calls.filter((c) => !c.safe).length < this.rules.open) this.ring(events);
     // Ring again soon if nobody could.
     else this.wait = 60;
   }
@@ -126,55 +160,69 @@ export class CallsScript extends MissionScript {
     this.close(c, false, events, at);
   }
 
-  private close(c: Call, ok: boolean, events: GameEvent[], at: { x: number; y: number; z: number }): void {
+  protected close(c: Call, ok: boolean, events: GameEvent[], at: { x: number; y: number; z: number }): void {
     const { g } = this;
     this.calls.splice(this.calls.indexOf(c), 1);
     if (!ok) {
       this.missed++;
-      events.push({ type: 'callMissed', kind: c.kind, left: CALLS.misses - this.missed });
+      events.push({ type: 'callMissed', kind: c.kind, left: this.rules.misses - this.missed });
       return;
     }
     this.answered++;
-    if (c.kind !== 'fire') g.copter.damage = Math.max(0, g.copter.damage - CALLS.repair * c.who.length);
-    g.addPoints(CALLS.points + Math.round((CALLS.sooner * c.left) / c.total), at.x, at.y + 40, at.z, events);
+    if (c.kind !== 'fire') g.copter.damage = Math.max(0, g.copter.damage - this.rules.repair * c.who.length);
+    g.addPoints(this.rules.points + Math.round((this.rules.sooner * c.left) / c.total), at.x, at.y + 40, at.z, events);
     events.push({ type: 'callAnswered', kind: c.kind, answered: this.answered });
+  }
+
+  /** What happens next, with `free` people left to call; null when nobody can. */
+  protected draw(free: number): { kind: CallKind; n: number } {
+    const { rand } = this;
+    const roll = this.count === 0 ? 0 : rand();
+    const kind: CallKind = roll < 0.26 ? 'land' : roll < 0.48 ? 'sea' : roll < 0.62 ? 'injured' : roll < 0.74 && this.count > 5 && free > 1 ? 'group' : 'fire';
+    return { kind, n: kind === 'group' ? 2 + Math.floor(rand() * 2) : 1 };
+  }
+
+  /** The place of a fire that can burn at a spot, or -1. */
+  protected freeFire(_at: CallSpot): number {
+    return this.restF.findIndex((t) => t >= this.rules.rest);
   }
 
   /** A new emergency, somewhere else than the copter and the others. */
   private ring(events: GameEvent[]): void {
-    const { g, rand } = this;
-    const people = this.restP.map((t, i) => (t >= CALLS.rest ? i : -1)).filter((i) => i >= 0);
-    const fire = this.restF.findIndex((t) => t >= CALLS.rest);
-    const roll = this.count === 0 ? 0 : rand();
-    let kind: CallKind = roll < 0.26 ? 'land' : roll < 0.48 ? 'sea' : roll < 0.62 ? 'injured' : roll < 0.74 && this.count > 5 ? 'group' : 'fire';
-    if (kind === 'fire' && fire < 0) kind = 'land';
-    const n = kind === 'group' ? 2 + Math.floor(rand() * 2) : 1;
-    const spot = kind !== 'fire' && people.length < n ? null : this.spot(kind === 'sea' || kind === 'group');
-    if (!spot) {
+    const { g } = this;
+    const people = this.restP.map((t, i) => (t >= this.rules.rest ? i : -1)).filter((i) => i >= 0);
+    let { kind, n } = this.draw(people.length);
+    if (kind === 'fire' && !this.restF.some((t) => t >= this.rules.rest)) kind = 'land';
+    const spot = kind !== 'fire' && people.length < n ? null : this.spot(kind, n);
+    const fire = spot && kind === 'fire' ? this.freeFire(spot) : -1;
+    if (!spot || (kind === 'fire' && fire < 0)) {
       this.wait = 60;
       return;
     }
     const scale = ([from, by, least]: readonly number[]) => Math.round(Math.max(least, from * by ** this.count));
-    const total = scale(CALLS.wait);
-    this.wait = scale(CALLS.every);
+    const total = scale(this.rules.wait);
+    this.wait = scale(this.rules.every);
     this.count++;
-    const { x, z } = spot;
+    const { x, z, pay, place } = spot;
     if (kind === 'fire') {
       const y = g.island.terrainHeight(x, z);
       Object.assign(g.fires[fire], { x, y, z, height: 45, vel: 0, hits: 0, state: 'burning' });
-      this.calls.push({ kind, who: [fire], left: total, total, safe: false });
+      this.calls.push({ kind, who: [fire], left: total, total, safe: false, pay, place });
     } else {
-      const who = people.slice(0, n);
+      // The last ones on the list are the crew of the rig.
+      const who = kind === 'rig' ? people.slice(-n) : people.slice(0, n);
       who.forEach((i, k) => {
         const a = (k / n) * Math.PI * 2;
-        const px = x + (n > 1 ? Math.cos(a) * 17 : 0);
-        const pz = z + (n > 1 ? Math.sin(a) * 17 : 0);
+        const own = spot.each?.[k];
+        const px = own?.x ?? x + (n > 1 ? Math.cos(a) * 17 : 0);
+        const pz = own?.z ?? z + (n > 1 ? Math.sin(a) * 17 : 0);
         const raft = kind === 'sea' || kind === 'group';
         Object.assign(g.survivors[i], {
           x: px,
           z: pz,
-          y: raft ? -7 : g.island.terrainHeight(px, pz),
+          y: own ? own.y : raft ? -7 : g.island.terrainHeight(px, pz),
           raft,
+          roof: own ? true : undefined,
           state: 'waiting',
           grab: 0,
           running: false,
@@ -182,28 +230,36 @@ export class CallsScript extends MissionScript {
           injury: kind === 'injured' ? { left: total, total } : undefined,
         });
       });
-      this.calls.push({ kind, who, left: total, total, safe: false });
+      this.calls.push({ kind, who, left: total, total, safe: false, pay, place });
     }
-    events.push({ type: 'call', kind, number: this.count, x, z });
+    events.push({ type: 'call', kind, number: this.count, x, z, place, pay });
   }
 
-  private spot(sea: boolean): { x: number; z: number } | null {
+  protected spot(kind: CallKind, _n: number): CallSpot | null {
+    return this.spotOn(this.g.island.isles[0], kind === 'sea' || kind === 'group');
+  }
+
+  /** A place on an isle, or off its coast, where somebody can be helped. */
+  protected spotOn(isle: Isle, sea: boolean): { x: number; z: number } | null {
     const { g, rand } = this;
     const isl = g.island;
+    const { land } = isle;
     const busy = [
       ...g.survivors.filter((s) => s.state === 'waiting'),
       ...g.fires.filter((f) => f.state !== 'out'),
     ];
     const far = (o: { x: number; z: number }, x: number, z: number, d: number) => Math.hypot(o.x - x, o.z - z) > d;
     for (let i = 0; i < 80; i++) {
-      const t = rand() * isl.count;
-      const coast = isl.coastRadius(t);
-      const [a, b] = CALLS.offshore;
-      const [x, z] = isl.polar(t, sea ? coast + a + rand() * (b - a) : coast * (0.3 + rand() * 0.55));
+      const t = rand() * land.count;
+      const coast = land.coastRadius(t);
+      const [a, b] = this.rules.offshore;
+      const [lx, lz] = land.polar(t, sea ? coast + a + rand() * (b - a) : coast * (0.3 + rand() * 0.55));
+      const x = lx + isle.x;
+      const z = lz + isle.z;
       const y = isl.terrainHeight(x, z);
       if (sea ? y > -18 : y < 5) continue;
-      if (!far(g.copter, x, z, CALLS.away) || !busy.every((o) => far(o, x, z, CALLS.apart))) continue;
-      if (!isl.helipads.every((p) => far(p, x, z, CALLS.pads)) || !g.buoys.every((o) => far(o, x, z, 70))) continue;
+      if (!far(g.copter, x, z, this.rules.away) || !busy.every((o) => far(o, x, z, this.rules.apart))) continue;
+      if (!isl.helipads.every((p) => far(p, x, z, this.rules.pads)) || !g.buoys.every((o) => far(o, x, z, 70))) continue;
       // In the open, where a cable reaches them, and on ground they can stand on.
       if (solidsOf(isl).near(x, z).some((o) => !far(o, x, z, o.r + 22))) continue;
       if (isl.obstacles.some((o) => !far(o, x, z, Math.max(o.halfWidth, o.halfDepth) + 45))) continue;
@@ -214,38 +270,49 @@ export class CallsScript extends MissionScript {
   }
 
   get done(): boolean {
-    return this.missed >= CALLS.misses;
+    return this.missed >= this.rules.misses;
   }
 
   goals(): ScriptGoal[] {
-    const next = this.answered < CALLS.silver ? CALLS.silver : CALLS.gold;
+    const { silver, gold } = this.rules;
+    const next = this.answered < silver ? silver : gold;
     return [
       { icon: 'radio', label: 'Calls answered', have: this.answered, of: next },
-      { icon: 'clock', label: 'Calls missed', have: this.missed, of: CALLS.misses },
+      { icon: 'clock', label: 'Calls missed', have: this.missed, of: this.rules.misses },
     ];
   }
 
   /** The nearest call, unless another is about to run out; home once the cabin is full or nobody calls. */
   target(): ScriptTarget | null {
+    const { call, home } = this.next();
+    if (home) return { x: home.x, z: home.z, label: 'Back to base' };
+    return call && { x: call.at.x, z: call.at.z, label: `${NAME[call.v.kind]} ${clock(call.v.left)}` };
+  }
+
+  /** Where help is still needed for a call, if it is. */
+  siteOf(v: Call): { x: number; z: number } | undefined {
+    if (v.kind === 'fire') return this.g.fires[v.who[0]];
+    return v.who.map((i) => this.g.survivors[i]).find((s) => s.state === 'waiting');
+  }
+
+  protected next(): { call: { at: { x: number; z: number }; v: Call } | null; home: Helipad | null } {
     const { g } = this;
     const c = g.copter;
     const spots = this.calls
       .filter((v) => !v.safe && (v.kind === 'fire' || g.cabinFree > 0))
       .map((v) => {
-        const at = v.kind === 'fire' ? g.fires[v.who[0]] : v.who.map((i) => g.survivors[i]).find((s) => s.state === 'waiting');
+        const at = this.siteOf(v);
         return at && { at, v, cost: Math.hypot(at.x - c.x, at.z - c.z) + v.left * 0.45 };
       })
       .filter((s) => !!s)
       .sort((a, b) => a.cost - b.cost);
     const aboard = g.survivors.some((s) => s.state === 'aboard');
-    const base = g.island.helipads.find((p) => p.isBase);
-    if (aboard && base && (g.cabinFree <= 0 || !spots.length)) return { x: base.x, z: base.z, label: 'Back to base' };
-    const s = spots[0];
-    return s ? { x: s.at.x, z: s.at.z, label: `${NAME[s.v.kind]} ${clock(s.v.left)}` } : null;
+    const base = g.nearestBase();
+    return { call: spots[0] ?? null, home: aboard && base && (g.cabinFree <= 0 || !spots.length) ? base : null };
   }
 
   medal(): Medal {
-    return this.answered >= CALLS.gold ? 'gold' : this.answered >= CALLS.silver ? 'silver' : 'bronze';
+    return this.answered >= this.rules.gold ? 'gold' : this.answered >= this.rules.silver ? 'silver' : 'bronze';
   }
 }
 

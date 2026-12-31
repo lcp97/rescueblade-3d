@@ -685,8 +685,8 @@ body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 
   .panel.menu .total b { display: inline; margin-left: 6px; font-size: 26px; }
   .logo img { width: min(56vw, 24vh); margin: 0; }
   .board { position: static; flex: 1 1 auto; width: 100%; min-height: 440px; max-height: 800px; margin: 0; gap: 10px; }
-  .tabs { justify-content: center; padding: 0 4px; }
-  .tab { flex: 1 1 auto; padding-inline: 6px; font-size: clamp(16px, 4.4vw, 20px); }
+  .tabs { justify-content: center; gap: 5px; padding: 0 4px; }
+  .tab { flex: 1 1 auto; padding-inline: 4px; font-size: clamp(13px, 3.9vw, 20px); }
   .levels { gap: 10px; }
   .levels.extra { grid-template: repeat(3, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }
   .stars { font-size: 11px; gap: 1px; }
@@ -723,6 +723,10 @@ body.touch #radio { left: calc(var(--left) + 172px); right: calc(var(--right) + 
   #compass + #autorot, #autorot[hidden] + #border-warning { margin-top: 76px; }
   #toast { top: calc(var(--top) + 266px); font-size: 19px; }
   #hud:has(#autorot:not([hidden]), #border-warning:not([hidden])) #toast { top: calc(var(--top) + 370px); }
+  /* Five lines on the left leave no room beside them: the pointer goes below, clear of the map. */
+  #hud:has(#objectives li:nth-child(5)) .centre { top: calc(var(--top) + 190px); }
+  #hud:has(#objectives li:nth-child(5)) #compass { justify-self: start; margin-right: 0; }
+  #hud:has(#objectives li:nth-child(5)):has(#autorot:not([hidden]), #border-warning:not([hidden])) #toast { top: calc(var(--top) + 434px); }
   #touch { --stick: min(150px, 38vw); }
   #touch .tbtns { right: var(--right); bottom: calc(var(--bottom) + var(--stick) + 34px); }
   #touch .tbtns.top { right: auto; left: var(--left); top: auto; bottom: calc(var(--bottom) + var(--stick) + 44px); }

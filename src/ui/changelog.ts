@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'open-archipelago',
+    date: '2026-12-31',
+    title: 'The open archipelago',
+    text: 'A large new map with nine isles, three bases and an oil rig, on its own page of the menu. Answer calls from everywhere, earn money and ranks, and spend it on a longer cable, a bigger tank and one more seat.',
+  },
+  {
     id: 'rescue-calls',
     date: '2026-12-31',
     title: 'Rescue calls',

@@ -33,6 +33,7 @@ const TRACKS: Record<string, Track> = {
   c1: CABLE_GUY,
 };
 TRACKS.calls = TRACKS.rb4;
+TRACKS.duty = CABLE_GUY;
 
 export function trackOf(level: Pick<LevelDef, 'id'>): Track {
   return TRACKS[level.id] ?? HELIPADS;

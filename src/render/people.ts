@@ -546,11 +546,13 @@ const RIDER: FigureName = 'anna';
 /**
  * Who each survivor of a level is. Rig crews wear overalls and level 8 has
  * sailors; everybody else is on holiday. Another islander begins in each level.
+ * In the archipelago the rig's crew comes after the islanders, last in the list.
  */
 export function whoWaits(level: LevelDef, survivors: readonly { carrier?: number }[]): { role: Role; look: FigureName }[] {
   const rider = survivors.some((s) => s.carrier !== undefined);
   const role: Role = level.sea ? 'sailor' : level.oilRigStageX !== undefined ? 'rig' : 'islander';
   const crowd = (CROWDS[role] as readonly FigureName[]).filter((n) => !rider || n !== RIDER);
+  if (level.isles) return survivors.map((_, i) => (i < ISLANDERS.length ? { role: 'islander', look: ISLANDERS[i] } : { role: 'rig', look: RIG_CREW[(i - ISLANDERS.length) % RIG_CREW.length] }));
   let next = role === 'islander' ? level.number * 2 : 0;
   return survivors.map((s) => (s.carrier !== undefined ? { role: 'islander', look: RIDER } : { role, look: crowd[next++ % crowd.length] }));
 }

@@ -1,4 +1,5 @@
 import { missionById } from '../sim/missions';
+import { Career, mergeCareer, sanitizeCareer } from '../sim/career';
 import type { DailyResult } from '../sim/daily';
 import { MissionStats } from '../sim/game';
 import { Medal } from '../sim/level';
@@ -28,6 +29,7 @@ const FLAGS_KEY = 'rb3d_flags';
 const NEWS_KEY = 'rb3d_news';
 const DAILY_KEY = 'rb3d_daily';
 const SKINS_KEY = 'rb3d_skins';
+const CAREER_KEY = 'rb3d_career';
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -221,6 +223,14 @@ export function saveSkins(save: SkinSave): void {
   write(SKINS_KEY, save);
 }
 
+export function loadCareer(): Career {
+  return sanitizeCareer(read<Record<string, unknown>>(CAREER_KEY, {}));
+}
+
+export function saveCareer(c: Career): void {
+  write(CAREER_KEY, c);
+}
+
 export function formatTicks(ticks: number): string {
   const s = Math.round(ticks / 30);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -233,6 +243,7 @@ interface Backup {
   saved: string;
   records: Record<string, LevelRecord>;
   skins: SkinSave;
+  career?: Career;
   daily?: Record<string, unknown>;
   flags?: Record<string, boolean>;
 }
@@ -245,6 +256,7 @@ export function backupText(now = new Date()): string {
     saved: now.toISOString(),
     records: loadRecords(),
     skins: loadSkins(),
+    career: loadCareer(),
     daily: read<Record<string, unknown>>(DAILY_KEY, {}),
     flags: loadFlags(),
   };
@@ -271,7 +283,7 @@ export function mergeRecord(a: LevelRecord, b: LevelRecord, endless = false): Le
 
 /**
  * Adds a saved file to the progress in this browser: the better of the two
- * for every level, and the skins of both. False when the text is not a save of
+ * for every level, the further of the two careers, and the skins of both. False when the text is not a save of
  * this game. Options stay as they are: they suit the device.
  */
 export function restoreBackup(text: string): boolean {
@@ -297,6 +309,9 @@ export function restoreBackup(text: string): boolean {
       all: here.all,
     }),
   );
+
+  // A career is one story: the one that got further goes on.
+  saveCareer(mergeCareer(loadCareer(), sanitizeCareer(b.career)));
 
   if (b.daily && typeof b.daily === 'object' && typeof b.daily.date === 'string') {
     const { date } = b.daily as { date: string };

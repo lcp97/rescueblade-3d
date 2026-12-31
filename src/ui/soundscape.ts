@@ -1,5 +1,6 @@
 import type { OtherRotor, Sound } from '../audio/audio';
 import { Mix, mixOf } from '../audio/ambience';
+import { themeAt } from '../sim/archipelago';
 import { MENU_TRACK, trackOf } from '../audio/music';
 import type { Game } from '../sim/game';
 
@@ -80,7 +81,7 @@ export class Soundscape {
       const r = i % 2 ? 120 : 260;
       if (isl.terrainHeight(at.x + Math.cos(a) * r, at.z + Math.sin(a) * r) <= 0) sea += 1 / DIRECTIONS;
     }
-    const mix = mixOf(game.level, { height: at.y - Math.max(0, isl.terrainHeight(at.x, at.z)), sea });
+    const mix = mixOf({ ...game.level, theme: themeAt(isl, at.x, at.z) }, { height: at.y - Math.max(0, isl.terrainHeight(at.x, at.z)), sea });
     for (const k of Object.keys(mix) as (keyof Mix)[]) mix[k]! *= share;
     return mix;
   }

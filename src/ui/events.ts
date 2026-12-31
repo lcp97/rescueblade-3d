@@ -1,4 +1,6 @@
 import { Sound, SoundName } from '../audio/audio';
+import { money } from '../sim/career';
+import { NAME } from '../sim/missions/calls';
 import { LOADS } from '../sim/missions/cargo';
 import { Game, GameEvent } from '../sim/game';
 import type { Hud } from './hud';
@@ -54,11 +56,16 @@ export function missionEvent(e: GameEvent, { game, hud, sound, knock }: Stage): 
     // Rescue calls.
     case 'call':
       sound.play('bell', CHANNEL.voice, { volume: 0.7 });
-      hud.toast({ land: 'New call: survivor on the island', sea: 'New call: swimmer in trouble', group: 'New call: a crew in the water', injured: 'New call: somebody is hurt', fire: 'New call: fire!' }[e.kind]);
+      if (e.place) hud.toast(`${NAME[e.kind]}, ${e.place}: up to ${money(e.pay ?? 0)}`);
+      else hud.toast({ rig: 'New call: rig workers', land: 'New call: survivor on the island', sea: 'New call: swimmer in trouble', group: 'New call: a crew in the water', injured: 'New call: somebody is hurt', fire: 'New call: fire!' }[e.kind]);
       break;
     case 'callAnswered':
       sound.play('points', CHANNEL.points);
-      hud.toast(`Call answered! ${e.answered} so far`);
+      // On duty in the archipelago the pay says it.
+      if (game.level.script !== 'duty') hud.toast(`Call answered! ${e.answered} so far`);
+      break;
+    case 'paid':
+      hud.toast(`Call answered! You earn ${money(e.amount)}`);
       break;
     case 'callMissed':
       sound.play('fuel-low', CHANNEL.near);

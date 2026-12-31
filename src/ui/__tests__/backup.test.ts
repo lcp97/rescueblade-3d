@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { backupText, loadRecords, loadSkins, mergeRecord, restoreBackup, saveCompleted, saveSkins } from '../save';
+import { newCareer } from '../../sim/career';
+import { backupText, loadCareer, loadRecords, loadSkins, mergeRecord, restoreBackup, saveCareer, saveCompleted, saveSkins } from '../save';
 
 const stats = { ticks: 3000, damageTaken: 12, survivors: 2, gullsHit: 0, gullsCaught: 0, treasures: 0, minFuel: 100, arcs: 0, missileHits: 0, stolen: 0, inTime: 0, broken: 0, bites: 0 };
 
@@ -35,6 +36,18 @@ describe('progress in a file', () => {
     restoreBackup(file);
     expect(loadRecords().rb1).toMatchObject({ score: 4000, ticks: 2000, damage: 0, medal: 'silver', goals: 3 });
     expect(loadRecords().rb2.score).toBe(700);
+  });
+
+  test('the career that got further goes on, whole', () => {
+    saveCareer({ ...newCareer(), calls: 40, money: 700, upgrades: { cable: 2, tank: 1, seat: 0 } });
+    const file = backupText();
+    fresh();
+    saveCareer({ ...newCareer(), calls: 3, money: 9000 });
+    restoreBackup(file);
+    expect(loadCareer()).toMatchObject({ calls: 40, money: 700, upgrades: { cable: 2, tank: 1, seat: 0 } });
+    // An older save, from before there was a career, leaves it alone.
+    restoreBackup('{"game":"rescueblade-3d"}');
+    expect(loadCareer()).toMatchObject({ calls: 40, money: 700 });
   });
 
   test('anything else is turned away and changes nothing', () => {

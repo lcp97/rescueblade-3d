@@ -6,7 +6,7 @@ import type { LevelDef } from '../sim/level';
  * sky has an hour of its own. The sky's colours for each hour are in sky.ts.
  */
 
-export type Hour = 'day' | 'morning' | 'afternoon' | 'sunset' | 'winter' | 'overcast';
+export type Hour = 'day' | 'morning' | 'afternoon' | 'sunset' | 'winter' | 'overcast' | 'clear';
 
 const HOURS: Record<string, Hour> = {
   rb2: 'afternoon',
@@ -16,6 +16,7 @@ const HOURS: Record<string, Hour> = {
   b3: 'afternoon',
   c1: 'morning',
   calls: 'morning',
+  duty: 'clear',
 };
 
 export interface Daylight {
@@ -33,6 +34,7 @@ export interface Daylight {
 
 const LIGHT: Record<Hour, Daylight> = {
   day: { turn: 31, up: 57, color: 0xfff3d6, sky: 0xdff4ff, ground: 0x5c8a4a, sun: 1, hemi: 1 },
+  clear: { turn: 31, up: 50, color: 0xfff1d0, sky: 0xdff4ff, ground: 0x5c8a4a, sun: 1, hemi: 1 },
   morning: { turn: -28, up: 32, color: 0xffecc4, sky: 0xdcecff, ground: 0x5f8658, sun: 1, hemi: 0.94 },
   afternoon: { turn: 148, up: 27, color: 0xffdca0, sky: 0xe2e6f2, ground: 0x7a7c48, sun: 1.05, hemi: 0.86 },
   sunset: { turn: 200, up: 13, color: 0xffa660, sky: 0xcbb4d6, ground: 0x6e5648, sun: 1.1, hemi: 0.72 },

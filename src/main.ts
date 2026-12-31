@@ -8,9 +8,11 @@ import { SceneView, snapshot, Snapshot } from './render/scene';
 import { FeatTracker } from './sim/feats';
 import { MISSION, TICK_SECONDS } from './sim/constants';
 import { Game, GameEvent, GameMode, MissionStats } from './sim/game';
+import { bank, buy, Career, closeShift, kitOf, money, rankOf, RANKS, ShiftReport, UPGRADES } from './sim/career';
 import { betterOf, Daily, dailyFor, DailyResult, shareText, today } from './sim/daily';
 import { LEVEL1, LevelDef, Medal, medalFor } from './sim/level';
 import { missionById } from './sim/missions';
+import { DutyScript } from './sim/missions/duty';
 import { Radio } from './sim/radio';
 import { openChest, skinById } from './sim/skins';
 import { CHANGELOG, unseenNews } from './ui/changelog';
@@ -20,7 +22,7 @@ import { Soundscape } from './ui/soundscape';
 import { Hud } from './ui/hud';
 import { isMenuPage, MenuPage, pageOf, setUnlockAll } from './ui/menu';
 import {
-  backupText, canWear, EMPTY_RECORD, LevelRecord, levelRecord, loadDaily, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, restoreBackup, sanitizeSkins, saveCompleted, saveDaily,
+  backupText, canWear, EMPTY_RECORD, LevelRecord, levelRecord, loadCareer, loadDaily, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, restoreBackup, sanitizeSkins, saveCareer, saveCompleted, saveDaily,
   saveSeenNews, saveSkins, winSkin,
 } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
@@ -54,6 +56,10 @@ let menuPage: MenuPage = 'levels';
 const hints = new Hints();
 const settings = loadSettings();
 let skins = loadSkins();
+/** The pilot of the archipelago: money, rank and what the workshop has built in. */
+let career: Career = loadCareer();
+/** The shift being flown, until it is closed. */
+let shift: DutyScript | null = null;
 /** Watches the mission for the deeds that earn a secret skin. */
 let feats = new FeatTracker();
 /** Where Back goes from the controls page: the menu, the options or the pause panel. */
@@ -149,7 +155,7 @@ let restartArmedAt = -Infinity;
 const RESTART_WINDOW = 1500;
 let completeShownNext = false;
 /** Result of the mission just completed, saved at once and shown a little later. */
-let debrief: { score: number; stats: MissionStats; old: LevelRecord; nr: NewRecords; medal: Medal; chests: number } | null = null;
+let debrief: { score: number; stats: MissionStats; old: LevelRecord; nr: NewRecords; medal: Medal; chests: number; shift?: ShiftReport } | null = null;
 /** What the completed mission brought home, already saved, and the one on show (-1: none yet, count: all seen). */
 let prizes: Prize[] = [];
 let prizeAt = -1;
@@ -190,7 +196,7 @@ const DELIVER_SOUND = {
 function showMenu(): void {
   screen = 'menu';
   if (game.mission !== 'briefing' || game.mode !== 'mission' || daily) newGame('mission', level);
-  hud.showMenu(menuPage, loadRecords(), skins.fresh.length, todayInfo());
+  hud.showMenu(menuPage, loadRecords(), skins.fresh.length, todayInfo(), career);
 }
 
 /** Today's challenge and the best result in it. */
@@ -305,7 +311,11 @@ function onAction(action: string): void {
   } else if (action.startsWith('page:')) {
     const page = action.slice(5);
     if (isMenuPage(page)) menuPage = page;
-    hud.showMenu(menuPage, loadRecords(), skins.fresh.length, todayInfo());
+    hud.showMenu(menuPage, loadRecords(), skins.fresh.length, todayInfo(), career);
+  } else if (action.startsWith('buy:')) fit(action.slice(4));
+  else if (action === 'endshift') {
+    shift?.finish();
+    setPaused(false);
   } else if (action === 'daily') showDaily();
   else if (action === 'flydaily') {
     const info = todayInfo().daily;
@@ -371,6 +381,29 @@ function onAction(action: string): void {
   else if (action === 'again') restart();
 }
 
+/** Buys the next step of an upgrade, on the menu's page or at the end of a shift. */
+function fit(id: string): void {
+  const u = UPGRADES.find((v) => v.id === id);
+  if (!u || !buy(career, u.id)) return;
+  saveCareer(career);
+  sound.play('get-tools', 3);
+  if (screen === 'menu') hud.showMenu(menuPage, loadRecords(), skins.fresh.length, todayInfo(), career);
+  else showDebrief();
+  // The focus stays where it was, for the next one.
+  const list = [...document.querySelectorAll<HTMLButtonElement>('#panel .upgrade:not(:disabled)')];
+  (list.find((b) => b.dataset.action === `buy:${id}`) ?? list[0])?.focus();
+  hud.toast(`${u.name} fitted: ${u.show(u.steps[career.upgrades[u.id]])}`);
+}
+
+/** Closes the shift being flown, if any: its calls are in the bank already. */
+function endShift(wrecked = false): ShiftReport | undefined {
+  if (!shift) return undefined;
+  const report = closeShift(career, { calls: shift.answered, people: shift.people, pay: shift.earned }, wrecked);
+  shift = null;
+  saveCareer(career);
+  return report;
+}
+
 /** The player's progress as a file: shared on a phone, where a download is easily lost, saved elsewhere. */
 async function saveToFile(): Promise<void> {
   const file = new File([backupText()], `rescueblade-3d-${today()}.json`, { type: 'application/json' });
@@ -405,6 +438,7 @@ function loadFromFile(): void {
       return;
     }
     skins = loadSkins();
+    career = loadCareer();
     view.setSkin(skins.equipped);
     hud.toast('Progress added to this browser');
   };
@@ -503,6 +537,10 @@ function leaveGarage(): void {
 
 function showDebrief(): void {
   if (!debrief) return;
+  if (debrief.shift) {
+    hud.showShift(debrief.shift, career, game.mission === 'failed', debrief.shift.calls ? debrief.medal : null, prizes, prizeAt >= 0);
+    return;
+  }
   hud.showDebrief(debrief.score, debrief.stats, debrief.old, debrief.nr, debrief.medal, debrief.chests, prizes, prizeAt >= 0, !!daily);
 }
 
@@ -638,6 +676,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function newGame(m: GameMode, def: LevelDef = level, challenge: Daily | null = null): void {
+  // Left halfway: what was earned stays earned.
+  endShift();
   mode = m;
   level = def;
   daily = challenge;
@@ -651,6 +691,8 @@ function newGame(m: GameMode, def: LevelDef = level, challenge: Daily | null = n
     surprises: !!daily || settings.surprises,
     pro: settings.pro,
     windAngle: daily?.windAngle,
+    // The career counts in the archipelago only.
+    ...(level.script === 'duty' ? { kit: kitOf(career), rank: rankOf(career.calls) } : {}),
   });
   radio = new Radio(game);
   aired = 0;
@@ -692,9 +734,10 @@ function settle(): void {
     old = before ? { ...EMPTY_RECORD, ...before, completed: true } : EMPTY_RECORD;
     const best = !before || result.score > before.score;
     nr = { score: best, ticks: false, damage: false, survivors: false, medal: best, goals: 0 };
-  } else nr = saveCompleted(level.id, game.score, game.stats, medal, goals, settings.pro, level.endless);
+  } else if (shift && !shift.answered) nr = { score: false, ticks: false, damage: false, survivors: false, medal: false, goals: 0 }; // A shift without a call is none.
+  else nr = saveCompleted(level.id, game.score, game.stats, medal, goals, settings.pro, level.endless);
   const chests = game.stats.treasures + (level.gift ?? 0);
-  debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal, chests };
+  debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal, chests, shift: endShift(game.mission === 'failed') };
   collectPrizes(chests);
 }
 
@@ -840,10 +883,23 @@ function handle(events: GameEvent[]): void {
         break;
       case 'start':
         if (game.level.volcano) sound.play('help-me', 4);
+        shift = game.script instanceof DutyScript ? game.script : null;
         callIn([e]);
         hud.hidePanel();
         (document.activeElement as HTMLElement | null)?.blur();
         break;
+      case 'paid': {
+        const before = rankOf(career.calls);
+        bank(career, e.amount, e.people);
+        saveCareer(career);
+        const rank = rankOf(career.calls);
+        hud.addFloating(`+${money(e.amount)}`, e.x, e.y, e.z);
+        if (rank > before) {
+          sound.play('get-treasure', 5);
+          hud.toast(`Promoted to ${RANKS[rank].name}!`);
+        }
+        break;
+      }
       case 'points':
         hud.addFloating(`+${e.amount}`, e.x, e.y, e.z);
         break;
@@ -915,7 +971,7 @@ function handle(events: GameEvent[]): void {
         hud.toast(game.cabinFree > 0 ? 'Survivor on board!' : 'Cabin full: back to base!');
         break;
       case 'cabinFull':
-        hud.toast(`Cabin full (${game.cabinCount}/4): land at the base first`);
+        hud.toast(`Cabin full (${game.cabinCount}/${game.kit.seats}): land at the base first`);
         break;
       case 'survivorsHome':
         sound.play('points', 3);
