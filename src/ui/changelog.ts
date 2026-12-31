@@ -19,6 +19,36 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'rescue-calls',
+    date: '2026-12-31',
+    title: 'Rescue calls',
+    text: 'A new mode under More flying: emergencies keep coming in, faster and faster, on land and at sea. The shift lasts until your copter gives out or five calls go unanswered. How many can you save?',
+  },
+  {
+    id: 'take-the-seat',
+    date: '2026-12-31',
+    title: "Take the pilot's seat",
+    text: 'Change camera to look out of the cabin, and lean out of the door when the winch goes down. The view also widens as you speed up, and short film shots open and close each mission; Options turns those off.',
+  },
+  {
+    id: 'light-and-dark',
+    date: '2026-12-31',
+    title: 'Sunsets, mornings and a searchlight',
+    text: 'Levels now have their own time of day, and fires light up what is around them. In the storm and at night your copter has a searchlight that finds people for you: press L, or the left stick on a gamepad.',
+  },
+  {
+    id: 'music-and-sea',
+    date: '2026-12-31',
+    title: 'Music and the sound of the sea',
+    text: 'Every level has its music, and you can hear waves, birds, wind and rain around you. The rotor now sounds different when it works hard or is far away. Music and surroundings each have a volume in Options.',
+  },
+  {
+    id: 'keep-your-progress',
+    date: '2026-12-31',
+    title: 'Keep your progress safe',
+    text: 'In Options you can save your records, medals and skins to a file, and load them on another phone or computer. The game also runs lighter on high graphics, and updates download only what changed.',
+  },
+  {
     id: 'wild-things',
     date: '2026-12-23',
     title: 'New animals and monsters',

@@ -16,10 +16,11 @@ import { openChest, skinById } from './sim/skins';
 import { CHANGELOG, unseenNews } from './ui/changelog';
 import { missionEvent, missionLoops } from './ui/events';
 import { Hints } from './ui/hints';
+import { Soundscape } from './ui/soundscape';
 import { Hud } from './ui/hud';
 import { isMenuPage, MenuPage, pageOf, setUnlockAll } from './ui/menu';
 import {
-  canWear, EMPTY_RECORD, LevelRecord, levelRecord, loadDaily, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, sanitizeSkins, saveCompleted, saveDaily,
+  backupText, canWear, EMPTY_RECORD, LevelRecord, levelRecord, loadDaily, loadRecords, loadSeenNews, loadSkins, NewRecords, playedBefore, restoreBackup, sanitizeSkins, saveCompleted, saveDaily,
   saveSeenNews, saveSkins, winSkin,
 } from './ui/save';
 import { BindAction, DEFAULT_BINDINGS, loadSettings, loadTuning, saveSettings, saveTuning, Settings } from './ui/settings';
@@ -31,6 +32,7 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const loading = document.getElementById('loading')!;
 const input = new Input();
 const sound = new Sound(import.meta.env.BASE_URL);
+const soundscape = new Soundscape(sound);
 registerServiceWorker(import.meta.env.BASE_URL);
 /** How long to wait for models that are files, in ms: without them simpler ones stand in. */
 const PATIENCE = 6000;
@@ -110,9 +112,12 @@ function applySettings(): void {
   input.stickSensitivity = settings.stickSensitivity;
   sound.setVolume(settings.volume);
   sound.engineVolume = settings.engineVolume;
+  sound.setMusicVolume(settings.musicVolume);
+  sound.setAmbienceVolume(settings.ambienceVolume);
   hints.enabled = settings.hints && !input.touch.enabled;
   input.rumbleEnabled = settings.vibration;
   view.shakeEnabled = settings.shake;
+  view.shotsEnabled = settings.shots;
   if (!daily) game.windScale = settings.wind;
   shown = quality();
   view.setQuality(shown);
@@ -356,12 +361,54 @@ function onAction(action: string): void {
     hud.showOptions(settings, autoQuality);
     hud.toast('Tips will show again');
   }
+  else if (action === 'savefile') void saveToFile();
+  else if (action === 'loadfile') loadFromFile();
   else if (action === 'menu') {
     setPaused(false);
     showMenu();
   } else if (action === 'takeoff') handle(game.start());
   else if (action === 'resume') setPaused(false);
   else if (action === 'again') restart();
+}
+
+/** The player's progress as a file: shared on a phone, where a download is easily lost, saved elsewhere. */
+async function saveToFile(): Promise<void> {
+  const file = new File([backupText()], `rescueblade-3d-${today()}.json`, { type: 'application/json' });
+  if (input.touch.enabled && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (err) {
+      // Closed by the player: that is an answer too.
+      if ((err as Error).name === 'AbortError') return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  hud.toast('Progress saved to a file');
+}
+
+function loadFromFile(): void {
+  const pick = document.createElement('input');
+  pick.type = 'file';
+  // By name as well: some phones do not know the type of a .json file.
+  pick.accept = 'application/json,.json';
+  pick.onchange = async () => {
+    const file = pick.files?.[0];
+    if (!file) return;
+    // A save is a few kilobytes: anything large is something else.
+    if (file.size > 1e6 || !restoreBackup(await file.text())) {
+      hud.toast('That is not a RescueBlade 3D save');
+      return;
+    }
+    skins = loadSkins();
+    view.setSkin(skins.equipped);
+    hud.toast('Progress added to this browser');
+  };
+  pick.click();
 }
 
 function openWorkshop(): void {
@@ -631,6 +678,26 @@ function restart(): void {
   newGame(mode, level, daily);
 }
 
+/** The mission is over: saves the result right away, as closing the page during the fanfare must not lose the record. */
+function settle(): void {
+  const medal = game.script?.medal() ?? medalFor(level, game.stats.ticks, game.stats.damageTaken);
+  const goals = game.bonus.bits;
+  let old = levelRecord(level.id);
+  let nr: NewRecords;
+  if (daily) {
+    // The challenge has its own weather and its own table: it leaves the records alone.
+    const before = loadDaily(daily.date);
+    const result: DailyResult = { score: game.score, ticks: game.stats.ticks, damage: Math.round(game.stats.damageTaken), medal, goals, tries: 1 };
+    saveDaily(daily.date, betterOf(before, result));
+    old = before ? { ...EMPTY_RECORD, ...before, completed: true } : EMPTY_RECORD;
+    const best = !before || result.score > before.score;
+    nr = { score: best, ticks: false, damage: false, survivors: false, medal: best, goals: 0 };
+  } else nr = saveCompleted(level.id, game.score, game.stats, medal, goals, settings.pro, level.endless);
+  const chests = game.stats.treasures + (level.gift ?? 0);
+  debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal, chests };
+  collectPrizes(chests);
+}
+
 /** Camera shake, sparks and vibration for a knock (0 nudge .. 1 crash). */
 function knock(strength: number, sparks = true, at?: { x: number; y: number; z: number }): void {
   if (sparks) view.impact(strength, at);
@@ -865,26 +932,12 @@ function handle(events: GameEvent[]): void {
       case 'complete': {
         sound.play('mission-complete', 1);
         hud.showComplete(e.bonus, e.newBest);
-        // Save right away: closing the page during the fanfare must not lose the record.
-        const medal = game.script?.medal() ?? medalFor(level, game.stats.ticks, game.stats.damageTaken);
-        const goals = game.bonus.bits;
-        let old = levelRecord(level.id);
-        let nr: NewRecords;
-        if (daily) {
-          // The challenge has its own weather and its own table: it leaves the records alone.
-          const before = loadDaily(daily.date);
-          const result: DailyResult = { score: game.score, ticks: game.stats.ticks, damage: Math.round(game.stats.damageTaken), medal, goals, tries: 1 };
-          saveDaily(daily.date, betterOf(before, result));
-          old = before ? { ...EMPTY_RECORD, ...before, completed: true } : EMPTY_RECORD;
-          const best = !before || result.score > before.score;
-          nr = { score: best, ticks: false, damage: false, survivors: false, medal: best, goals: 0 };
-        } else nr = saveCompleted(level.id, game.score, game.stats, medal, goals, settings.pro);
-        const chests = game.stats.treasures + (level.gift ?? 0);
-        debrief = { score: game.score, stats: { ...game.stats }, old, nr, medal, chests };
-        collectPrizes(chests);
+        settle();
         break;
       }
       case 'failed':
+        // However a shift ends, what was done in it counts.
+        if (level.endless) settle();
         sound.play('mission-failed', 1);
         sound.setAlarm(false);
         if (e.reason === 'damage') {
@@ -901,13 +954,16 @@ function handle(events: GameEvent[]): void {
           sound.play('crash', 4);
           sound.play('splash', 5);
         } else {
-          hud.showFailed(e.reason);
+          if (level.endless) showDebrief();
+          else hud.showFailed(e.reason);
           failShown = true;
         }
         break;
     }
   }
 }
+
+const CAMERA_NAME = { chase: 'Chase camera', cabin: 'Cabin view', high: 'High camera', side: 'Side camera (classic)' } as const;
 
 let last = performance.now();
 let acc = 0;
@@ -928,9 +984,10 @@ function frame(now: number): void {
   const a = input.actions();
   if (a.start || a.camera || a.pause || a.mute || a.restart) sound.unlock();
   if (a.mute) hud.toast(sound.toggleMute() ? 'Sound off' : 'Sound on');
-  if (a.camera) {
-    const mode = view.nextCamera();
-    hud.toast(mode === 'chase' ? 'Chase camera' : mode === 'high' ? 'High camera' : 'Side camera (classic)');
+  if (a.camera) hud.toast(CAMERA_NAME[view.nextCamera()]);
+  if (a.light && screen === 'level' && !panelWasOpen) {
+    const lit = view.toggleSearchlight();
+    hud.toast(lit === null ? 'The searchlight is for the dark' : lit ? 'Searchlight on' : 'Searchlight off');
   }
 
   document.getElementById('hud')!.classList.toggle('menu', screen !== 'level' || !!view.garage);
@@ -972,14 +1029,15 @@ function frame(now: number): void {
   } else if (game.mission === 'failed') {
     if (!failShown && game.endTicks >= 60 && game.failReason) {
       failShown = true;
-      hud.showFailed(game.failReason);
+      if (level.endless) showDebrief();
+      else hud.showFailed(game.failReason);
     }
     if (game.endTicks >= nextFlames) {
       sound.play('flames', 6, { volume: 0.55 });
       nextFlames += 80;
     }
     // Mission.ls goes back to the briefing 200 ticks after a failure.
-    if (a.restart || (a.start && !a.confirm) || game.endTicks >= 200) restart();
+    if (a.restart || (!level.endless && ((a.start && !a.confirm) || game.endTicks >= 200))) restart();
   }
 
   if (!paused) {
@@ -1001,7 +1059,7 @@ function frame(now: number): void {
   const c = game.copter;
   // Remake: a siren while the damage is critical.
   sound.setAlarm(screen === 'level' && game.mission === 'running' && c.damage >= MISSION.highDamagePercent && c.damage < 100);
-  sound.setEngine(!view.garage && game.mission !== 'briefing' && c.fuel > 0 && c.damage < 100, Math.min(1, Math.abs(c.vy) / 5 + Math.hypot(c.vx, c.vz) / 12), game.level.underwater ? 'sub-engine' : 'engine');
+  soundscape.update({ game, playing: screen === 'level' && !view.garage, garage: !!view.garage, inside: view.inside, camera: view.camera.position }, paused ? 0 : dt);
   // Remake: the gale at the end of the map howls, and each gust shakes the gamepad or the phone.
   const gale = game.gale();
   const blown = screen === 'level' && !view.garage && game.mission !== 'briefing';
@@ -1039,7 +1097,7 @@ function frame(now: number): void {
   }
 
   // The workshop shows the helicopter beside the page.
-  if (view.garage) view.garage.free = hud.freeArea();
+  (view.garage ?? view).free = hud.freeArea();
   hints.update(game, paused ? 0 : dt);
   view.render(prev, cur, acc / TICK_SECONDS, paused ? 0 : dt);
   hud.update(dt, view.cameraYaw, (x, y, z) => view.project(x, y, z));

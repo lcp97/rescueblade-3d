@@ -188,13 +188,14 @@ export class Hud {
     $('obj-cabin-row').hidden = game.survivors.length === 0;
     // A rescue level: the survivors are the mission, not a bonus, and it ends at Rescue Control.
     const rescue = L.goal === 'rescue' || L.goal === 'plant' || L.goal === 'snow' || L.goal === 'warheads';
+    $('bonus-line').hidden = !L.timeBonus;
     $('obj-base').hidden = rescue || L.goal === 'fires' || L.goal === 'volcano';
     $('obj-survivors-row').classList.toggle('bonus', !rescue);
     $('obj-survivors-label').textContent = rescue ? `${L.peopleName ?? 'Survivors'} saved` : 'Bonus: survivors';
     this.displayDamage = game.copter.damage;
     if (rescue || L.goal === 'script') $('obj-base').hidden = true;
     if (L.goal === 'script') {
-      $('obj-survivors-row').hidden = game.survivors.length === 0;
+      $('obj-survivors-row').hidden = game.survivors.length === 0 || !!L.endless;
       $('obj-survivors-row').classList.remove('bonus');
       $('obj-survivors-label').textContent = `${L.peopleName ?? 'Survivors'} saved`;
     }
@@ -312,6 +313,8 @@ export class Hud {
         <div class="opts">
           ${range('volume', 'Volume', 0, 1, 0.05, pct)}
           ${range('engineVolume', 'Engine', 0, 1.5, 0.05, pct)}
+          ${range('musicVolume', 'Music', 0, 1, 0.05, pct)}
+          ${range('ambienceVolume', 'Sea, birds and weather', 0, 1.5, 0.05, pct)}
           ${check('radio', 'Radio calls from Rescue Control')}
         </div></section>
         <section><h2>Flying</h2>
@@ -330,12 +333,16 @@ export class Hud {
           </select><output id="quality-now">${s.quality === 'auto' ? `now: ${autoQuality}` : ''}</output></label>
           ${check('adaptive', 'Lower the resolution to keep it smooth')}
           ${check('shake', 'Camera shake')}
+          ${check('shots', 'Circle the copter before and after a mission')}
         </div></section>
         <section><h2>Help</h2>
         <div class="opts">
           ${check('hints', 'First-flight tips')}
           ${check('unlockAll', 'Unlock all levels')}
-        </div></section>`,
+        </div></section>
+        <section><h2>Your progress</h2>
+        <p class="note">Records, medals and skins live in this browser. Keep a copy, or take them to another device: loading a file adds to what is here and never takes anything away.</p>
+        <div class="row"><button class="btn" data-action="savefile">Save to a file</button><button class="btn" data-action="loadfile">Load from a file</button></div></section>`,
         buttons([['back', 'Back'], ['controls', 'Controls'], ['resethints', 'Show tips again']]),
       ),
     );
@@ -385,7 +392,7 @@ export class Hud {
     const panel = $('panel');
     panel.dataset.kind = 'complete';
     panel.className = 'panel complete enter';
-    panel.innerHTML = `<div class="banner"><h1>Mission complete</h1><p class="lead">${this.game.level.completeText}</p>
+    panel.innerHTML = `<div class="banner"><h1>${this.game.level.endless ? 'Shift over' : 'Mission complete'}</h1><p class="lead">${this.game.level.completeText}</p>
       <p>${this.game.level.timeBonus ? `Time bonus <b>${bonus}</b>` : ''}${newBest ? '<b class="new">New hi-score</b>' : ''}</p></div>`;
     panel.hidden = false;
   }
@@ -406,7 +413,7 @@ export class Hud {
     const rows: [string, string, string][] = [
       ['Score', String(score) + badge(nr.score), old.score ? String(old.score) : '-'],
       ['Time', formatTicks(stats.ticks) + badge(nr.ticks), old.ticks ? formatTicks(old.ticks) : '-'],
-      ['Damage taken', `${Math.round(stats.damageTaken)}%` + badge(nr.damage), old.damage >= 0 ? `${old.damage}%` : '-'],
+      ...((g.level.endless ? [] : [['Damage taken', `${Math.round(stats.damageTaken)}%` + badge(nr.damage), old.damage >= 0 ? `${old.damage}%` : '-']]) as [string, string, string][]),
       ...((g.level.goal === 'pads-buoys'
         ? [
             ['Bell buoys', `${g.buoys.filter((b) => b.rung).length}/${g.buoys.length}`, ''],
@@ -431,12 +438,12 @@ export class Hud {
                     ['Radio masts up', `${g.towers.filter((t) => t.state === 'up').length}/${g.towers.length}`, ''],
                   ]
                 : g.script
-                ? g.script.goals().map((o) => [o.label, `${o.have}/${o.of}`, ''])
+                ? g.script.goals().map((o) => [o.label, g.level.endless ? String(o.have) : `${o.have}/${o.of}`, ''])
                 : []) as [string, string, string][]),
       ...((g.survivors.length
-        ? [[`${g.level.peopleName ?? 'Survivors'} saved`, `${stats.survivors}/${g.survivors.length}` + badge(nr.survivors), String(old.survivors)]]
+        ? [[`${g.level.peopleName ?? 'Survivors'} saved`, (g.level.endless ? String(stats.survivors) : `${stats.survivors}/${g.survivors.length}`) + badge(nr.survivors), String(old.survivors)]]
         : []) as [string, string, string][]),
-      ...((g.survivors.some((s) => s.injury)
+      ...((g.survivors.some((s) => s.injury) && !g.level.endless
         ? [['Injured home in time', `${stats.inTime}/${g.survivors.filter((s) => s.injury).length}`, '']]
         : []) as [string, string, string][]),
       ...((g.level.tag && !chests ? [] : [['Treasure chests', `${chests}/${Math.max(chests, g.pickups.filter((p) => p.kind === 'treasure').length)}`, '']]) as [string, string, string][]),
@@ -446,7 +453,7 @@ export class Hud {
     this.panel(
       'debrief',
       sheet(
-        `<div class="award">${medalIcon(medal)}<div><h1>Mission complete</h1>
+        `<div class="award">${medalIcon(medal)}<div><h1>${g.level.endless ? 'Shift over' : 'Mission complete'}</h1>
         <p class="lead">${MEDAL_NAME[medal]} medal${nr.medal && old.medal ? ' <b class="new">New best</b>' : ''}</p>
         <p class="note">${next}</p></div></div>`,
         `<table class="stats"><thead><tr><th></th><th>This flight</th><th>Record</th></tr></thead><tbody>
@@ -595,8 +602,8 @@ export class Hud {
       d.text(`obj-script-${i}-label`, o.label);
       d.text(`obj-script-${i}`, o.of > 1 ? `${o.have}/${o.of}` : '');
       // The film is a stock that runs out, not a goal to reach.
-      d.cls(`obj-script-${i}-row`, 'done', o.icon !== 'film' && o.have >= o.of);
-      d.cls(`obj-script-${i}-row`, 'full', o.icon === 'film' && o.have <= 2);
+      d.cls(`obj-script-${i}-row`, 'done', o.icon !== 'film' && !g.level.endless && o.have >= o.of);
+      d.cls(`obj-script-${i}-row`, 'full', (o.icon === 'film' && o.have <= 2) || (o.icon === 'clock' && o.of - o.have <= 2));
     });
     d.text('obj-nuts', String(g.hose.nuts));
     d.cls('obj-nuts-row', 'full', g.hose.nuts > 0);
@@ -1012,6 +1019,7 @@ const GAMEPAD_HELP = `<ul class="pad-help">${[
   ['B', 'brake'],
   ['X', 'winch'],
   ['Y', 'change camera'],
+  ['Left stick press', 'searchlight'],
   ['Start', 'pause'],
   ['Select', 'restart'],
 ]
@@ -1033,6 +1041,7 @@ function controlsHelp(pro: boolean): string {
     [k('winch'), 'winch: tap to lower / wind in; hold to hover and spray'],
     [k('brake'), 'brake'],
     [k('camera'), 'change camera'],
+    [k('light'), 'searchlight, when it is dark'],
     [k('mute'), 'sound on / off'],
     [k('pause'), 'pause'],
     [k('help'), 'this help (pauses)'],

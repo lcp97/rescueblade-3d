@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { LevelDef } from '../sim/level';
+import { Hour, hourOf, SUN } from './daylight';
 import { BANK_HEIGHT, BANK_TOP, BANK_WIDTH, cloudBanks, Coast, OUTLINE_SIZE, outlines } from './horizon';
 import { layerIndex, TEX } from './surfaces';
 
@@ -31,8 +32,8 @@ interface SkyLook {
   land: { light: number; shade: number; haze: number };
   /** Banks of cloud: colour in the light, in the shade, and how solid they are. */
   cloud: { light: number; shade: number; cover: number };
-  /** Light low in the sky on the side of `from`, and how brightly it glints on the sea. */
-  glow: { color: number; strength: number; glint: number; from: THREE.Vector3 };
+  /** Light low in the sky on the side of `from`, how brightly it glints on the sea, and the colour of the sun where it is low enough to be seen. */
+  glow: { color: number; strength: number; glint: number; from: THREE.Vector3; disc?: number };
   /** 0..1 each: stars, lights on the coast, squalls of rain, fire in the far volcanoes, snow on the coast. */
   stars?: number;
   lights?: number;
@@ -41,8 +42,7 @@ interface SkyLook {
   snow?: number;
 }
 
-/** Where the light comes from: the sun of scene.ts, and the moon of storm.ts. */
-const SUN = new THREE.Vector3(500, 900, 300).normalize();
+/** Where the light comes from at night: the moon of storm.ts. */
 export const MOON = new THREE.Vector3(-5200, 2300, -4200);
 const MOON_DIR = MOON.clone().normalize();
 
@@ -142,6 +142,54 @@ const DEEP: SkyLook = {
   glow: { color: 0x000000, strength: 0, glint: 0, from: SUN },
 };
 
+/** The open sky at other hours than noon. */
+const SKIES: Partial<Record<Hour, SkyLook>> = {
+  morning: {
+    ...DAY,
+    top: 0x4a9ade,
+    mid: 0xa9d3ee,
+    haze: 0xf6ead2,
+    sea: 0x1f8fb4,
+    cloud: { light: 0xfffaf0, shade: 0xb3bfd8, cover: 1 },
+    glow: { color: 0xffe0a4, strength: 0.32, glint: 0.18, from: SUN },
+  },
+  afternoon: {
+    ...DAY,
+    top: 0x4a8fd0,
+    mid: 0xb4cbdc,
+    haze: 0xf7dfb4,
+    sea: 0x2a86a2,
+    land: { light: 0x93a056, shade: 0x3a5c60, haze: 0.16 },
+    cloud: { light: 0xfff0d2, shade: 0xb2a9ba, cover: 1 },
+    glow: { color: 0xffc56a, strength: 0.42, glint: 0.3, from: SUN },
+  },
+  sunset: {
+    ...DAY,
+    top: 0x34508f,
+    mid: 0xa67fa4,
+    haze: 0xf6a878,
+    sea: 0x3a5b80,
+    fog: [1300, 4000],
+    lanes: 0.8,
+    land: { light: 0x7a5a5c, shade: 0x40385c, haze: 0.14 },
+    cloud: { light: 0xffbd8a, shade: 0x7c5d88, cover: 1 },
+    glow: { color: 0xff8a3c, strength: 0.55, glint: 0.75, from: SUN, disc: 0xffe2a8 },
+  },
+  winter: ARCTIC,
+  overcast: {
+    ...DAY,
+    top: 0x8fa4b4,
+    mid: 0xb0bfc8,
+    haze: 0xd3dbdc,
+    sea: 0x3f7f90,
+    fog: [1200, 3800],
+    lanes: 0.8,
+    land: { light: 0x6c8468, shade: 0x3a565c, haze: 0.22 },
+    cloud: { light: 0xe2e7e9, shade: 0x8b98a4, cover: 1 },
+    glow: { color: 0xe8ecec, strength: 0.08, glint: 0, from: SUN },
+  },
+};
+
 function lookOf(level: LevelDef): SkyLook {
   if (level.underwater) return DEEP;
   if (level.script === 'tornado') return TWISTER;
@@ -149,7 +197,7 @@ function lookOf(level: LevelDef): SkyLook {
   if (level.theme === 'snow') return ARCTIC;
   if (level.night) return NIGHT;
   if (level.storm) return STORM;
-  return DAY;
+  return SKIES[hourOf(level) ?? 'day'] ?? DAY;
 }
 
 /** Uniforms shared by the dome and the sea. */
@@ -264,6 +312,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uSqualls;
   uniform float uFire;
   uniform float uSnow;
+  uniform vec3 uDisc;
   varying vec3 vDir;
   ${SEA_HAZE}
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -300,6 +349,13 @@ const FRAGMENT = /* glsl */ `
       float bank = texture(uTex, vec3(high.yx * 0.23 + 0.37, ${layerIndex('cirrus')}.0)).w;
       float veil = min(wisp * 0.8 + bank * 0.45, 1.0) * smoothstep(0.02, 0.22, up);
       col = mix(col, mix(col, vec3(max(col.r, max(col.g, col.b))), 0.75) * 1.08, veil);
+
+      if (uDisc.r > 0.0) {
+        // The low sun, in a wide bloom of its own light.
+        float s = dot(dir, uGlowDir);
+        col += uGlow * (pow(max(s, 0.0), 60.0) * 0.7 + pow(max(s, 0.0), 700.0) * 0.8);
+        col = mix(col, uDisc * 1.15, smoothstep(0.99945, 0.9996, s));
+      }
 
       // Banks of cloud standing round the horizon, drifting very slowly.
       if (up < ${BANK_TOP.toFixed(2)}) {
@@ -403,6 +459,7 @@ export class Sky {
         uSqualls: { value: 0 },
         uFire: { value: 0 },
         uSnow: { value: 0 },
+        uDisc: color(),
       },
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
@@ -439,6 +496,7 @@ export class Sky {
     u.uSqualls.value = look.squalls ?? 0;
     u.uFire.value = look.fire ?? 0;
     u.uSnow.value = look.snow ?? 0;
+    u.uDisc.value.set(look.glow.disc ?? 0);
 
     // Every level has a coast of its own.
     const data = Uint16Array.from(outlines(look.coast, level.number), THREE.DataUtils.toHalfFloat);

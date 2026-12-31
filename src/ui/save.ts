@@ -1,3 +1,4 @@
+import { missionById } from '../sim/missions';
 import type { DailyResult } from '../sim/daily';
 import { MissionStats } from '../sim/game';
 import { Medal } from '../sim/level';
@@ -106,13 +107,13 @@ export interface NewRecords {
 }
 
 /** Saves a completed mission; returns which records it broke. `goals`: the bonus goals reached, one bit each. */
-export function saveCompleted(id: string, score: number, stats: MissionStats, medal: Medal, goals = 0, pro = false): NewRecords {
+export function saveCompleted(id: string, score: number, stats: MissionStats, medal: Medal, goals = 0, pro = false, endless = false): NewRecords {
   const all = loadRecords();
   const old = { ...EMPTY_RECORD, ...all[id] };
   const damage = Math.round(stats.damageTaken);
   const nr: NewRecords = {
     score: score > old.score,
-    ticks: !old.ticks || stats.ticks < old.ticks,
+    ticks: !old.ticks || (endless ? stats.ticks > old.ticks : stats.ticks < old.ticks),
     damage: old.damage < 0 || damage < old.damage,
     survivors: stats.survivors > old.survivors,
     medal: !old.medal || MEDAL_RANK[medal] > MEDAL_RANK[old.medal],
@@ -223,4 +224,89 @@ export function saveSkins(save: SkinSave): void {
 export function formatTicks(ticks: number): string {
   const s = Math.round(ticks / 30);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** What a file with the player's progress looks like. */
+interface Backup {
+  game: 'rescueblade-3d';
+  version: 1;
+  saved: string;
+  records: Record<string, LevelRecord>;
+  skins: SkinSave;
+  daily?: Record<string, unknown>;
+  flags?: Record<string, boolean>;
+}
+
+/** Everything the player has reached, as text for a file. */
+export function backupText(now = new Date()): string {
+  const b: Backup = {
+    game: 'rescueblade-3d',
+    version: 1,
+    saved: now.toISOString(),
+    records: loadRecords(),
+    skins: loadSkins(),
+    daily: read<Record<string, unknown>>(DAILY_KEY, {}),
+    flags: loadFlags(),
+  };
+  return JSON.stringify(b, null, 1);
+}
+
+/** The best of two records of the same level. */
+export function mergeRecord(a: LevelRecord, b: LevelRecord, endless = false): LevelRecord {
+  const least = (x: number, y: number, none: number) => (x === none ? y : y === none ? x : Math.min(x, y));
+  const out: LevelRecord = {
+    score: Math.max(a.score, b.score),
+    ticks: endless ? Math.max(a.ticks, b.ticks) : least(a.ticks, b.ticks, 0),
+    damage: least(a.damage, b.damage, -1),
+    survivors: Math.max(a.survivors, b.survivors),
+    completed: a.completed || b.completed,
+  };
+  const medal = (a.medal ? MEDAL_RANK[a.medal] : 0) >= (b.medal ? MEDAL_RANK[b.medal] : 0) ? a.medal : b.medal;
+  if (medal) out.medal = medal;
+  const goals = (a.goals ?? 0) | (b.goals ?? 0);
+  if (goals) out.goals = goals;
+  if (a.pro || b.pro) out.pro = true;
+  return out;
+}
+
+/**
+ * Adds a saved file to the progress in this browser: the better of the two
+ * for every level, and the skins of both. False when the text is not a save of
+ * this game. Options stay as they are: they suit the device.
+ */
+export function restoreBackup(text: string): boolean {
+  let b: Partial<Backup> | null = null;
+  try {
+    b = JSON.parse(text) as Partial<Backup>;
+  } catch {
+    return false;
+  }
+  if (!b || typeof b !== 'object' || b.game !== 'rescueblade-3d') return false;
+  const records = loadRecords();
+  for (const [id, r] of Object.entries(sanitizeRecords(b.records))) records[id] = records[id] ? mergeRecord(records[id], r, missionById(id)?.endless) : r;
+  write(RECORDS_KEY, records);
+
+  const here = loadSkins();
+  const theirs = sanitizeSkins(b.skins);
+  const gained = theirs.owned.filter((id) => !here.owned.includes(id));
+  saveSkins(
+    sanitizeSkins({
+      owned: [...here.owned, ...gained],
+      fresh: [...here.fresh, ...theirs.fresh.filter((id) => gained.includes(id))],
+      equipped: here.equipped === DEFAULT_SKIN ? theirs.equipped : here.equipped,
+      all: here.all,
+    }),
+  );
+
+  if (b.daily && typeof b.daily === 'object' && typeof b.daily.date === 'string') {
+    const { date } = b.daily as { date: string };
+    const theirDaily = sanitizeDaily(b.daily, date);
+    const now = read<{ date?: string }>(DAILY_KEY, {}).date ?? '';
+    const ours = loadDaily(date);
+    if (theirDaily && (date > now || (date === now && (!ours || theirDaily.score > ours.score)))) saveDaily(date, theirDaily);
+  }
+  if (b.flags && typeof b.flags === 'object') {
+    for (const [name, on] of Object.entries(b.flags)) if (on === true && /^[\w:-]{1,40}$/.test(name)) setFlag(name);
+  }
+  return true;
 }

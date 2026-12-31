@@ -11,7 +11,7 @@ This project is fully vibecoded by [@lcp97](https://github.com/lcp97).
 
 ## What is in the game
 
-RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the nine original levels are playable, each built from its original map, mission rules and score, plus the four days of its sequel *Bermuda Triangle*, an air lift, a flying school, a challenge of the day and a free flight mode.
+RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the nine original levels are playable, each built from its original map, mission rules and score, plus the four days of its sequel *Bermuda Triangle*, an endless shift of rescue calls, an air lift, a flying school, a challenge of the day and a free flight mode.
 
 | # | Level | Mission |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the ni
 | More flying | Mission |
 | --- | --- |
 | Daily challenge | One of the nine levels, the same for everybody that day |
+| Rescue calls | Answer one emergency after another, ever faster, until the copter gives out or five calls are missed |
 | Special delivery | Carry medicine, a crate, a generator and a bridge section to their marks |
 | Lessons 1 to 4 | Buoy slalom, spot landing, swinging load, engine off |
 
@@ -53,6 +54,7 @@ RescueBlade rebuilt as a free-flight 3D game in a cartoon style. Eight of the ni
 - **Bermuda Triangle, day 2.** Two mother ships hold guests in their beams (`MotherShip.ls`) and a small UFO hunts the copter (`UFO.ls`, `UFOGun.ls`). Sacks of coconuts take the place of the water in the hose: seven hits crack the dome, and the cable guy can abduct the alien (`Gray.ls`).
 - **Bermuda Triangle, day 3.** A liner and a catamaran burn, a squid holds five swimmers (`Squid.ls`, `SquidArm.ls`: hook one and pull until the arm lets go) and Bodzillas breathe fire (`Bodzilla.ls`, `FireBall.ls`) until water in the mouth or coconuts send them under.
 - **Bermuda Triangle, day 4.** Under the sea, in a submarine (`Submarine.ls`): hold the winch key near a plane to take its picture, with twelve shots on the film (`Camera.ls`, `Avenger.ls`), and mind the marlins (`BlueMarlin.ls`).
+- **Rescue calls** (remake, `src/sim/missions/calls.ts`). An endless shift on the level 1 island: people on land and at sea, injured ones, groups and fires call in at random, first every 30 seconds and in the end every 11, and each waits a little less than the one before. Bringing people home mends the copter a little. The shift ends with the copter or with the fifth missed call; eight calls answered are worth silver and sixteen gold.
 - **Special delivery** (remake). Loads too big for the cabin hang on the cable, swing, pull, and break when dropped too hard; another one then waits where the first came from.
 - **Flying school** (remake). Four short lessons, with medals for time or for distance from the mark.
 - **Free flight.** The level 1 island with no goals, no clock and no fuel use.
@@ -120,15 +122,21 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 - Light beams and floating markers over the goals still to do (the base once it is the last goal), fading out as you get close.
 - The camera never hides the copter: a hill, building or rock between them pulls the camera in, and foliage in between (or right in front of the lens) fades out with a dither.
 - Particle effects: billowing smoke lit by the sun, the sky and the fire below it, living flames that sway, split and tear off at the top, embers, steam, splashes, foam and ripples, dust, sparks and fireballs. Forked lightning strikes from the clouds down to the sea, with a farther bolt in view; rain hangs in the air as you fly through it and bursts on the ground and the sea; light snow falls on level 7 and ash on level 9, where the lava churns under a drifting crust and throws up fountains.
+- Light by the hour (`daylight.ts`): morning, day, afternoon, sunset, a low winter sun and an overcast sky, each with its own sun, sky and shadows. Fires light up what is around them on medium and high quality.
+- A searchlight in the storm, at night and at the volcano (`searchlight.ts`): it turns to the nearest person waiting, or lights the way ahead.
+- Four cameras: chase, the pilot's seat, high and the classic side view. From the seat, the view leans out of the door while the winch is out, with a ring that turns green when the winch man is over somebody. The view widens with speed, and short shots open the briefing and close the mission (Options turns them off).
+- Shadows of the scenery are thrown by its simple shapes, in big merged pieces the camera never draws (`merge.ts`), which saves about a quarter of the triangles on high quality.
 - High quality adds ambient occlusion (contact shading), a soft glow on the brightest lights, a light colour grade and cascaded shadow maps, so scenery keeps its shadows all the way to the fog. Add `?fx=0` to the address to turn these off.
-- The original sounds (engine, bell, splash, refuel, warnings, mission jingles).
+- The original sounds (engine, bell, splash, refuel, warnings, mission jingles), restored, with a rotor that follows its effort and its distance.
+- Music for every level and the menu, and surroundings that follow the place: sea, birds, wind, rain and more (`src/ui/soundscape.ts`). Each has its own volume in Options. A piece of music is downloaded when it is first played, then kept for offline.
 
 ### Menus, HUD and options
 
 - Main menu in three pages, RescueBlade, Bermuda Triangle and More flying. The first has the nine levels of the original (levels 1 to 8 playable so far) and the original lock-out: levels 4 to 6 open once 1 to 3 are complete, and 7 to 9 once 4 to 6 are, counting only levels already built. An option in Options unlocks every level.
 - Best score per level and the total; briefing with Take off / Back; a debrief after each completed mission with time, damage taken, survivors, chests and gulls against the level's records.
 - Medals per level: bronze for finishing, silver and gold for beating the level's time and damage targets. The debrief shows the medal and the targets for the next one, and the menu shows the best medal for each level. The targets are balanced against a par time per level (`src/sim/__tests__/medals.test.ts`): the copter flies a nearest-first route through the objectives in the sim, plus a fixed time per task, and gold is about 1.8 times par and silver about 3 times. Gold allows 10% damage, or 15-34% where the level deals damage you can hardly avoid (fires, storm, missiles).
-- Options: volume, engine volume, radio calls, Pro controls, surprises, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality (auto by default: it starts from a guess for the device and steps down by itself if the game runs slowly), lowering the resolution when needed to hold 60 frames per second (on by default), vibration, camera shake, first-flight tips, unlock all levels. Every keyboard action can be remapped (two keys each).
+- Options: volume, engine, music and surroundings volume, radio calls, Pro controls, surprises, wind strength (0 is the calm of the original), gamepad stick sensitivity and climb inversion, graphics quality (auto by default: it starts from a guess for the device and steps down by itself if the game runs slowly), lowering the resolution when needed to hold 60 frames per second (on by default), vibration, camera shake, film shots, first-flight tips, unlock all levels. Every keyboard action can be remapped (two keys each).
+- Save file: Options writes records, medals, stars and skins to a file and reads it back, on this device or another. Loading only adds: the better result of the two stays. Options themselves are not in it.
 - What's new: when changes were published since the player's last visit, the game lists them before the main menu. The whole list is in the menu.
 - First-flight tips at the bottom of the screen, each shown until you have done what it says.
 - HUD with rolling score, objectives with an icon each, fuel and damage gauges that turn red and flash, a pointer to the next goal with its distance, and a mini-map with the wind on its rim. On phones it is laid out around the thumbs, clear of the notch; held upright, the objectives shrink to icons and counts, and the pause page spells them out.
@@ -144,7 +152,8 @@ Every mission fails on 100% damage or when the copter is stranded on the ground 
 | ↑ ↓ or Space / Shift | climb / descend |
 | B | brake |
 | F | winch: tap to lower the cable, tap again to wind it in; hold to hover and spray water on the levels with a hose (3 and 6), aiming with W A S D |
-| C | change camera (chase, high, classic side view) |
+| C | change camera (chase, pilot's seat, high, classic side view) |
+| L | searchlight on / off (storm, night and volcano) |
 | P or Esc | pause (R to restart from the pause menu); the game also pauses, sounds included, when the window loses focus |
 | H or F1 | show the controls (pauses) |
 | R twice | restart the level during a flight; R or Enter retries at once after a failure |
@@ -154,7 +163,7 @@ All keys can be changed from Controls in the main menu or the pause panel.
 
 Touch screens: the left stick flies, the right stick turns and climbs, with buttons for the winch, brake, camera and pause.
 
-Gamepad (standard mapping): left stick flies, right stick turns and climbs, triggers climb and descend, B brakes, X works the winch, A starts.
+Gamepad (standard mapping): left stick flies, right stick turns and climbs, triggers climb and descend, B brakes, X works the winch, pressing the left stick turns the searchlight on and off, A starts.
 
 ## Development
 
@@ -175,9 +184,10 @@ Every pull request that changes something a player can notice adds an entry at t
 
 ## Layout
 
-- Installable web app: `public/manifest.webmanifest`, icons in `public/icons/` (made by `scripts/make-icons.py` with Pillow), iOS meta tags in `index.html`. `vite build` also writes `sw.js`, a service worker that stores every built and public file under a cache named after their hash, so each deploy replaces the offline copy (plugin in `vite.config.ts`, registered by `src/pwa.ts` in production only).
+- Installable web app: `public/manifest.webmanifest`, icons in `public/icons/` (made by `scripts/make-icons.py` with Pillow), iOS meta tags in `index.html`. `vite build` also writes `sw.js`, a service worker that stores every built and public file, except the music, with a fingerprint of each: a deploy downloads only the files that changed and copies the rest from the old cache (`scripts/service-worker.ts`, registered by `src/pwa.ts` in production only).
 
 - `src/sim/`: pure game state, no Three.js and no DOM. `constants.ts` holds the numbers from the Lingo scripts, `island.ts` turns a level strip into terrain, `copter.ts` is the flight model, `collide.ts` the scenery solids and the copter's shape against them, `winch.ts` the winch and what it can grab, `game.ts` the mission rules, wind, gulls and survivors, `missions.ts` and `missions/` the levels beyond the first nine, each with a script (`script.ts`), `skins.ts` the skins and what the chests hold, `feats.ts` how the secret ones are earned (spoilers). Tested in `src/sim/__tests__/`.
+- `src/audio/`: `audio.ts` plays the sounds, `music.ts` the music of each level and `ambience.ts` the surroundings. `scripts/make-sounds.py` and `scripts/make-ambience.py` make the files.
 - `src/render/`: Three.js scene. Toon materials with outlines, models built in code (`copter.ts` the helicopter, `liveries.ts` the paint of each skin, `figure.ts` the people modelled in Blender: loading them, and putting their hands on a cable or a grip; `people.ts` who appears where, and the simpler people in code who stand in until the files are there; `creature.ts` loads the animals and monsters modelled in Blender, `traits.ts` says what they may look like and how rare it is, `animals.ts` moves them; `models/` everything else by subject: `nature`, `coast`, `base`, `props`, `industry`, `snow`, `arctic`, `workshop`), animated sea, chase camera, `post.ts` the high-quality post-processing and cascaded shadows, `governor.ts` the resolution that adapts to the frame rate. `kit.ts` is the modelling kit they share (lofts, lathes, tubes, rounded boxes, blobs, painting, baked shade) `toon.ts` the material, `surfaces.ts` the painted textures of the models and `ground.ts` those of the terrain. `particles.ts` draws every particle of the game in one call, `effects.ts` says what each effect is made of, `bolt.ts` draws lightning and arcs and `weather.ts` rain, snow and ash. `missions/` draws what belongs to the scripted missions (tornado, UFOs, Bodzillas, squid, sea bed, loads, gates). `garage.ts` is the workshop, a scene of its own, and `spray.ts` its paint: the mist and the soft edge of the new coat. `sky.ts` paints the sky and the horizon of each level. `merge.ts` keeps the drawing cheap: see Performance below.
 - `scripts/make-people.py`: makes the files of the people in `public/models/` (skinned mesh with skeleton, colour and relief texture) with Blender as a Python module; no Blender application is needed. In `scripts/blender/`, `cast.py` lists who there is, `person.py` is the body, face and hands they share, `build.py` makes one heavy, tall or long-faced and the next slight, and `wardrobe.py` holds the hair, hats and clothes. For somebody new: an entry in `cast.py`, the name in `src/render/figure.ts`, and `make-people.py <name>`. The game does not need the script to build.
 - `scripts/make-creatures.py`: the same for the animals and monsters: one file per creature with its skeleton and all it can wear, one texture per coat. The sculpts are in `scripts/blender/creatures/`. For a new coat: a line in the creature's `COATS`, its share in `src/render/traits.ts`, and `make-creatures.py <name>`.
@@ -202,7 +212,7 @@ The models are detailed and built from many small parts, so the renderer works t
 - Particles share one pool, one painted atlas (`scripts/make-particles.py`) and one draw call. Graphics quality sets how many are made, and far fires make fewer, bigger ones. A flame is a single quad with the fire drawn in it by moving noise. Rain, snow and ash move on the GPU.
 - Graphics quality: `high` is everything (with post-processing and cascaded shadows), `medium` has a smaller shadow map and 1x resolution, `low` has no shadows, 3/4 resolution and no grass, flowers or shells. `auto` picks for you.
 
-On `medium` a flight draws roughly 1 to 1.4 million triangles a frame, and 2.3 to 2.9 million on `high`, for its shadow cascades. `window.rb3d.view.renderer.info` shows the live numbers in the browser console.
+Seen from above the base, a frame has roughly 0.5 to 1.3 million triangles on `medium` and 0.5 to 1.9 million on `high`, shadow cascades included. `window.rb3d.view.renderer.info` shows the live numbers in the browser console.
 
 ## Differences from the original, on purpose
 
@@ -221,4 +231,4 @@ On `medium` a flight draws roughly 1 to 1.4 million triangles a frame, and 2.3 t
 
 ## Credits
 
-RescueBlade is an abandonware Shockwave game. Level data, game rules and sounds come from the decompiled original, extracted by [rescueblade-recomp](https://github.com/AlessandroBerrone/rescueblade-recomp), the browser port by @AlessandroBerrone.
+RescueBlade is an abandonware Shockwave game. Level data, game rules and sounds come from the decompiled original, extracted by [rescueblade-recomp](https://github.com/AlessandroBerrone/rescueblade-recomp), the browser port by @AlessandroBerrone. The restored recordings, the rotor loops and the music come from there too (MIT license, © Alessandro Berrone and lcp97); the music is made by its scripts.

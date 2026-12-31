@@ -7,6 +7,7 @@ export interface Actions {
   start: boolean;
   restart: boolean;
   camera: boolean;
+  light: boolean;
   pause: boolean;
   mute: boolean;
   help: boolean;
@@ -151,6 +152,7 @@ export class Input {
       start: this.tapped('climb') || p.has('ArrowUp') || p.has('Space') || btn(0) || btn(9),
       restart: this.tapped('restart') || btn(8),
       camera: this.tapped('camera') || btn(3),
+      light: this.tapped('light') || btn(10),
       pause: this.tapped('pause') || btn(9),
       mute: this.tapped('mute'),
       help: this.tapped('help'),

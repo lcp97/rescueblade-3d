@@ -51,6 +51,20 @@ export function missionEvent(e: GameEvent, { game, hud, sound, knock }: Stage): 
       break;
     }
 
+    // Rescue calls.
+    case 'call':
+      sound.play('bell', CHANNEL.voice, { volume: 0.7 });
+      hud.toast({ land: 'New call: survivor on the island', sea: 'New call: swimmer in trouble', group: 'New call: a crew in the water', injured: 'New call: somebody is hurt', fire: 'New call: fire!' }[e.kind]);
+      break;
+    case 'callAnswered':
+      sound.play('points', CHANNEL.points);
+      hud.toast(`Call answered! ${e.answered} so far`);
+      break;
+    case 'callMissed':
+      sound.play('fuel-low', CHANNEL.near);
+      hud.toast(e.left ? `Call missed! ${e.left} more and the shift is over` : 'Too many missed calls');
+      break;
+
     // The air lift.
     case 'cargoHooked':
       sound.play('heave', CHANNEL.voice);

@@ -1,5 +1,6 @@
 import type { Game } from './game';
 import { AlienScript } from './missions/aliens';
+import { CallsScript } from './missions/calls';
 import { MonsterScript } from './missions/monsters';
 import { SubmarineScript } from './missions/submarine';
 
@@ -63,6 +64,11 @@ export const BONUS: Record<string, BonusGoal[]> = {
     reach('Bring up every single treasure', (g) => g.script instanceof SubmarineScript && g.script.everyTreasure),
     keep('Never let a marlin bite', (g) => g.stats.bites === 0),
     keep('Take no more than seven shots', (g) => !(g.script instanceof SubmarineScript) || g.script.shots <= 7),
+  ],
+  calls: [
+    reach('Bring ten people home in one shift', (g) => g.stats.survivors >= 10),
+    reach('Get three of the injured home in time', (g) => g.stats.inTime >= 3),
+    reach('Answer ten calls and miss none', (g) => g.script instanceof CallsScript && g.script.missed === 0 && g.script.answered >= 10),
   ],
   c1: [keep('Do not break a single load', (g) => g.stats.broken === 0), noDamage, under(3)],
 };

@@ -1,5 +1,6 @@
 import { AUTOROTATION, MISSION } from './constants';
 import type { Game, GameEvent } from './game';
+import type { CallKind } from './missions/calls';
 import type { SurpriseKind } from './surprises';
 
 /**
@@ -49,6 +50,16 @@ const SURPRISE_OVER: Partial<Record<SurpriseKind, string>> = {
   engine: 'That engine sounds healthy again.',
   sinking: 'She is gone. Anyone left is afloat in a life jacket: fish them out.',
 };
+
+const CALLS: Record<CallKind, string[]> = {
+  land: ['Somebody is waving at us from the hills. Pick them up, please.', 'A hiker is lost on the island and very sorry about it.', 'One stranded birdwatcher. The birds are fine.'],
+  sea: ['Swimmer in trouble off the coast. Get the cable guy wet.', 'Somebody is drifting out on the current. Bring them back.', 'A surfer has lost the board, and the shore.'],
+  group: ['A boat has gone down! The crew is in the water, all of them.', 'Mayday from a fishing boat. Too late for the boat, not for the crew.'],
+  injured: ['Somebody is hurt and needs the doctor. Do not hang about.', 'Medical emergency on the island. Look for the red cross.'],
+  fire: ['A palm tree is on fire. Hold the winch key and give it a shower.', 'Smoke on the island! Get some water on it.', 'The barbecue has got out of hand. Bring the hose.'],
+};
+
+const MISSED = ['We were too late for that one.', 'That one could not wait any longer. The boat is going out instead.', 'Another crew had to take that call.'];
 
 const SMALL_TALK = [
   'The coffee at the base is ready. It has been ready since Tuesday.',
@@ -122,6 +133,13 @@ export class Radio {
       case 'say':
         this.say(e.text, e.weight, e.text, true);
         break;
+      case 'call':
+        // The call of the shift itself comes first.
+        this.say(`call ${e.number}`, 1, pick(CALLS[e.kind], this.rand));
+        break;
+      case 'callMissed':
+        this.say(`missed ${e.left}`, 2, e.left > 1 ? pick(MISSED, this.rand) : e.left === 1 ? 'Too late again. One more missed call and we send you home.' : undefined);
+        break;
       case 'surprise':
         this.say(`surprise ${e.kind}`, 2, pick(SURPRISE_CALL[e.kind], this.rand));
         break;
@@ -143,6 +161,10 @@ export class Radio {
         this.say('stolen', 2, 'It has our warhead! Chase it, and send the cable guy to take it back.');
         break;
       case 'complete':
+        if (g.level.endless) {
+          this.say('complete', 2, 'That is enough for one day, RescueBlade. Come in and put your feet up.', true);
+          break;
+        }
         this.say('complete', 2, pick(['Mission complete. Come in, the kettle is on.', 'That is everyone. Outstanding work, RescueBlade.', 'All done! Drinks are on the cable guy.'], this.rand), true);
         break;
       default:

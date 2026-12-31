@@ -239,24 +239,90 @@ function mergeCell(list: Part[], margin: number): THREE.Mesh[] {
   return out;
 }
 
+const CASTER = new Map<THREE.Side, THREE.Material>();
+/** Never seen; the shadow pass takes from it which sides to draw. */
+function casterMaterial(side: THREE.Side): THREE.Material {
+  let m = CASTER.get(side);
+  if (!m) CASTER.set(side, (m = new THREE.MeshBasicMaterial({ side, colorWrite: false, depthWrite: false })));
+  return m;
+}
+
+/**
+ * A mesh that only throws a shadow. The renderer asks every mesh whether it is
+ * in view: this one is never in a camera's, whose sides spread out, only in
+ * the sun's, whose sides run parallel.
+ */
+class ShadowMesh extends THREE.Mesh {
+  override intersectsFrustum(frustum: THREE.Frustum): boolean {
+    const [right, left] = frustum.planes;
+    return right.normal.dot(left.normal) < -0.9999 && super.intersectsFrustum(frustum);
+  }
+}
+
+/**
+ * Meshes that only throw a shadow: the simple shapes of a cell stand in for
+ * the detailed ones, whose shadow looks the same at a fraction of the work.
+ */
+function casters(parts: Part[]): THREE.Mesh[] {
+  const bySide = new Map<THREE.Side, THREE.BufferGeometry[]>();
+  for (const p of parts) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', p.geo.attributes.position);
+    g.setIndex(p.geo.index);
+    const list = bySide.get(p.mat.side) ?? [];
+    list.push(g);
+    bySide.set(p.mat.side, list);
+  }
+  return [...bySide].flatMap(([side, list]) => {
+    const geo = mergeGeometries(list);
+    if (!geo) return [];
+    geo.computeBoundingSphere();
+    const m = new ShadowMesh(geo, casterMaterial(side));
+    m.castShadow = true;
+    m.userData.noOutline = m.userData.noMerge = true;
+    return [m];
+  });
+}
+
+/** Whether a simple shape can throw the shadow of a part: a plain toon colour, without holes in it. */
+const casts = (p: Part): boolean => p.cast && p.mat instanceof ModelMaterial && !p.mat.alphaTest && !p.mat.map;
+
 /**
  * As mergeInCells, with two levels of detail: each cell shows its `near`
  * meshes to a camera within `distance` px of the cell's middle, and the
  * simpler `far` ones beyond (nothing at all when there are none). The
- * distance can be changed later (LOD.levels).
+ * distance can be changed later (LOD.levels). At any distance the far ones
+ * throw the shadows.
  */
 export function mergeInLods(near: CellPart[], far: CellPart[], cell: number, distance: number, margin = 0): THREE.LOD[] {
   const a = splitInCells(near, cell);
   const b = splitInCells(far, cell);
+  // So simple that bigger pieces of them pay: fewer to draw, for each shadow map.
+  const shade = splitInCells(far.filter(casts), cell * 2);
+  const shaded = far.some(casts);
   return [...a].map(([id, list]) => {
     const [i, j] = id.split(',').map(Number);
     const lod = new THREE.LOD();
     lod.position.set((i + 0.5) * cell, 0, (j + 0.5) * cell);
-    [list, b.get(id) ?? []].forEach((parts, level) => {
+    const simple = b.get(id) ?? [];
+    const big = `${Math.floor(i / 2)},${Math.floor(j / 2)}`;
+    const mine = shade.get(big);
+    if (mine) {
+      // The first cell of the four carries the shadows of them all.
+      shade.delete(big);
+      const g = new THREE.Group();
+      g.position.copy(lod.position).negate();
+      g.add(...casters(mine));
+      lod.add(g);
+    }
+    [list, simple].forEach((parts, level) => {
       const g = new THREE.Group();
       // The vertices stay in map coordinates: the sway shader needs them.
       g.position.copy(lod.position).negate();
-      for (const m of mergeCell(parts, margin)) g.add(m);
+      for (const m of mergeCell(parts, margin)) {
+        if (shaded && m.material instanceof ModelMaterial) m.castShadow = false;
+        g.add(m);
+      }
       lod.addLevel(g, level * distance, 0.06);
     });
     return lod;
