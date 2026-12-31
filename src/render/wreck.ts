@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Island } from '../sim/island';
 import { TileType } from '../sim/level';
+import { airframe } from './airframe';
 import type { CopterModel } from './copter';
 import type { Effects, Surface } from './effects';
 import { toon } from './toon';
@@ -70,21 +71,28 @@ function stripClone(src: THREE.Object3D, omit: THREE.Object3D[]): { clone: THREE
   return { clone, kept };
 }
 
-/** A jagged, charred disc that closes the hull where it broke. */
+/** Jagged, charred discs that close the hull and the engine cowling where they broke. */
 function breakCap(): THREE.Mesh {
-  const shape = new THREE.Shape();
-  const n = 14;
-  for (let i = 0; i <= n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const r = i % 2 ? 0.78 : 1;
-    const y = 7.4 + Math.sin(a) * 4.8 * r;
-    const z = Math.cos(a) * 7 * r;
-    if (i === 0) shape.moveTo(z, y);
-    else shape.lineTo(z, y);
+  const { hull, cowl } = airframe();
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (const part of [hull, cowl]) {
+    const n = 28;
+    const rim = Array.from({ length: n }, (_, i) => part.point(CUT_X, (i / n) * 2 - 1));
+    const mid = new THREE.Vector3();
+    for (const p of rim) mid.addScaledVector(p, 1 / n);
+    const at = pos.length / 3;
+    pos.push(0, mid.y, 0);
+    rim.forEach((p, i) => {
+      p.sub(mid).multiplyScalar(i % 2 ? 0.8 : 0.97).add(mid);
+      pos.push(0, p.y, p.z);
+      idx.push(at, at + 1 + i, at + 1 + ((i + 1) % n));
+    });
   }
-  const geo = new THREE.ShapeGeometry(shape).rotateY(Math.PI / 2);
-  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x241f1e, side: THREE.DoubleSide }));
-  return m;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x241f1e, side: THREE.DoubleSide }));
 }
 
 export class Wreck {

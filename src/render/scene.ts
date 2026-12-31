@@ -38,7 +38,7 @@ const CAMERA_MODES: CameraMode[] = ['chase', 'cabin', 'high', 'side'];
 /** Field of view in degrees, on a wide and on an upright screen, and what full speed adds. */
 const FOV = { wide: 60, tall: 75, speed: 9, fast: [4, 13] } as const;
 /** The pilot's eyes, and the winch operator's at the open door, in body coordinates. */
-const EYES = new THREE.Vector3(11.4, 6.4, 4.8);
+const EYES = new THREE.Vector3(11.4, 7, 4.8);
 const DOOR = new THREE.Vector3(-3, 12, 25);
 /** The view from the submarine, which has no cabin to look out of. */
 const BOW = new THREE.Vector3(26, 2, 0);
@@ -71,6 +71,8 @@ export class SceneView {
 
   private world: WorldView;
   private copter: CopterModel;
+  /** The cabin doors: how far they are open (0..1) and for how many seconds more they stay so. */
+  private readonly doors = ([1, -1] as const).map((side) => ({ side, open: 0, hold: 0 }));
   private buoys: { root: THREE.Group; tilt: THREE.Group; lamp: THREE.Mesh }[] = [];
   private sun: THREE.DirectionalLight;
   private blob: THREE.Mesh;
@@ -427,6 +429,7 @@ export class SceneView {
     this.resetGulls();
     this.wreck.reset();
     this.copter.root.visible = this.copter.body.visible = this.copter.skids.visible = true;
+    for (const d of this.doors) d.open = d.hold = 0;
   }
 
   /** Something happened that only the missions beside the nine levels have. */
@@ -695,6 +698,8 @@ export class SceneView {
     const strobeOn = engineOn && (ph < 0.05 || (ph > 0.15 && ph < 0.2));
     for (const l of m.navLights.strobe) l.visible = strobeOn;
     m.navLights.beacon.visible = engineOn && this.time % 1 < 0.5;
+
+    this.moveDoors(dt);
 
     // Blob shadow on whatever is below.
     const { groundY } = motion.of(c);
@@ -1261,7 +1266,7 @@ export class SceneView {
     const level = new THREE.Quaternion().setFromAxisAngle(UP, -heading);
     const tilted = body.getWorldQuaternion(new THREE.Quaternion());
     const head = level.clone().slerp(tilted, sub ? 1 : 0.65);
-    const ahead = new THREE.Vector3(1, g.hose.spraying ? -0.42 : -0.16, 0).applyQuaternion(head);
+    const ahead = new THREE.Vector3(1, g.hose.spraying ? -0.42 : -0.2, 0).applyQuaternion(head);
     const top = UP.clone().applyQuaternion(head);
     const eye = body.localToWorld((sub ? BOW : EYES).clone());
     if (k > 0) {
@@ -1288,6 +1293,23 @@ export class SceneView {
     this.cameraYaw = heading;
   }
 
+  /** The cabin doors: open on the winch side while the winch is out, and on the ground for whoever gets in or out. */
+  private moveDoors(dt: number): void {
+    const g = this.game;
+    const c = g.copter;
+    const winch = !g.level.underwater && (g.winch.length > 0 || g.winch.lowering);
+    const landed = c.contact === 'ground' || c.contact === 'pad';
+    const leaving = landed && c.pad >= 0 && g.island.helipads[c.pad].isBase && g.survivors.some((s) => s.state === 'aboard');
+    // Which side of the copter somebody comes running from.
+    const from = (side: number) => landed && g.survivors.some((s) => s.running && ((s.z - c.z) * Math.cos(c.heading) - (s.x - c.x) * Math.sin(c.heading)) * side > 0);
+    for (const d of this.doors) {
+      if ((d.side > 0 && winch) || leaving || from(d.side)) d.hold = 0.9;
+      else d.hold -= dt;
+      d.open = THREE.MathUtils.clamp(d.open + (d.hold > 0 ? dt / 0.7 : -dt / 0.9), 0, 1);
+      this.copter.slideDoor(d.side, d.open);
+    }
+  }
+
   /** What is seen only from the cabin, or would be in the way there. */
   private showCabin(): void {
     const g = this.game;
@@ -1295,7 +1317,6 @@ export class SceneView {
     // The pilot whose eyes we look through; the other one keeps his seat.
     this.copter.crew.children.forEach((p, i) => (p.visible = !inside || i > 0));
     for (const o of this.copter.outline) o.visible = !inside;
-    this.copter.console.visible = inside && !g.level.underwater;
     const w = g.winch;
     const show = inside && !g.level.underwater && (w.length > 0 || w.lowering) && !w.item;
     this.reticle.root.visible = show;

@@ -15,7 +15,7 @@ const STRENGTH = 11;
 const BEAM = 420;
 
 /** Where the lamp hangs, in body coordinates (see copter.ts). */
-const LAMP = new THREE.Vector3(13, -14, 4.6);
+const LAMP = new THREE.Vector3(13, -14.4, 4.6);
 
 export class Searchlight {
   private readonly light = new THREE.SpotLight(0xfff0cc, 0, REACH, SPREAD, 0.55, 0.15);

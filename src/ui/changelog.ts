@@ -19,6 +19,12 @@ export interface NewsEntry {
  */
 export const CHANGELOG: NewsEntry[] = [
   {
+    id: 'helicopter-rebuilt',
+    date: '2026-12-31',
+    title: 'A new helicopter',
+    text: 'The rescue helicopter has been rebuilt from nose to tail, inside and out, and all its skins are repainted to match, now on the tail too. The cabin doors slide open for the winch and for the people who climb in.',
+  },
+  {
     id: 'rescue-calls',
     date: '2026-12-31',
     title: 'Rescue calls',
