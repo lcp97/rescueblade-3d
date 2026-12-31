@@ -1,6 +1,7 @@
 import type { Game } from './game';
 import { AlienScript } from './missions/aliens';
 import { CallsScript } from './missions/calls';
+import { DutyScript } from './missions/duty';
 import { MonsterScript } from './missions/monsters';
 import { SubmarineScript } from './missions/submarine';
 
@@ -69,6 +70,11 @@ export const BONUS: Record<string, BonusGoal[]> = {
     reach('Bring ten people home in one shift', (g) => g.stats.survivors >= 10),
     reach('Get three of the injured home in time', (g) => g.stats.inTime >= 3),
     reach('Answer ten calls and miss none', (g) => g.script instanceof CallsScript && g.script.missed === 0 && g.script.answered >= 10),
+  ],
+  duty: [
+    reach('Bring twelve people home in one shift', (g) => g.stats.survivors >= 12),
+    reach('Earn $2,000 in one shift', (g) => g.script instanceof DutyScript && g.script.earned >= 2000),
+    reach('Answer eight calls and miss none', (g) => g.script instanceof DutyScript && g.script.missed === 0 && g.script.answered >= 8),
   ],
   c1: [keep('Do not break a single load', (g) => g.stats.broken === 0), noDamage, under(3)],
 };

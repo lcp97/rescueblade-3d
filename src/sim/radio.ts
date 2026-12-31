@@ -56,7 +56,18 @@ const CALLS: Record<CallKind, string[]> = {
   sea: ['Swimmer in trouble off the coast. Get the cable guy wet.', 'Somebody is drifting out on the current. Bring them back.', 'A surfer has lost the board, and the shore.'],
   group: ['A boat has gone down! The crew is in the water, all of them.', 'Mayday from a fishing boat. Too late for the boat, not for the crew.'],
   injured: ['Somebody is hurt and needs the doctor. Do not hang about.', 'Medical emergency on the island. Look for the red cross.'],
+  rig: ['The oil rig wants a crew taken ashore. They wait next to the derrick.'],
   fire: ['A palm tree is on fire. Hold the winch key and give it a shower.', 'Smoke on the island! Get some water on it.', 'The barbecue has got out of hand. Bring the hose.'],
+};
+
+/** On duty in the archipelago: the same, with the place it comes from. */
+const ISLE_CALLS: Record<CallKind, string[]> = {
+  land: ['Somebody is stranded on {}. Pick them up, please.', '{} calling: a hiker is lost, and very sorry about it.', 'One stranded birdwatcher on {}. The birds are fine.'],
+  sea: ['Swimmer in trouble off {}. Get the cable guy wet.', 'A surfer has lost the board, and the shore. Last seen off {}.', 'Somebody is drifting out from {}. Bring them back.'],
+  group: ['A boat has gone down off {}! The crew is in the water, all of them.', 'Mayday from a fishing boat near {}. Too late for the boat, not for the crew.'],
+  injured: ['Somebody is hurt on {} and needs the doctor. Do not hang about.', 'Medical emergency on {}. Look for the red cross.'],
+  rig: ['{} calling: some of our people are on deck and want to go home.', 'A crew wants to be taken off {}. They wait next to the derrick.'],
+  fire: ['Fire on {}! Hold the winch key and give it a shower.', 'Smoke over {}. Get some water on it.', 'The barbecue on {} has got out of hand. Bring the hose.'],
 };
 
 const MISSED = ['We were too late for that one.', 'That one could not wait any longer. The boat is going out instead.', 'Another crew had to take that call.'];
@@ -135,7 +146,7 @@ export class Radio {
         break;
       case 'call':
         // The call of the shift itself comes first.
-        this.say(`call ${e.number}`, 1, pick(CALLS[e.kind], this.rand));
+        this.say(`call ${e.number}`, 1, e.place ? pick(ISLE_CALLS[e.kind], this.rand).replace('{}', e.place) : pick(CALLS[e.kind], this.rand));
         break;
       case 'callMissed':
         this.say(`missed ${e.left}`, 2, e.left > 1 ? pick(MISSED, this.rand) : e.left === 1 ? 'Too late again. One more missed call and we send you home.' : undefined);

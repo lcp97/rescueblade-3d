@@ -67,6 +67,8 @@ export interface CopterState {
   /** Pro controls (see PRO): the throttle is set by hand and the tilt stays. */
   pro: boolean;
   throttle: number;
+  /** Size of the tank, 1 for the standard one: fuel lasts that much longer. */
+  tank?: number;
 }
 
 export interface CopterEvents {
@@ -231,7 +233,7 @@ export function stepCopter(c: CopterState, input: Controls, island: Island, hove
   // DoFly
   if (c.fuel > 0) {
     const use = 1 - ETL.fuelSaving * c.etl + ETL.hoverFuel * highHover;
-    c.fuel = Math.max(0, c.fuel - throttle * COPTER.fuelRate * use);
+    c.fuel = Math.max(0, c.fuel - (throttle * COPTER.fuelRate * use) / (c.tank ?? 1));
   }
   c.y += c.vy;
 
@@ -279,7 +281,7 @@ export function stepCopter(c: CopterState, input: Controls, island: Island, hove
           ev.hit = true;
         }
         if (c.fuel < 100) ev.refuel = true;
-        c.fuel = Math.min(100, c.fuel + COPTER.refuelRate);
+        c.fuel = Math.min(100, c.fuel + COPTER.refuelRate / (c.tank ?? 1));
         c.vx = 0;
         c.vz = 0;
         tiltDamp(c);

@@ -3,7 +3,9 @@ import { solidsOf, sphereVsBox, sphereVsSolid } from './collide';
 import { AUTOROTATION, BERG_ENEMY, BLACK_COPTER, BUOY, BUOY_BODY, CABIN, COMM_TOWER, COPTER, ICEBERG, MISSILE, VOLCANO, VOLCANO_COPTER, VOLCANO_GUY, VOLCANO_MISSILE, WARHEAD, WHALE, FIRE, FUEL_ROD, SNOWBALL, SNOW_SURVIVOR, GULL, LOAD, MISSION, NOZZLE, REMAKE, STEAM_VALVE, STORM, SURVIVOR, TICK_RATE, TRAFFIC, TRANSFORMER, WIND, WINCH, WRECK } from './constants';
 import { Controls, CopterState, createCopter, stepCopter } from './copter';
 import { flyDrop, hoseLanding, launchDrop } from './hose';
-import { Island } from './island';
+import type { Helipad, Island } from './island';
+import { makeIsland } from './archipelago';
+import { Kit, STANDARD_KIT } from './career';
 import { DIVE } from './missions/submarine';
 import { GALE, Gale, galeAt } from './gale';
 import { BonusState, BonusTracker } from './bonus';
@@ -28,6 +30,9 @@ export interface GameOptions {
   pro?: boolean;
   /** Turns the wind of the whole flight, radians. */
   windAngle?: number;
+  /** On duty in the archipelago: what the workshop has built in, and the pilot's rank. */
+  kit?: Kit;
+  rank?: number;
 }
 
 /** Figures shown on the end-of-mission summary. */
@@ -344,7 +349,8 @@ export type GameEvent =
   | { type: 'bonusGoal'; index: number; state: BonusState }
   /** A line for the radio, from a mission script. */
   | { type: 'say'; text: string; weight: 1 | 2 }
-  | { type: 'call'; kind: CallKind; number: number; x: number; z: number }
+  | { type: 'call'; kind: CallKind; number: number; x: number; z: number; place?: string; pay?: number }
+  | { type: 'paid'; amount: number; people: number; x: number; y: number; z: number }
   | { type: 'callAnswered'; kind: CallKind; answered: number }
   | { type: 'callMissed'; kind: CallKind; left: number }
   | { type: 'cargoHooked'; index: number }
@@ -438,9 +444,12 @@ export class Game {
   readonly script: MissionScript | null;
   readonly bonus: BonusTracker;
   readonly surprises: Surprises | null;
+  /** Cable, tank and seats of this copter. */
+  readonly kit: Kit;
 
   constructor(readonly level: LevelDef, bestScore = 0, readonly mode: GameMode = 'mission', readonly options: GameOptions = {}) {
-    this.island = new Island(level);
+    this.island = makeIsland(level);
+    this.kit = options.kit ?? STANDARD_KIT;
     this.copter = createCopter(this.island);
     this.buoys = this.island.buoys.map((b, i) => ({
       x: b.x,
@@ -504,6 +513,7 @@ export class Game {
     }
     this.wreck = this.island.wreck ? { bob: 0, spray: 1, sprayAlong: -100, bobPtr: 37, sprayPtr: 1 } : null;
     if (options.pro) this.copter.pro = true;
+    this.copter.tank = this.kit.tank;
     this.script = createScript(level.script, this);
     if (options.seed !== undefined) injure(this, options.seed);
     this.surprises = options.surprises && options.seed !== undefined && mode === 'mission' ? new Surprises(this, options.seed) : null;
@@ -635,7 +645,7 @@ export class Game {
     const gale = this.gale();
     const blow = (GALE.onCable / WIND.onCable) * gale.strength * (0.4 + 0.6 * gale.gust);
     const wind = { x: this.wind.x + gale.x * blow, z: this.wind.z + gale.z * blow };
-    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind, cabinFree: this.cabinFree, camera: this.level.underwater ? DIVE.hold : 0 };
+    const world = { pickups: this.pickups, survivors: this.survivors, gulls: this.gulls, wind, cable: this.kit.cable, cabinFree: this.cabinFree, camera: this.level.underwater ? DIVE.hold : 0 };
     // Level 9: the cable guy is in the black helicopter's claw, so there is no winch.
     const held = alive && !!input.winch && !this.level.volcano;
     for (const e of stepWinch(this.winch, c, held, this.island, world)) {
@@ -1686,7 +1696,27 @@ export class Game {
   }
 
   get cabinFree(): number {
-    return CABIN.capacity - this.cabinCount;
+    return this.kit.seats - this.cabinCount;
+  }
+
+  /** The nearest pad with a Rescue Control beside it. */
+  nearestBase(): Helipad | undefined {
+    return this.nearestPad((p) => p.isBase);
+  }
+
+  nearestPad(ok: (p: Helipad) => boolean = () => true): Helipad | undefined {
+    const c = this.copter;
+    let best: Helipad | undefined;
+    for (const p of this.island.helipads) {
+      if (ok(p) && (!best || Math.hypot(p.x - c.x, p.z - c.z) < Math.hypot(best.x - c.x, best.z - c.z))) best = p;
+    }
+    return best;
+  }
+
+  /** Whether a pad is to be landed on now: its lights blink and a beam stands over it. */
+  padWanted(p: Helipad): boolean {
+    if (this.script?.wantsPad(p)) return true;
+    return this.padsToVisit.includes(p.tile) && (!p.isBase || this.baseReady());
   }
 
   /**

@@ -25,6 +25,12 @@ export const CHANGELOG: NewsEntry[] = [
     text: 'The rescue helicopter has been rebuilt from nose to tail, inside and out, and all its skins are repainted to match, now on the tail too. The cabin doors slide open for the winch and for the people who climb in.',
   },
   {
+    id: 'open-archipelago',
+    date: '2026-12-31',
+    title: 'The open archipelago',
+    text: 'A large new map with nine isles, three bases and an oil rig, on its own page of the menu. Answer calls from everywhere, earn money and ranks, and spend it on a longer cable, a bigger tank and one more seat.',
+  },
+  {
     id: 'rescue-calls',
     date: '2026-12-31',
     title: 'Rescue calls',

@@ -87,6 +87,10 @@ const TERRAIN_LODS = [
   { step: 2, from: 750 },
   { step: 4, from: 1500 },
 ];
+/** One more for the isles of an archipelago, seen from the next one. */
+const TERRAIN_FAR = { step: 8, from: 2600 };
+/** The colours of the crater are laid out for level 9: a smaller volcano has a smaller glow. */
+const CRATER_ISLAND = 866;
 
 /**
  * Triangles of a terrain tile with only every `step`-th grid line. Each cell is
@@ -138,6 +142,8 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
  */
 function footpaths(island: Island): (x: number, z: number) => number {
   const base = island.helipads.find((p) => p.isBase) ?? island.helipads[0];
+  // An isle where nobody can land has nobody to tread paths either.
+  if (!base) return () => 0;
   const industrial = island.level.theme === 'industrial';
   const ends: [number, number][] = island.obstacles
     .filter((o) => o.kind === 'hq' || o.kind === 'lighthouse' || (industrial && PLANT_KINDS.has(o.kind)))
@@ -177,7 +183,7 @@ const DEEP_SAND_HIGH = new THREE.Color(0xf0dfae);
 const SEA_GRASS = new THREE.Color(0x4f8f5a);
 const DEEP_ROCK = new THREE.Color(0x7d7f86);
 
-function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false, volcanic = false, mix = new GroundMix(), deep = false): THREE.Color {
+function terrainColor(h: number, slope: number, x: number, z: number, path: number, out: THREE.Color, ind = false, apron = 0, snow = false, volcanic = false, mix = new GroundMix(), deep = false, crater = 1): THREE.Color {
   const n1 = valueNoise(x, z, 90, 11);
   const n2 = valueNoise(x, z, 28, 12);
   const n3 = valueNoise(x, z, 9, 13);
@@ -210,7 +216,7 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
       .over(GROUND.rock, smooth01(0.5, 0.9, slope + n2 * 0.08) * 0.9)
       .over(GROUND.base, 1 - smooth01(3, 9, h + n2 * 2))
       .over(GROUND.gravel, path * smooth01(4, 8, h));
-    const r = Math.hypot(x, z);
+    const r = Math.hypot(x, z) * crater;
     mix.over(GROUND.lava, smooth01(170, 120, r + n2 * 12) * smooth01(90, 110, h));
     out.lerp(tmp.copy(EMBER), smooth01(110, 60, r + n2 * 12) * smooth01(130, 100, h) * 0.85);
     return out;
@@ -272,10 +278,11 @@ function terrainColor(h: number, slope: number, x: number, z: number, path: numb
  * per vertex, with painted textures blended over it (ground.ts) so close-ups
  * read as grass, sand and rock instead of flat paint.
  */
-export function buildTerrain(island: Island): THREE.LOD[] {
+export function buildTerrain(island: Island, far = false): THREE.LOD[] {
   const extent = island.radius * 1.35;
+  const details = far ? [...TERRAIN_LODS, TERRAIN_FAR] : TERRAIN_LODS;
   // A whole number of the coarsest cells (see terrainIndex).
-  const coarse = TERRAIN_LODS[TERRAIN_LODS.length - 1].step;
+  const coarse = details[details.length - 1].step;
   const n = Math.ceil((extent * 2) / TERRAIN_STEP / coarse) * coarse;
   const geo = new THREE.PlaneGeometry(n * TERRAIN_STEP, n * TERRAIN_STEP, n, n).rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -314,7 +321,7 @@ export function buildTerrain(island: Island): THREE.LOD[] {
     const z = pos.getZ(i);
     const h = pos.getY(i);
     const slope = Math.sqrt(Math.max(0, 1 - nor.getY(i) ** 2)) / Math.max(0.2, nor.getY(i));
-    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow', island.level.theme === 'volcanic', mix, !!island.level.underwater);
+    terrainColor(h, slope, x, z, h > 3 ? path(x, z) : 0, c, ind, ind && h > 3 ? apronAt(x, z) : 0, island.level.theme === 'snow', island.level.theme === 'volcanic', mix, !!island.level.underwater, island.level.crater ? CRATER_ISLAND / island.radius : 1);
     colors.set([c.r, c.g, c.b], i * 3);
     for (let k = 0; k < 4; k++) ground[i * 4 + k] = Math.round(mix.w[k + 1] * 255);
   }
@@ -335,7 +342,7 @@ export function buildTerrain(island: Island): THREE.LOD[] {
       for (let j = tz; j <= z1; j++) for (let i = tx; i <= x1; i++) box.expandByPoint(v.fromBufferAttribute(pos, j * row + i));
       const lod = new THREE.LOD();
       box.getCenter(lod.position);
-      for (const { step, from } of TERRAIN_LODS) {
+      for (const { step, from } of details) {
         const tile = new THREE.BufferGeometry();
         for (const name of ['position', 'normal', 'color', 'ground']) tile.setAttribute(name, geo.attributes[name]);
         const index = terrainIndex(row, tx, tz, x1, z1, step);
@@ -358,6 +365,8 @@ export function buildTerrain(island: Island): THREE.LOD[] {
 const SEABED_LOW = 60;
 const SEABED_HIGH = 12;
 const SEABED_SIZE = 512;
+/** The map of an archipelago is five times as wide. */
+const SEABED_WIDE = 2048;
 
 /**
  * Bakes the terrain round the coast into a small texture (one byte per texel),
@@ -365,14 +374,21 @@ const SEABED_SIZE = 512;
  * knows how deep it is everywhere: waves calm down in the shallows, the water
  * turns turquoise over the sand and surf forms where it meets the shore.
  */
-function bakeSeabed(island: Island, half: number): THREE.DataTexture {
-  const n = SEABED_SIZE;
+function bakeSeabed(island: Island, half: number, n = SEABED_SIZE): THREE.DataTexture {
   const data = new Uint8Array(n * n);
   const heights = new Float32Array(n * n);
   const cell = (2 * half) / n;
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      heights[j * n + i] = island.terrainHeight(-half + (i + 0.5) * cell, -half + (j + 0.5) * cell);
+  heights.fill(-SEABED_LOW);
+  for (const { x, z, land } of island.isles) {
+    // Only where there is land about: the open sea between the isles is just deep.
+    const r = island.isles.length > 1 ? land.radius * 1.4 : half;
+    const span = (c: number) => [Math.max(0, Math.floor((c - r + half) / cell)), Math.min(n - 1, Math.ceil((c + r + half) / cell))];
+    const [i0, i1] = span(x);
+    const [j0, j1] = span(z);
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        heights[j * n + i] = land.terrainHeight(-half + (i + 0.5) * cell - x, -half + (j + 0.5) * cell - z);
+      }
     }
   }
   // Raise the seabed into a mound under a rock or pile: the sea foams round it.
@@ -392,12 +408,13 @@ function bakeSeabed(island: Island, half: number): THREE.DataTexture {
   for (const s of island.scenery) {
     if (s.kind === 'shoreRock') stamp(s.x, s.z, SCENERY_FOOTPRINT.shoreRock * s.scale * 0.55, 1.5);
   }
-  const p = island.pier;
-  if (p) {
+  for (const { x: ox, z: oz, land } of island.isles) {
+    const p = land.pier;
+    if (!p) continue;
     const c = Math.cos(p.angle);
     const s = Math.sin(p.angle);
     for (let x = 4; x < p.length; x += 24) {
-      for (const z of [-8, 8]) stamp(p.x + x * c - z * s, p.z + x * s + z * c, 2.2, 0.6);
+      for (const z of [-8, 8]) stamp(ox + p.x + x * c - z * s, oz + p.z + x * s + z * c, 2.2, 0.6);
     }
   }
   for (let k = 0; k < n * n; k++) {
@@ -434,10 +451,29 @@ function seaLines(half: number, fine: number, outer: number, edge: number): numb
 }
 
 /**
+ * Grid lines for a sea that goes along with the camera: fine near it, coarser
+ * further off. Each band has twice the spacing of the one before and keeps to
+ * its multiples, and the sea moves by SEA_SNAP at a time, so the vertices stay
+ * on the same spots of the map and the waves do not swim.
+ */
+const SEA_SNAP = 176;
+function followLines(edge: number): number[] {
+  const half: number[] = [];
+  let v = 0;
+  for (const [step, to] of [[11, 616], [22, 1144], [44, 2024], [88, 3168], [176, WIDE_REACH]]) {
+    while (v < to) half.push((v += step));
+  }
+  half.push(edge);
+  return [...half.map((h) => -h).reverse(), 0, ...half];
+}
+
+/**
  * The haze is complete at this distance at most (see the fog in sky.ts). The wind
  * at the end of the map stops the copter some 160 px out, the camera behind it.
  */
 const SEA_REACH = 4200;
+/** Over an archipelago the air is clearer, so that the next isle comes in sight (see 'clear' in sky.ts). */
+const WIDE_REACH = 5632;
 const CAMERA_ROOM = 600;
 /** Grid cells along the side of a tile of the sea. */
 const SEA_TILE = 40;
@@ -459,14 +495,21 @@ export class Sea {
   private readonly shallow = { value: new THREE.Color(SEA_SHALLOW) };
   private readonly deep = { value: new THREE.Color(SEA_DEEP) };
 
+  /** In an archipelago the sea goes along with the camera; this is where it is. */
+  private readonly at = { value: new THREE.Vector2(0, 0) };
+  private readonly moving: THREE.Group | null;
+
   constructor(island: Island) {
     const openSea = !!island.level.sea;
+    const wide = island.isles.length > 1;
+    this.moving = wide ? new THREE.Group() : null;
+    if (this.moving) this.root.add(this.moving);
     // The baked area: the whole terrain, plus a margin of open water.
-    const half = openSea ? 1 : island.radius * 1.4;
+    const half = openSea ? 1 : Math.max(...island.isles.map((i) => Math.max(Math.abs(i.x), Math.abs(i.z)) + i.land.radius * 1.4));
     const outer = island.playRadius * 2.5;
     // Wherever the camera can get to, the haze hides the sea before its edge.
     const edge = island.playRadius + CAMERA_ROOM + SEA_REACH;
-    const xs = openSea ? seaLines(outer / 70, outer / 70, outer, edge) : seaLines(half, 11, outer, edge);
+    const xs = wide ? followLines(WIDE_REACH + CAMERA_ROOM) : openSea ? seaLines(outer / 70, outer / 70, outer, edge) : seaLines(half, 11, outer, edge);
     const n = xs.length;
     const pos = new Float32Array(n * n * 3);
     for (let j = 0; j < n; j++) {
@@ -477,7 +520,7 @@ export class Sea {
       }
     }
     // Leave out the cells well inside the island: nobody sees water under a hill.
-    const dry = (x: number, z: number) => !openSea && island.terrainHeight(x, z) > 6;
+    const dry = (x: number, z: number) => !openSea && !wide && island.terrainHeight(x, z) > 6;
     // Cut into tiles that share the vertices, so what is out of view is not worked out.
     const across = Math.ceil((n - 1) / SEA_TILE);
     const tiles: number[][] = Array.from({ length: across * across }, () => []);
@@ -497,7 +540,7 @@ export class Sea {
     for (let k = 1; k < up.length; k += 3) up[k] = 1;
     const normal = new THREE.BufferAttribute(up, 3);
 
-    const seabed = openSea ? null : bakeSeabed(island, half);
+    const seabed = openSea ? null : bakeSeabed(island, half, wide ? SEABED_WIDE : SEABED_SIZE);
     const mat = (this.mat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x2e5562, shininess: 60, transparent: true, opacity: 1, flatShading: true }));
     if (seabed) mat.addEventListener('dispose', () => seabed.dispose());
     mat.blending = THREE.CustomBlending;
@@ -505,8 +548,11 @@ export class Sea {
     mat.blendDst = THREE.OneMinusSrcAlphaFactor;
     this.setMarked(false);
     const swellDir = `vec2(${Math.cos(SWELL.dir).toFixed(6)}, ${Math.sin(SWELL.dir).toFixed(6)})`;
+    // The size of the baked area is written into the shader.
+    mat.customProgramCacheKey = () => `sea ${half.toFixed(2)}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
+      shader.uniforms.uAt = this.at;
       shader.uniforms.uSwell = this.swell;
       shader.uniforms.uTick = this.tick;
       shader.uniforms.uShallow = this.shallow;
@@ -526,22 +572,23 @@ export class Sea {
           return texture2D(uSeabed, uv).r * ${(SEABED_LOW + SEABED_HIGH).toFixed(1)} - ${SEABED_LOW.toFixed(1)};` : `return -${SEABED_LOW.toFixed(1)};`}
         }`;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nuniform float uSwell;\nuniform float uTick;\nvarying vec3 vSeaAt;\n${common}`)
+        .replace('#include <common>', `#include <common>\nuniform float uSwell;\nuniform float uTick;\nuniform vec2 uAt;\nvarying vec3 vSeaAt;\n${common}`)
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          float seaDepth = -seabedAt(position.xz);
+          vec2 seaXZ = position.xz + uAt;
+          float seaDepth = -seabedAt(seaXZ);
           // Full waves out at sea, calm water in the shallows.
           float calm = smoothstep(0.5, 22.0, seaDepth);
-          transformed.y += (sin(position.x * 0.012 + uTime * 1.3) * 2.2
-            + cos(position.z * 0.015 + uTime * 1.1) * 1.8
-            + sin((position.x + position.z) * 0.03 + uTime * 2.1) * 0.8) * calm
-            + uSwell * smoothstep(${SWELL.calmDepth[0].toFixed(1)}, ${SWELL.calmDepth[1].toFixed(1)}, seaDepth) * sin(dot(position.xz, ${swellDir}) * ${SWELL.k.toFixed(8)} - uTick * ${SWELL.w.toFixed(8)});
+          transformed.y += (sin(seaXZ.x * 0.012 + uTime * 1.3) * 2.2
+            + cos(seaXZ.y * 0.015 + uTime * 1.1) * 1.8
+            + sin((seaXZ.x + seaXZ.y) * 0.03 + uTime * 2.1) * 0.8) * calm
+            + uSwell * smoothstep(${SWELL.calmDepth[0].toFixed(1)}, ${SWELL.calmDepth[1].toFixed(1)}, seaDepth) * sin(dot(seaXZ, ${swellDir}) * ${SWELL.k.toFixed(8)} - uTick * ${SWELL.w.toFixed(8)});
           // The water laps slowly up and down the beach.
-          transformed.y += (1.0 - smoothstep(0.0, 14.0, seaDepth)) * 0.55 * sin(uTime * 0.75 + dot(position.xz, vec2(0.004, 0.003)) * 6.2831);
-          vSeaXZ = position.xz;
+          transformed.y += (1.0 - smoothstep(0.0, 14.0, seaDepth)) * 0.55 * sin(uTime * 0.75 + dot(seaXZ, vec2(0.004, 0.003)) * 6.2831);
+          vSeaXZ = seaXZ;
           vSeaY = transformed.y;
-          vSeaAt = transformed;`,
+          vSeaAt = vec3(seaXZ.x, transformed.y, seaXZ.y);`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nuniform vec3 uShallow;\nuniform vec3 uDeep;\nuniform sampler2DArray uTex;\nuniform vec2 uTexMode;\n${common}\n${SEA_HAZE}
@@ -626,14 +673,22 @@ export class Sea {
       geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
       const mesh = new THREE.Mesh(geo, mat);
       mesh.receiveShadow = true;
-      this.root.add(mesh);
+      (this.moving ?? this.root).add(mesh);
     });
     if (!openSea) {
       // The seabed goes on past the end of the terrain, or the sky would show through the water there.
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * edge, 2 * edge).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: SEABED }));
+      const end = wide ? xs[n - 1] : edge;
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(2 * end, 2 * end).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: SEABED }));
       floor.position.y = -SEABED_LOW;
-      this.root.add(floor);
+      (this.moving ?? this.root).add(floor);
     }
+  }
+
+  /** Keeps the sea of an archipelago round the camera. */
+  follow(x: number, z: number): void {
+    if (!this.moving) return;
+    this.at.value.set(Math.round(x / SEA_SNAP) * SEA_SNAP, Math.round(z / SEA_SNAP) * SEA_SNAP);
+    this.moving.position.set(this.at.value.x, 0, this.at.value.y);
   }
 
   /** Storm colours: a darker, greyer sea. */
@@ -683,6 +738,17 @@ export interface Sailboat {
   radius: number;
   speed: number;
   phase: number;
+  /** What it sails round. */
+  x: number;
+  z: number;
+}
+
+/** What stands on an isle, hidden once the haze has swallowed it. */
+export interface IsleView {
+  x: number;
+  z: number;
+  radius: number;
+  parts: THREE.Object3D[];
 }
 
 /**
@@ -791,6 +857,16 @@ export interface WorldView {
   detail: THREE.Object3D[];
   /** Everything that is simpler, or gone, far from the camera: ground, plants, clouds, small scenery. */
   lods: THREE.LOD[];
+  isles: IsleView[];
+}
+
+/** Leaves out the isles that are too far off to be seen. */
+export function showIsles(world: WorldView, eye: THREE.Vector3): void {
+  if (world.isles.length < 2) return;
+  for (const i of world.isles) {
+    const near = Math.hypot(eye.x - i.x, eye.z - i.z) - i.radius < WIDE_REACH;
+    for (const p of i.parts) p.visible = near;
+  }
 }
 
 /**
@@ -848,12 +924,97 @@ export function buildWorld(island: Island): WorldView {
   const group = new THREE.Group();
   // Level 8 is open sea: no island.
   const openSea = !!island.level.sea;
-  const lods: THREE.LOD[] = openSea ? [] : buildTerrain(island);
   // Under water the surface is overhead (see missions/undersea.ts).
   const deep = !!island.level.underwater;
   const sea = new Sea(island);
   if (!deep) group.add(sea.root);
   const rand = rng(99);
+
+  const lods: THREE.LOD[] = [];
+  const detail: THREE.LOD[] = [];
+  const beams: THREE.Object3D[] = [];
+  const flares: THREE.Object3D[] = [];
+  const floaters: Floater[] = [];
+  const twins = new Map<string, THREE.Object3D>();
+  const several = island.isles.length > 1;
+
+  /** The building or machine that stands for an obstacle, where it has one. */
+  const build = (host: THREE.Group, land: Island, o: Island['obstacles'][number], i: number): void => {
+    // The first isle shares its models with the other levels; the next ones need their own.
+    const own = i ? ` of isle ${i}` : '';
+    if (o.kind === 'hq') {
+      const hq = keep(`hq ${o.halfWidth} ${o.halfDepth} ${o.top - o.base}${own}`, () => buildHQ(o.halfWidth, o.halfDepth, o.top - o.base));
+      hq.position.set(o.x, o.base - 4, o.z);
+      hq.rotation.y = -o.angle;
+      host.add(hq);
+    } else if (o.kind === 'oilrig') {
+      const rig = buildOilRig(o.top);
+      rig.root.position.set(o.x, 0, o.z);
+      rig.root.rotation.y = -o.angle;
+      host.add(rig.root);
+      flares.push(rig.flare);
+    } else if (o.kind === 'cabin') {
+      const cabin = buildSnowCabin(o.halfWidth, o.halfDepth, o.top - o.base);
+      cabin.position.set(o.x, o.base - 3, o.z);
+      cabin.rotation.y = -o.angle + Math.PI;
+      host.add(cabin);
+    } else if (PLANT_KINDS.has(o.kind)) {
+      host.add(buildPlantPart(land, o, twins));
+    } else if (o.kind === 'lighthouse') {
+      const lh = keep(`lighthouse ${o.top - o.base}${own}`, () => buildLighthouse(o.top - o.base));
+      lh.root.position.set(o.x, o.base - 3, o.z);
+      host.add(lh.root);
+      beams.push(lh.beam);
+    }
+  };
+
+  const isles: IsleView[] = island.isles.map(({ x, z, land }, i) => {
+    // What stands still is laid out round the middle of its isle.
+    const host = new THREE.Group();
+    host.position.set(x, 0, z);
+    // The plants stay in map coordinates: the wind in their shader needs them.
+    const plants = new THREE.Group();
+    group.add(host, plants);
+
+    const ground = openSea ? [] : buildTerrain(land, several);
+    if (ground.length) host.add(...ground);
+    for (const o of land.obstacles) build(host, land, o, i);
+
+    const scenery = buildScenery(land, x, z);
+    if (scenery.lods.length) plants.add(...scenery.lods);
+    if (scenery.detail.length) plants.add(...scenery.detail);
+    const beach = deep ? [] : buildBeachDecor(land);
+    if (beach.length) host.add(...beach);
+    lods.push(...ground, ...scenery.lods);
+    detail.push(...scenery.detail, ...beach);
+
+    // Pier with two moored boats.
+    const p = land.pier;
+    if (p) {
+      const pier = buildPier(p.length);
+      pier.position.set(p.x, 5, p.z);
+      pier.rotation.y = -p.angle;
+      host.add(pier);
+      const along = (d: number, side: number): [number, number] => [
+        p.x + Math.cos(p.angle) * d - Math.sin(p.angle) * side,
+        p.z + Math.sin(p.angle) * d + Math.cos(p.angle) * side,
+      ];
+      [
+        [p.length * 0.55, 24, 0x2f6fd0],
+        [p.length * 0.85, -24, 0xd8462b],
+      ].forEach(([d, side, color], k) => {
+        const boat = keep(`boat ${color}${i ? ` of isle ${i}` : ''}`, () => buildBoat(color));
+        const [bx, bz] = along(d, side);
+        boat.position.set(bx, 0, bz);
+        boat.rotation.y = -p.angle + (k ? 0.1 : -0.08);
+        host.add(boat);
+        floaters.push({ obj: boat, baseY: 0, phase: k * 1.7 + i });
+      });
+    }
+    return { x, z, radius: land.radius * 1.4, parts: [host, plants] };
+  });
+  // Out at sea, between the isles.
+  if (several) for (const o of island.obstacles) if (o.kind === 'oilrig') build(group, island, o, 0);
 
   const pads = island.helipads.map((p) => {
     const model = buildHelipad(p.radius, p.isBase);
@@ -862,74 +1023,14 @@ export function buildWorld(island: Island): WorldView {
     return model;
   });
 
-  const beams: THREE.Object3D[] = [];
-  const flares: THREE.Object3D[] = [];
-  const twins = new Map<string, THREE.Object3D>();
-  for (const o of island.obstacles) {
-    if (o.kind === 'hq') {
-      const hq = keep(`hq ${o.halfWidth} ${o.halfDepth} ${o.top - o.base}`, () => buildHQ(o.halfWidth, o.halfDepth, o.top - o.base));
-      hq.position.set(o.x, o.base - 4, o.z);
-      hq.rotation.y = -o.angle;
-      group.add(hq);
-    } else if (o.kind === 'oilrig') {
-      const rig = buildOilRig(o.top);
-      rig.root.position.set(o.x, 0, o.z);
-      rig.root.rotation.y = -o.angle;
-      group.add(rig.root);
-      flares.push(rig.flare);
-    } else if (o.kind === 'cabin') {
-      const cabin = buildSnowCabin(o.halfWidth, o.halfDepth, o.top - o.base);
-      cabin.position.set(o.x, o.base - 3, o.z);
-      cabin.rotation.y = -o.angle + Math.PI;
-      group.add(cabin);
-    } else if (PLANT_KINDS.has(o.kind)) {
-      group.add(buildPlantPart(island, o, twins));
-    } else if (o.kind === 'lighthouse') {
-      const lh = keep(`lighthouse ${o.top - o.base}`, () => buildLighthouse(o.top - o.base));
-      lh.root.position.set(o.x, o.base - 3, o.z);
-      group.add(lh.root);
-      beams.push(lh.beam);
-    }
-  }
-
-  const scenery = buildScenery(island);
-  const beach = deep ? [] : buildBeachDecor(island);
-  lods.push(...scenery.lods);
-  if (lods.length) group.add(...lods);
-  const detail: THREE.Object3D[] = [...scenery.detail, ...beach];
-  if (detail.length) group.add(...detail);
-
-  // Pier with two moored boats.
-  const floaters: Floater[] = [];
-  if (island.pier) {
-    const p = island.pier;
-    const pier = buildPier(p.length);
-    pier.position.set(p.x, 5, p.z);
-    pier.rotation.y = -p.angle;
-    group.add(pier);
-    const along = (d: number, side: number): [number, number] => [
-      p.x + Math.cos(p.angle) * d - Math.sin(p.angle) * side,
-      p.z + Math.sin(p.angle) * d + Math.cos(p.angle) * side,
-    ];
-    [
-      [p.length * 0.55, 24, 0x2f6fd0],
-      [p.length * 0.85, -24, 0xd8462b],
-    ].forEach(([d, side, color], i) => {
-      const boat = keep(`boat ${color}`, () => buildBoat(color));
-      const [x, z] = along(d, side);
-      boat.position.set(x, 0, z);
-      boat.rotation.y = -p.angle + (i ? 0.1 : -0.08);
-      group.add(boat);
-      floaters.push({ obj: boat, baseY: 0, phase: i * 1.7 });
-    });
-  }
-
   // Sailing boats circling far offshore.
   const sailboats: Sailboat[] = [];
   for (let i = 0; i < (deep ? 0 : 3); i++) {
     const s = keep(`sailboat ${i}`, buildSailboat);
     group.add(s);
-    sailboats.push({ obj: s, radius: island.radius * (1.55 + i * 0.25), speed: 0.012 + rand() * 0.01, phase: rand() * Math.PI * 2 });
+    // Each round an isle of its own, where there are several.
+    const { x, z, land } = island.isles[(i * 3) % island.isles.length];
+    sailboats.push({ obj: s, x, z, radius: land.radius * (1.55 + (several ? 0 : i * 0.25)), speed: 0.012 + rand() * 0.01, phase: rand() * Math.PI * 2 });
   }
 
   // Seagulls circling over the coast (their flight is in the sim: Island.gulls).
@@ -943,12 +1044,13 @@ export function buildWorld(island: Island): WorldView {
   const clouds = new THREE.Group();
   const puffs = { near: [] as CellPart[], far: [] as CellPart[] };
   const shapes = Array.from({ length: 9 }, () => buildCloud(rand));
-  for (let i = 0; i < 26; i++) {
+  // A map of many isles is wider than its sky is deep in haze: more clouds, but not as many for its size.
+  for (let i = 0; i < (several ? 70 : 26); i++) {
     const shape = shapes[i % shapes.length];
     const c = new THREE.Group().add(shape.near.clone(), shape.far.clone());
     c.scale.setScalar(0.8 + rand() * 0.45);
     const a = rand() * Math.PI * 2;
-    const r = rand() * island.playRadius * 1.6;
+    const r = several ? Math.sqrt(rand()) * island.playRadius * 1.15 : rand() * island.playRadius * 1.6;
     c.position.set(Math.cos(a) * r, 380 + rand() * 160, Math.sin(a) * r);
     c.rotation.y = rand() * Math.PI;
     c.updateMatrixWorld(true);
@@ -961,9 +1063,9 @@ export function buildWorld(island: Island): WorldView {
   clouds.add(...mergeInLods(puffs.near, puffs.far, CLOUD_CELL, CLOUD_NEAR));
   clouds.visible = !deep;
   group.add(clouds);
-  lods.push(...(clouds.children as THREE.LOD[]), ...(detail as THREE.LOD[]));
+  lods.push(...(clouds.children as THREE.LOD[]), ...detail);
   for (const lod of lods) lod.userData.from = lod.levels.map((l) => l.distance);
-  return { group, sea, pads, clouds, beams, flares, floaters, gulls, sailboats, detail, lods };
+  return { group, sea, pads, clouds, beams, flares, floaters, gulls, sailboats, detail, lods, isles };
 }
 
 /** Size of the square cells the scenery is merged in, in stage pixels. */
@@ -999,7 +1101,7 @@ function swayOf(mat: THREE.Material, tiny: boolean): THREE.Material {
  * Plants and rocks come in two levels of detail per cell. The small detail
  * (grass, flowers) is apart, so low quality can leave it out.
  */
-function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] } {
+function buildScenery(island: Island, ox = 0, oz = 0): { lods: THREE.LOD[]; detail: THREE.LOD[] } {
   const variants = (key: string, make: (seed: number) => THREE.Object3D) => keep(key, () => [0, 1, 2, 3].map((v) => make(v + 1)));
   const volcanic = island.level.theme === 'volcanic';
   const moss = !volcanic && island.level.theme !== 'snow' && !island.level.underwater;
@@ -1032,7 +1134,7 @@ function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] 
   const holder = new THREE.Group();
   const plant = (s: SceneryItem, list: THREE.Object3D[], into: CellPart[]): void => {
     const obj = list[s.variant % list.length];
-    holder.position.set(s.x, s.y - (s.kind === 'shoreRock' ? 0 : 1), s.z);
+    holder.position.set(ox + s.x, s.y - (s.kind === 'shoreRock' ? 0 : 1), oz + s.z);
     holder.rotation.set(0, s.angle, 0);
     holder.scale.setScalar(s.scale * scale[s.kind]);
     holder.add(obj);
@@ -1057,7 +1159,7 @@ function buildScenery(island: Island): { lods: THREE.LOD[]; detail: THREE.LOD[] 
         part.mat = swayOf(part.mat, !!tiny[s.kind]);
         part.key += '|sway';
       }
-      into.push({ ...part, x: s.x, z: s.z });
+      into.push({ ...part, x: ox + s.x, z: oz + s.z });
     });
     holder.remove(obj);
   };

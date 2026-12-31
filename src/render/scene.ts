@@ -24,7 +24,8 @@ import { PlantLayer } from './plant';
 import { SnowLayer } from './snow';
 import { ArcticLayer } from './arctic';
 import { VolcanoLayer } from './volcano';
-import { buildWorld, Gull, setReach, SWAY, WorldView } from './world';
+import { themeAt } from '../sim/archipelago';
+import { buildWorld, Gull, setReach, showIsles, SWAY, WorldView } from './world';
 import { Garage } from './garage';
 import { liveryOf } from './liveries';
 import { Wreck, WreckKind } from './wreck';
@@ -58,6 +59,17 @@ export interface Snapshot {
 export function snapshot(g: Game): Snapshot {
   const c = g.copter;
   return { x: c.x, y: c.y, z: c.z, heading: c.heading, pitch: c.pitch, roll: c.roll, moving: copyMoving(g) };
+}
+
+/** The one of a few places that is closest to a point. */
+function nearestTo<T extends { x: number; z: number }>(list: readonly T[], at: { x: number; z: number }): T | undefined {
+  let best: T | undefined;
+  let least = Infinity;
+  for (const o of list) {
+    const d = Math.hypot(o.x - at.x, o.z - at.z);
+    if (d < least) [best, least] = [o, d];
+  }
+  return best;
 }
 
 /** Three.js view of a Game. Reads the simulation, never writes to it. */
@@ -488,7 +500,7 @@ export class SceneView {
     const s = g.island.surfaceAt(x, z);
     if (s.type === TileType.Sea || s.type === TileType.Shallows) return 'water';
     if (s.pad >= 0) return 'paved';
-    const { theme } = g.level;
+    const theme = themeAt(g.island, x, z);
     if (theme === 'snow') return 'snow';
     if (theme === 'volcanic') return 'ash';
     if (s.height < 9) return 'sand';
@@ -744,8 +756,8 @@ export class SceneView {
 
     // Helipad lights: blinking yellow while still to visit, green once visited.
     g.island.helipads.forEach((p, i) => {
-      const todo = g.padsToVisit.includes(p.tile);
-      const active = p.isBase ? todo && g.baseReady() : todo;
+      const active = g.padWanted(p);
+      const todo = active || g.padsToVisit.includes(p.tile);
       this.world.pads[i].lights.forEach((l, k) => {
         const on = active ? Math.floor(this.time * 6) % 8 === k : true;
         const color = !todo ? 0x5ee27a : on ? 0xffe066 : p.isBase ? 0xf0642d : 0x8a7d3a;
@@ -761,7 +773,7 @@ export class SceneView {
     this.plant.update(g, this.man, new THREE.Vector3(x, y, z), motion, this.time, dt);
     this.snow.update(g, new THREE.Vector3(x, y, z), motion, dt);
     this.arctic.update(g, motion, this.time, dt);
-    this.volcano.update(g, this.time, dt);
+    this.volcano.update(this.camera.position, this.time, dt);
     this.mission.update({ game: g, motion, at: m.root.position, body: m, man: this.man, camera: this.camera, time: this.time, dt, tick: swellTick });
     this.renderWindAndWash(x, y, z, dt, engineOn);
 
@@ -782,6 +794,8 @@ export class SceneView {
     this.widen(dt);
     this.showCabin();
     this.aimSearchlight(x, y, z, heading, dt);
+    this.world.sea.follow(this.camera.position.x, this.camera.position.z);
+    showIsles(this.world, this.camera.position);
 
     // Keep the shadow camera centred on the copter.
     this.sun.target.position.set(x, y, z);
@@ -798,7 +812,7 @@ export class SceneView {
         at: m.root.position,
         camera: this.camera,
         floor: (px, pz) => Math.max(g.island.swellAt(px, pz, swellTick), g.island.terrainHeight(px, pz)),
-        kind: g.level.theme === 'snow' || deep ? 'snow' : g.level.theme === 'volcanic' ? 'ash' : 'water',
+        kind: themeAt(g.island, x, z) === 'snow' || deep ? 'snow' : themeAt(g.island, x, z) === 'volcanic' ? 'ash' : 'water',
         light: THREE.MathUtils.clamp(0.25 + (hemi.intensity + this.sun.intensity) * 0.25, 0.4, 1),
       },
       dt,
@@ -835,8 +849,7 @@ export class SceneView {
       if (this.pickupBeacons[i]) place(this.pickupBeacons[i], p.state === 'waiting', p.x, p.y, p.z, 60, i + 7);
     });
     g.island.helipads.forEach((p, i) => {
-      const todo = g.padsToVisit.includes(p.tile);
-      place(this.padBeacons[i], p.isBase ? todo && g.baseReady() : todo, p.x, p.top, p.z, 70, i + 3);
+      place(this.padBeacons[i], g.padWanted(p), p.x, p.top, p.z, 70, i + 3);
     });
   }
 
@@ -892,7 +905,7 @@ export class SceneView {
     const { motion } = this;
     const swellTick = g.tick - motion.lag;
     // On the ship they walk to the bridge.
-    const hq = g.island.obstacles.find((o) => o.kind === 'hq' || o.kind === 'shipPart');
+    const doors = g.island.obstacles.filter((o) => o.kind === 'hq' || o.kind === 'shipPart');
     this.rafts.forEach((r, k) => {
       r.position.x = g.island.rafts[k].x;
       r.position.z = g.island.rafts[k].z;
@@ -982,6 +995,7 @@ export class SceneView {
         // Survivor.ls #GOTOHQ: walk off the pad towards Rescue Control and fade.
         if (v.homeTime < 0) v.homeTime = 0;
         v.homeTime += dt;
+        const hq = nearestTo(doors, s);
         const tx = hq ? hq.x : s.x + 60;
         const tz = hq ? hq.z : s.z;
         const d = Math.hypot(tx - s.x, tz - s.z) || 1;
@@ -1062,7 +1076,7 @@ export class SceneView {
     // Spray over water, dust over sand, snow powder, ash, or bits of grass.
     const surf = g.island.surfaceAt(x, z);
     const water = surf.type === TileType.Sea || surf.type === TileType.Shallows;
-    const theme = g.level.theme;
+    const theme = themeAt(g.island, x, z);
     const snowy = theme === 'snow';
     const ashy = theme === 'volcanic';
     const onLand = !water && surf.pad < 0;
@@ -1106,7 +1120,9 @@ export class SceneView {
     }
     for (const s of this.world.sailboats) {
       const a = s.phase + t * s.speed;
-      s.obj.position.set(Math.cos(a) * s.radius, this.game.island.swellAt(Math.cos(a) * s.radius, Math.sin(a) * s.radius, swellTick) + Math.sin(t * 1.2 + s.phase) * 1.2, Math.sin(a) * s.radius);
+      const x = s.x + Math.cos(a) * s.radius;
+      const z = s.z + Math.sin(a) * s.radius;
+      s.obj.position.set(x, this.game.island.swellAt(x, z, swellTick) + Math.sin(t * 1.2 + s.phase) * 1.2, z);
       s.obj.rotation.y = -(a + Math.PI / 2);
       s.obj.rotation.x = 0.06 + Math.sin(t * 0.9 + s.phase) * 0.03;
     }

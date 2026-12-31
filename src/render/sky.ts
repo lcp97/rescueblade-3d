@@ -144,6 +144,8 @@ const DEEP: SkyLook = {
 
 /** The open sky at other hours than noon. */
 const SKIES: Partial<Record<Hour, SkyLook>> = {
+  // Over the archipelago one sees as far as the next isle, blue in the distance.
+  clear: { ...DAY, air: 0x9ccbe6, fog: [1900, 5600], coast: 'capes', land: { light: 0x7aa27c, shade: 0x3f7488, haze: 0.42 } },
   morning: {
     ...DAY,
     top: 0x4a9ade,
